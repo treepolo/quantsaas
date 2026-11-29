@@ -20,6 +20,9 @@ import { TrendGeometryPage } from "../features/trendgeometry/TrendGeometryPage";
 import { ParameterResearchPage } from "../features/parameterresearch/ParameterResearchPage";
 import { ControlResearchPage } from "../features/controlresearch/ControlResearchPage";
 import { KlineInversePage } from "../features/klineinverse/KlineInversePage";
+import { EventStudyPage } from "../features/eventstudy/EventStudyPage";
+import { ResonanceSwingPage } from "../features/resonance/ResonanceSwingPage";
+import { TWDispositionPage } from "../features/twdisposition/TWDispositionPage";
 
 function AuthGate() {
   const { user, loading } = useAuth();
@@ -65,13 +68,16 @@ export function AppRouter() {
                 <Route path="parameter-library" element={<Navigate to="/evolution?tab=library" replace />} />
               </Route>
               <Route element={<FeatureGate feature="backtesting" />}>
+                <Route path="event-study" element={<EventStudyPage />} />
+                <Route path="resonance-swing" element={<ResonanceSwingPage />} />
+                <Route path="tw-disposition" element={<TWDispositionPage />} />
                 <Route path="data" element={<MarketDataPage />} />
                 <Route path="generator" element={<MarketDataGeneratorPage />} />
                 <Route path="datasets" element={<ResearchDatasetPage />} />
                 <Route path="status" element={<MarketStatusPage />} />
                 <Route path="backtesting" element={<BacktestingPage />} />
-				<Route path="control-analysis" element={<ControlResearchPage />} />
-				<Route path="kline-inverse" element={<KlineInversePage />} />
+                <Route path="control-analysis" element={<ControlResearchPage />} />
+                <Route path="kline-inverse" element={<KlineInversePage />} />
                 <Route path="robustness" element={<RobustnessPage />} />
                 <Route path="dynamic-parameters" element={<DynamicParametersPage />} />
                 <Route path="trend-geometry" element={<TrendGeometryPage />} />

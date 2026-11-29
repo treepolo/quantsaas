@@ -25,6 +25,7 @@ import (
 	perturbationsvc "quantsaas/internal/saas/perturbation"
 	robustnesssvc "quantsaas/internal/saas/robustness"
 	saasstore "quantsaas/internal/saas/store"
+	twdispsvc "quantsaas/internal/saas/twdisposition"
 	"quantsaas/internal/strategies/sigmoiddca"
 
 	"github.com/gin-gonic/gin"
@@ -54,6 +55,7 @@ type RouterDeps struct {
 	ControlResearch   *controlresearchsvc.Service
 	KlineInverse      *klineinversesvc.Service
 	Perturbation      *perturbationsvc.Service
+	TWDisposition     *twdispsvc.Service
 	AgentStatus       AgentStatusProvider
 	WSHandler         gin.HandlerFunc
 }
@@ -331,6 +333,28 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		lab.POST("/compute-tasks/:id/retry", computeTasks.Retry)
 		lab.POST("/compute-cache/lookup", computeTasks.CacheLookup)
 	}
+
+	marketDataSvc := deps.MarketData
+	if marketDataSvc == nil {
+		marketDataSvc = marketdata.NewService(deps.DB, nil)
+	}
+	eventStudyHandler := NewEventStudyHandler(marketDataSvc)
+	lab.POST("/lab/event-study/analyze", eventStudyHandler.Analyze)
+
+	resonanceHandler := NewResonanceHandler(marketDataSvc)
+	lab.GET("/lab/resonance/default-params", resonanceHandler.DefaultParams)
+	lab.POST("/lab/resonance/backtest", resonanceHandler.Backtest)
+
+	twDispService := deps.TWDisposition
+	if twDispService == nil {
+		twDispService = twdispsvc.NewService(deps.DB, marketDataSvc)
+	}
+	twDispHandler := NewTWDispositionHandler(twDispService)
+	twDispAPI := lab.Group("/lab/tw-disposition")
+	twDispAPI.GET("/events", twDispHandler.ListEvents)
+	twDispAPI.POST("/sync", twDispHandler.SyncOfficial)
+	twDispAPI.POST("/import-csv", twDispHandler.ImportCSV)
+	twDispAPI.POST("/backtest", twDispHandler.Backtest)
 
 	if deps.WSHandler != nil {
 		router.GET("/ws/agent", deps.WSHandler)

@@ -16,10 +16,10 @@
     "settings": "設定"
   },
   "navGroup": {
-    "dataPreparation": "1. 準備資料",
-    "researchExecution": "2. 執行研究",
-    "analysis": "3. 驗證與解讀",
-    "management": "4. 管理"
+    "independentResearch": "獨立研究工具",
+    "dataCenter": "資料中心",
+    "coreStrategy": "核心策略研究",
+    "management": "系統管理"
   },
   "common": {
     "loading": "載入中",

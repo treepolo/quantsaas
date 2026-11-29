@@ -17,3 +17,9 @@ web-frontend/.tmp/
 *.key
 *.pem
 ssh-key-*.pub
+
+# Native SQLite local data
+data/
+*.db
+*.db-wal
+*.db-shm

@@ -26,15 +26,41 @@ type Config struct {
 }
 
 type DatabaseConfig struct {
+	Driver       string `yaml:"driver"`
 	DSN          string `yaml:"dsn"`
 	MaxIdleConns int    `yaml:"max_idle_conns"`
 	MaxOpenConns int    `yaml:"max_open_conns"`
+}
+
+func (c DatabaseConfig) ResolveDriver() string {
+	driver := strings.ToLower(strings.TrimSpace(c.Driver))
+	if driver == "sqlite" || driver == "sqlite3" {
+		return "sqlite"
+	}
+	if driver == "postgres" || driver == "postgresql" {
+		return "postgres"
+	}
+	dsn := strings.ToLower(strings.TrimSpace(c.DSN))
+	if dsn == ":memory:" ||
+		strings.HasPrefix(dsn, "sqlite://") ||
+		strings.HasPrefix(dsn, "file:") ||
+		strings.HasSuffix(dsn, ".db") ||
+		strings.HasSuffix(dsn, ".sqlite") ||
+		strings.HasSuffix(dsn, ".sqlite3") {
+		return "sqlite"
+	}
+	return "postgres"
 }
 
 type RedisConfig struct {
 	Addr     string `yaml:"addr"`
 	Password string `yaml:"password"`
 	DB       int    `yaml:"db"`
+}
+
+func (c RedisConfig) Enabled() bool {
+	addr := strings.ToLower(strings.TrimSpace(c.Addr))
+	return addr != "" && addr != "none" && addr != "disabled" && addr != "off"
 }
 
 type ComputeConfig struct {
@@ -61,11 +87,12 @@ func Default() Config {
 	return Config{
 		AppRole: AppRoleDev,
 		Database: DatabaseConfig{
+			Driver:       "auto",
 			MaxIdleConns: 5,
 			MaxOpenConns: 25,
 		},
 		Redis: RedisConfig{
-			Addr: "127.0.0.1:6379",
+			Addr: "",
 			DB:   0,
 		},
 		Compute: ComputeConfig{
@@ -114,6 +141,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid app_role %q", c.AppRole)
 	}
 
+	switch strings.ToLower(strings.TrimSpace(c.Database.Driver)) {
+	case "", "auto", "postgres", "postgresql", "sqlite", "sqlite3":
+	default:
+		return fmt.Errorf("invalid database.driver %q", c.Database.Driver)
+	}
+
 	if strings.TrimSpace(c.Database.DSN) == "" {
 		return errors.New("database.dsn is required; set DATABASE_DSN")
 	}
@@ -122,9 +155,6 @@ func (c Config) Validate() error {
 	}
 	if c.JWT.TTLMinutes <= 0 {
 		return errors.New("jwt.ttl_minutes must be positive")
-	}
-	if strings.TrimSpace(c.Redis.Addr) == "" {
-		return errors.New("redis.addr is required")
 	}
 	if c.Compute.Workers < 1 || c.Compute.Workers > 64 {
 		return errors.New("compute.workers must be between 1 and 64")
@@ -148,11 +178,17 @@ func applyEnv(cfg *Config) {
 	if v := os.Getenv("APP_ROLE"); v != "" {
 		cfg.AppRole = strings.ToLower(strings.TrimSpace(v))
 	}
+	if v := os.Getenv("DATABASE_DRIVER"); v != "" {
+		cfg.Database.Driver = strings.ToLower(strings.TrimSpace(v))
+	}
 	if v := os.Getenv("DATABASE_DSN"); v != "" {
 		cfg.Database.DSN = v
 	}
-	if v := os.Getenv("REDIS_ADDR"); v != "" {
-		cfg.Redis.Addr = v
+	if v, ok := os.LookupEnv("REDIS_ADDR"); ok {
+		cfg.Redis.Addr = strings.TrimSpace(v)
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("REDIS_DISABLED")), "true") {
+		cfg.Redis.Addr = ""
 	}
 	if v := os.Getenv("REDIS_PASSWORD"); v != "" {
 		cfg.Redis.Password = v

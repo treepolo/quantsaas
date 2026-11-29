@@ -79,7 +79,7 @@ type StrategyTemplate struct {
 	Name      string `gorm:"size:120;not null"`
 	Version   string `gorm:"size:40;not null"`
 	IsSpot    bool   `gorm:"not null;default:true"`
-	Manifest  JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Manifest  JSONB  `gorm:"not null;default:'{}'"`
 }
 
 type StrategyInstance struct {
@@ -93,7 +93,7 @@ type StrategyInstance struct {
 	Symbol     string         `gorm:"size:32;not null;index"`
 	Exchange   string         `gorm:"size:64;not null"`
 	Status     string         `gorm:"size:20;not null;index;default:STOPPED"`
-	Config     JSONB          `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Config     JSONB          `gorm:"not null;default:'{}'"`
 	LastTickAt *time.Time
 
 	User     User             `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
@@ -120,7 +120,7 @@ type RuntimeState struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 	InstanceID uint  `gorm:"not null;uniqueIndex"`
-	State      JSONB `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	State      JSONB `gorm:"not null;default:'{}'"`
 
 	Instance StrategyInstance `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
@@ -152,7 +152,7 @@ type TradeRecord struct {
 	FilledPrice   float64   `gorm:"type:numeric(30,10);not null;default:0"`
 	Fee           float64   `gorm:"type:numeric(30,10);not null;default:0"`
 	ExecutedAt    time.Time `gorm:"not null"`
-	RawPayload    JSONB     `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	RawPayload    JSONB     `gorm:"not null;default:'{}'"`
 
 	Instance StrategyInstance `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
@@ -164,8 +164,8 @@ type SpotExecution struct {
 	InstanceID    uint   `gorm:"not null;index"`
 	ClientOrderID string `gorm:"size:120;not null;uniqueIndex"`
 	Status        string `gorm:"size:20;not null;index;default:pending"`
-	Request       JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
-	Response      JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Request       JSONB  `gorm:"not null;default:'{}'"`
+	Response      JSONB  `gorm:"not null;default:'{}'"`
 	ErrorMessage  string `gorm:"type:text"`
 	CompletedAt   *time.Time
 
@@ -178,7 +178,7 @@ type AuditLog struct {
 	UserID     *uint  `gorm:"index"`
 	InstanceID *uint  `gorm:"index"`
 	EventType  string `gorm:"size:120;not null;index"`
-	Payload    JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Payload    JSONB  `gorm:"not null;default:'{}'"`
 }
 
 type GeneRecord struct {
@@ -194,12 +194,12 @@ type GeneRecord struct {
 	Role          string         `gorm:"size:24;not null;index"`
 	Name          string         `gorm:"size:160"`
 	Notes         string         `gorm:"type:text"`
-	Tags          JSONB          `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
-	SearchConfig  JSONB          `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
-	ParamPack     JSONB          `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Tags          JSONB          `gorm:"not null;default:'[]'"`
+	SearchConfig  JSONB          `gorm:"not null;default:'{}'"`
+	ParamPack     JSONB          `gorm:"not null;default:'{}'"`
 	ScoreTotal    float64        `gorm:"type:numeric(30,10);not null;default:0"`
 	MaxDrawdown   float64        `gorm:"type:numeric(30,10);not null;default:0"`
-	WindowScore   JSONB          `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	WindowScore   JSONB          `gorm:"not null;default:'{}'"`
 	ActivatedAt   *time.Time
 }
 
@@ -219,7 +219,7 @@ type GeneObservation struct {
 	Generation    int     `gorm:"not null;index"`
 	Individual    int     `gorm:"not null;default:0"`
 	Fingerprint   string  `gorm:"size:32;not null;index;uniqueIndex:idx_gene_observation_unique"`
-	ParamPack     JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	ParamPack     JSONB   `gorm:"not null;default:'{}'"`
 	ScoreTotal    float64 `gorm:"type:numeric(30,10);not null;default:0;index"`
 	MaxDrawdown   float64 `gorm:"type:numeric(30,10);not null;default:0"`
 	Fatal         bool    `gorm:"not null;default:false"`
@@ -249,8 +249,8 @@ type EvolutionTask struct {
 	TrainEndMs    int64   `gorm:"not null;default:0"`
 	Status        string  `gorm:"size:32;not null;index"`
 	Progress      float64 `gorm:"type:numeric(10,6);not null;default:0"`
-	Config        JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
-	Result        JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Config        JSONB   `gorm:"not null;default:'{}'"`
+	Result        JSONB   `gorm:"not null;default:'{}'"`
 	ErrorMessage  string  `gorm:"type:text"`
 	StartedAt     *time.Time
 	FinishedAt    *time.Time
@@ -277,7 +277,7 @@ type BacktestSpec struct {
 	DatasetHash       string `gorm:"size:80;not null;index"`
 	CoreVersion       string `gorm:"size:40;not null;index"`
 	PositionStructure string `gorm:"size:40;not null;index"`
-	Snapshot          JSONB  `gorm:"type:jsonb;not null"`
+	Snapshot          JSONB  `gorm:"not null"`
 }
 
 // BacktestResult owns lifecycle state. Completed content remains immutable;
@@ -292,7 +292,7 @@ type BacktestResult struct {
 	ResultVersion      string  `gorm:"size:40;not null;index"`
 	Status             string  `gorm:"size:24;not null;index"`
 	SummaryHash        string  `gorm:"size:80"`
-	PathManifest       JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	PathManifest       JSONB   `gorm:"not null;default:'{}'"`
 	PathManifestHash   string  `gorm:"size:80"`
 	ContentHash        string  `gorm:"size:80;index"`
 	PathBlockCount     int     `gorm:"not null;default:0"`
@@ -329,7 +329,7 @@ type BacktestResultSummary struct {
 	LongestUnderwaterPoints int      `gorm:"not null"`
 	Sortino                 *float64 `gorm:"type:double precision"`
 	Beta                    *float64 `gorm:"type:double precision"`
-	Payload                 JSONB    `gorm:"type:jsonb;not null"`
+	Payload                 JSONB    `gorm:"not null"`
 
 	BacktestResult BacktestResult `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
@@ -347,7 +347,7 @@ type BacktestPathBlock struct {
 	EndTimeMs        int64  `gorm:"not null;index"`
 	PointCount       int    `gorm:"not null"`
 	ContentHash      string `gorm:"size:80;not null;index"`
-	Payload          JSONB  `gorm:"type:jsonb;not null"`
+	Payload          JSONB  `gorm:"not null"`
 
 	BacktestResult BacktestResult `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
@@ -366,12 +366,12 @@ type PerformanceReport struct {
 	AnalysisVersion                string  `gorm:"size:40;not null;index"`
 	SchemaVersion                  string  `gorm:"size:40;not null;index"`
 	SettingsHash                   string  `gorm:"size:80;not null;index"`
-	Settings                       JSONB   `gorm:"type:jsonb;not null"`
+	Settings                       JSONB   `gorm:"not null"`
 	SourceResultContentHash        string  `gorm:"size:80;not null;index"`
 	AnnualizationResultContentHash string  `gorm:"size:80;not null;index"`
 	Status                         string  `gorm:"size:24;not null;index"`
 	SummaryHash                    string  `gorm:"size:80"`
-	ChartManifest                  JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	ChartManifest                  JSONB   `gorm:"not null;default:'{}'"`
 	ChartManifestHash              string  `gorm:"size:80"`
 	ContentHash                    string  `gorm:"size:80;index"`
 	ErrorMessage                   string  `gorm:"type:text"`
@@ -406,7 +406,7 @@ type PerformanceReportSummary struct {
 	ExposureDaysRatio              float64  `gorm:"type:double precision;not null"`
 	AverageActualExposure          float64  `gorm:"type:double precision;not null"`
 	ExposureAdjustedReturn         *float64 `gorm:"type:double precision"`
-	Payload                        JSONB    `gorm:"type:jsonb;not null"`
+	Payload                        JSONB    `gorm:"not null"`
 
 	PerformanceReport PerformanceReport `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
@@ -421,7 +421,7 @@ type PerformanceReportChartBlock struct {
 	SchemaVersion       string `gorm:"size:40;not null"`
 	ContentHash         string `gorm:"size:80;not null;index"`
 	PointCount          int    `gorm:"not null;default:0"`
-	Payload             JSONB  `gorm:"type:jsonb;not null"`
+	Payload             JSONB  `gorm:"not null"`
 
 	PerformanceReport PerformanceReport `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
@@ -447,7 +447,7 @@ type ComputeTask struct {
 	ExecutorVersion       string  `gorm:"size:40;not null;default:''"`
 	ResultSchemaVersion   string  `gorm:"size:40;not null;default:''"`
 	SettingsHash          string  `gorm:"size:80;not null;default:'';index"`
-	Settings              JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Settings              JSONB   `gorm:"not null;default:'{}'"`
 	ResearchSettingID     string  `gorm:"size:96;not null;default:'';index"`
 	ResearchSettingHash   string  `gorm:"size:80;not null;default:'';index"`
 	StageKey              string  `gorm:"size:80;not null;default:'';uniqueIndex:idx_compute_task_stage_key"`
@@ -455,7 +455,7 @@ type ComputeTask struct {
 	StageOrder            int     `gorm:"not null;default:0"`
 	ManifestVersion       string  `gorm:"size:40;not null;default:''"`
 	ManifestHash          string  `gorm:"size:80;not null;default:'';index"`
-	Manifest              JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Manifest              JSONB   `gorm:"not null;default:'{}'"`
 	TotalItems            int     `gorm:"not null;default:0"`
 	EstimatedUnits        int64   `gorm:"not null;default:0"`
 	ComputeMonitorEnabled bool    `gorm:"not null;default:false"`
@@ -474,7 +474,7 @@ type ComputeTask struct {
 	RNGVersion            string  `gorm:"size:40;not null;default:''"`
 	RootSeed              *int64
 	RNGPosition           int64  `gorm:"not null;default:0"`
-	Checkpoint            JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Checkpoint            JSONB  `gorm:"not null;default:'{}'"`
 	CheckpointHash        string `gorm:"size:80;not null;default:''"`
 	CancelRequestedAt     *time.Time
 	StartedAt             *time.Time
@@ -513,16 +513,16 @@ type ComputeTaskItem struct {
 	BaseCacheKey   string  `gorm:"size:192;not null"`
 	CacheKey       string  `gorm:"size:96;not null;index"`
 	InputHash      string  `gorm:"size:80;not null;index"`
-	Input          JSONB   `gorm:"type:jsonb;not null"`
+	Input          JSONB   `gorm:"not null"`
 	EstimatedUnits int64   `gorm:"not null;default:0"`
 	Status         string  `gorm:"size:24;not null;index"`
 	Progress       float64 `gorm:"type:numeric(10,6);not null;default:0"`
 	Attempt        int     `gorm:"not null;default:0"`
 	CacheEntryID   *uint   `gorm:"index"`
-	Result         JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Result         JSONB   `gorm:"not null;default:'{}'"`
 	ResultHash     string  `gorm:"size:80;not null;default:'';index"`
 	ErrorMessage   string  `gorm:"type:text"`
-	Checkpoint     JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Checkpoint     JSONB   `gorm:"not null;default:'{}'"`
 	CheckpointHash string  `gorm:"size:80;not null;default:''"`
 	RNGPosition    int64   `gorm:"not null;default:0"`
 	LeaseOwner     string  `gorm:"size:96;not null;default:'';index"`
@@ -553,7 +553,7 @@ type ComputeCacheEntry struct {
 	ResultSchemaVersion string  `gorm:"size:40;not null"`
 	InputHash           string  `gorm:"size:80;not null;index"`
 	Status              string  `gorm:"size:24;not null;index"`
-	Result              JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Result              JSONB   `gorm:"not null;default:'{}'"`
 	ContentHash         string  `gorm:"size:80;not null;default:'';index"`
 	SourceTaskItemID    *uint   `gorm:"index"`
 	Attempt             int     `gorm:"not null;default:0"`
@@ -579,10 +579,10 @@ type RobustnessStudy struct {
 	Status              string `gorm:"size:24;not null;index"`
 	SettingVersion      string `gorm:"size:40;not null"`
 	SettingHash         string `gorm:"size:80;not null;index"`
-	Settings            JSONB  `gorm:"type:jsonb;not null"`
+	Settings            JSONB  `gorm:"not null"`
 	SpaceVersion        string `gorm:"size:40;not null"`
 	SpaceHash           string `gorm:"size:80;not null;index"`
-	ParameterSpace      JSONB  `gorm:"type:jsonb;not null"`
+	ParameterSpace      JSONB  `gorm:"not null"`
 	CenterPointKey      string `gorm:"size:160;not null;default:''"`
 	SourceGenomeID      *uint  `gorm:"index"`
 	ComputeTaskID       *uint  `gorm:"index"`
@@ -605,18 +605,18 @@ type RobustnessEvaluationPoint struct {
 	Kind                      string `gorm:"size:24;not null;index"`
 	State                     string `gorm:"size:24;not null;index"`
 	CoordinateHash            string `gorm:"size:80;not null;index"`
-	Coordinates               JSONB  `gorm:"type:jsonb;not null"`
+	Coordinates               JSONB  `gorm:"not null"`
 	ParameterHash             string `gorm:"size:80;not null;index"`
-	Parameters                JSONB  `gorm:"type:jsonb;not null"`
+	Parameters                JSONB  `gorm:"not null"`
 	BacktestResultID          *uint  `gorm:"index"`
 	BacktestResultVersion     string `gorm:"size:40;not null;default:''"`
 	BacktestResultContentHash string `gorm:"size:80;not null;default:'';index"`
 	MetricsVersion            string `gorm:"size:40;not null;default:''"`
 	MetricsHash               string `gorm:"size:80;not null;default:'';index"`
-	Metrics                   JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Metrics                   JSONB  `gorm:"not null;default:'{}'"`
 	SourceStage               string `gorm:"size:80;not null;default:''"`
 	SamplingBatch             string `gorm:"size:80;not null;default:''"`
-	PredictionMetadata        JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	PredictionMetadata        JSONB  `gorm:"not null;default:'{}'"`
 
 	Study          RobustnessStudy `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
 	BacktestResult *BacktestResult `gorm:"foreignKey:BacktestResultID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
@@ -635,8 +635,8 @@ type RobustnessAnalysisSnapshot struct {
 	PointSetHash        string `gorm:"size:80;not null;index"`
 	SettingsHash        string `gorm:"size:80;not null;index"`
 	Metric              string `gorm:"size:48;not null"`
-	Radii               JSONB  `gorm:"type:jsonb;not null"`
-	Payload             JSONB  `gorm:"type:jsonb;not null"`
+	Radii               JSONB  `gorm:"not null"`
+	Payload             JSONB  `gorm:"not null"`
 	ContentHash         string `gorm:"size:80;not null;index"`
 
 	Study RobustnessStudy `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
@@ -660,8 +660,8 @@ type BacktestRun struct {
 	Status           string `gorm:"size:32;not null;index"`
 	BacktestResultID *uint  `gorm:"index"`
 	ReusedResult     bool   `gorm:"not null;default:false"`
-	Request          JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
-	Result           JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Request          JSONB  `gorm:"not null;default:'{}'"`
+	Result           JSONB  `gorm:"not null;default:'{}'"`
 	ErrorMessage     string `gorm:"type:text"`
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
@@ -678,8 +678,8 @@ type ResearchInstrument struct {
 	Symbol              string `gorm:"size:64;not null;uniqueIndex"`
 	DisplayName         string `gorm:"size:160;not null"`
 	DataSource          string `gorm:"size:32;not null;index"`
-	SupportedIntervals  JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
-	AvailableStartMs    JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	SupportedIntervals  JSONB  `gorm:"not null;default:'[]'"`
+	AvailableStartMs    JSONB  `gorm:"not null;default:'{}'"`
 	Market              string `gorm:"size:32;not null;default:global;index"`
 	SortOrder           int    `gorm:"not null;default:1000;index"`
 	Enabled             bool   `gorm:"not null;default:true;index"`
@@ -752,7 +752,7 @@ type MarketSeries struct {
 	OwnerUserID uint       `gorm:"not null;index;uniqueIndex:idx_market_series_owner_name"`
 	Name        string     `gorm:"size:160;not null;uniqueIndex:idx_market_series_owner_name"`
 	Notes       string     `gorm:"type:text"`
-	Tags        JSONB      `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags        JSONB      `gorm:"not null;default:'[]'"`
 	ArchivedAt  *time.Time `gorm:"index"`
 
 	Owner User `gorm:"foreignKey:OwnerUserID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
@@ -778,7 +778,7 @@ type MarketDataVersion struct {
 	IntegrityStatus         string  `gorm:"size:24;not null;index"`
 	ContentHash             string  `gorm:"size:128;not null;index"`
 	PlanHash                string  `gorm:"size:128;not null;index"`
-	Plan                    JSONB   `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Plan                    JSONB   `gorm:"not null;default:'{}'"`
 	InstrumentID            string  `gorm:"size:32;not null;index"`
 	DataSource              string  `gorm:"size:32;not null;index"`
 	Symbol                  string  `gorm:"size:64;not null;index"`
@@ -862,8 +862,8 @@ type RecompositionPlan struct {
 	EstimatedBytes     int64  `gorm:"not null"`
 	AnchorWarningCount int    `gorm:"not null;default:0"`
 	ContentHash        string `gorm:"size:128;not null"`
-	CanonicalPlan      JSONB  `gorm:"type:jsonb;not null"`
-	Instances          JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	CanonicalPlan      JSONB  `gorm:"not null"`
+	Instances          JSONB  `gorm:"not null;default:'[]'"`
 	PreviewTaskID      *uint  `gorm:"index"`
 	CompletedAt        *time.Time
 	ErrorCode          string `gorm:"size:64"`
@@ -1003,8 +1003,8 @@ type PerturbationSourceSnapshot struct {
 	PreviousClosePresent    bool    `gorm:"not null"`
 	PreviousClose           float64 `gorm:"type:numeric(30,10);not null;default:0"`
 	BarCount                int     `gorm:"not null"`
-	DirectLineage           JSONB   `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
-	RecursiveLineage        JSONB   `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	DirectLineage           JSONB   `gorm:"not null;default:'[]'"`
+	RecursiveLineage        JSONB   `gorm:"not null;default:'[]'"`
 	HasPerturbationAncestor bool    `gorm:"not null;default:false;index"`
 	CompletedAt             *time.Time
 	ErrorCode               string `gorm:"size:64"`
@@ -1021,7 +1021,7 @@ type PerturbationGroup struct {
 	GroupKey         string     `gorm:"size:128;not null;uniqueIndex:idx_perturbation_group_owner_key"`
 	Name             string     `gorm:"size:180;not null"`
 	Notes            string     `gorm:"type:text"`
-	Tags             JSONB      `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags             JSONB      `gorm:"not null;default:'[]'"`
 	SourceSnapshotID uint       `gorm:"not null;index"`
 	MarketSeriesID   uint       `gorm:"not null;index"`
 	AlgorithmVersion string     `gorm:"size:64;not null;index"`
@@ -1076,9 +1076,9 @@ type PerturbationTest struct {
 	SchemaVersion    string     `gorm:"size:48;not null"`
 	Name             string     `gorm:"size:180;not null"`
 	Notes            string     `gorm:"type:text"`
-	Tags             JSONB      `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags             JSONB      `gorm:"not null;default:'[]'"`
 	Status           string     `gorm:"size:32;not null;index"`
-	BacktestSettings JSONB      `gorm:"type:jsonb;not null"`
+	BacktestSettings JSONB      `gorm:"not null"`
 	LatestSnapshotID *uint      `gorm:"index"`
 	ArchivedAt       *time.Time `gorm:"index"`
 	CompletedAt      *time.Time
@@ -1096,8 +1096,8 @@ type PerturbationTestSubject struct {
 	SourceID       uint   `gorm:"not null;index"`
 	SourceVersion  string `gorm:"size:48;not null"`
 	SubjectHash    string `gorm:"size:128;not null;uniqueIndex:idx_perturbation_subject_hash"`
-	AdoptionUnit   JSONB  `gorm:"type:jsonb;not null"`
-	ExecutionInput JSONB  `gorm:"type:jsonb;not null"`
+	AdoptionUnit   JSONB  `gorm:"not null"`
+	ExecutionInput JSONB  `gorm:"not null"`
 	Dynamic        bool   `gorm:"not null;default:false;index"`
 	CandidateID    *uint  `gorm:"index"`
 
@@ -1111,7 +1111,7 @@ type PerturbationTestBatch struct {
 	TestID         uint   `gorm:"not null;index;uniqueIndex:idx_perturbation_batch_order;uniqueIndex:idx_perturbation_batch_manifest"`
 	Ordinal        int    `gorm:"not null;uniqueIndex:idx_perturbation_batch_order"`
 	ManifestHash   string `gorm:"size:128;not null;uniqueIndex:idx_perturbation_batch_manifest"`
-	Manifest       JSONB  `gorm:"type:jsonb;not null"`
+	Manifest       JSONB  `gorm:"not null"`
 	ComputeTaskID  *uint  `gorm:"index"`
 	Status         string `gorm:"size:32;not null;index"`
 	PlannedCount   int    `gorm:"not null"`
@@ -1143,7 +1143,7 @@ type PerturbationTestRun struct {
 	BacktestResultContentHash string `gorm:"size:128;index"`
 	Status                    string `gorm:"size:24;not null;index"`
 	ReusedResult              bool   `gorm:"not null;default:false"`
-	Metrics                   JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Metrics                   JSONB  `gorm:"not null;default:'{}'"`
 	MetricHash                string `gorm:"size:128;index"`
 	PerformanceReportID       *uint  `gorm:"index"`
 	ErrorCode                 string `gorm:"size:64"`
@@ -1165,13 +1165,13 @@ type PerturbationAnalysisSnapshot struct {
 	AnalysisSetHash   string `gorm:"size:128;not null;uniqueIndex"`
 	StatisticsVersion string `gorm:"size:64;not null"`
 	Completeness      string `gorm:"size:24;not null;index"`
-	IncludedBatches   JSONB  `gorm:"type:jsonb;not null"`
+	IncludedBatches   JSONB  `gorm:"not null"`
 	PlannedCount      int    `gorm:"not null"`
 	ValidCount        int    `gorm:"not null"`
 	FailedCount       int    `gorm:"not null"`
 	MissingCount      int    `gorm:"not null"`
 	ContentHash       string `gorm:"size:128;not null;index"`
-	Summary           JSONB  `gorm:"type:jsonb;not null"`
+	Summary           JSONB  `gorm:"not null"`
 
 	Test PerturbationTest `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
 }
@@ -1187,7 +1187,7 @@ type PerturbationMetricSummary struct {
 	ValidCount         int    `gorm:"not null"`
 	FailedCount        int    `gorm:"not null"`
 	MissingCount       int    `gorm:"not null"`
-	Statistics         JSONB  `gorm:"type:jsonb;not null"`
+	Statistics         JSONB  `gorm:"not null"`
 	ContentHash        string `gorm:"size:128;not null;index"`
 }
 
@@ -1221,7 +1221,7 @@ type ResearchDataset struct {
 	EndTimeMs                    int64  `gorm:"not null;default:0;index"`
 	MissingPolicy                string `gorm:"size:32;not null;default:forward_fill"`
 	IndicatorAlgorithm           string `gorm:"size:80;not null;default:''"`
-	Config                       JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Config                       JSONB  `gorm:"not null;default:'{}'"`
 }
 
 type ResearchDatasetSeries struct {
@@ -1276,7 +1276,7 @@ type DynamicModelStudy struct {
 	DatasetHash           string `gorm:"size:128;not null;index"`
 	SettingVersion        string `gorm:"size:48;not null"`
 	SettingHash           string `gorm:"size:128;not null;index"`
-	Settings              JSONB  `gorm:"type:jsonb;not null"`
+	Settings              JSONB  `gorm:"not null"`
 	ComputeTaskID         *uint  `gorm:"index"`
 	MaterializationTaskID *uint  `gorm:"index"`
 	ArtifactSetHash       string `gorm:"size:128;not null;default:''"`
@@ -1308,7 +1308,7 @@ type DynamicModelArtifact struct {
 	TrainingStartTimeMs int64  `gorm:"not null"`
 	TrainingEndTimeMs   int64  `gorm:"not null"`
 	ContentHash         string `gorm:"size:128;not null;index"`
-	Payload             JSONB  `gorm:"type:jsonb;not null"`
+	Payload             JSONB  `gorm:"not null"`
 	ArchivedAt          *time.Time
 
 	Study DynamicModelStudy `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
@@ -1326,7 +1326,7 @@ type DynamicPredictionSnapshot struct {
 	StartTimeMs       int64  `gorm:"not null;index"`
 	EndTimeMs         int64  `gorm:"not null;index"`
 	BlockManifestHash string `gorm:"size:128;not null"`
-	BlockManifest     JSONB  `gorm:"type:jsonb;not null"`
+	BlockManifest     JSONB  `gorm:"not null"`
 	ContentHash       string `gorm:"size:128;not null;index"`
 	ArchivedAt        *time.Time
 
@@ -1343,10 +1343,10 @@ type DynamicPolicyArtifact struct {
 	ArtifactSetHash       string `gorm:"size:128;not null;index"`
 	PredictionSnapshotID  uint   `gorm:"not null;index"`
 	ContentHash           string `gorm:"size:128;not null;index"`
-	Payload               JSONB  `gorm:"type:jsonb;not null"`
+	Payload               JSONB  `gorm:"not null"`
 	ParameterSpaceVersion string `gorm:"size:48;not null"`
 	ParameterSpaceHash    string `gorm:"size:128;not null;index"`
-	ParameterSpace        JSONB  `gorm:"type:jsonb;not null"`
+	ParameterSpace        JSONB  `gorm:"not null"`
 	ArchivedAt            *time.Time
 
 	Owner              User                      `gorm:"foreignKey:OwnerUserID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
@@ -1365,7 +1365,7 @@ type DynamicMaterialization struct {
 	PolicyArtifactID          uint   `gorm:"not null;index"`
 	ContentHash               string `gorm:"size:128;not null;index"`
 	BlockManifestHash         string `gorm:"size:128;not null"`
-	BlockManifest             JSONB  `gorm:"type:jsonb;not null"`
+	BlockManifest             JSONB  `gorm:"not null"`
 	BacktestResultID          *uint  `gorm:"index"`
 	BacktestResultVersion     string `gorm:"size:48"`
 	BacktestResultContentHash string `gorm:"size:128"`
@@ -1393,7 +1393,7 @@ type DynamicModelReportSnapshot struct {
 	ActualEndTimeMs      int64  `gorm:"not null;index"`
 	Completeness         string `gorm:"size:32;not null;index"`
 	BlockManifestHash    string `gorm:"size:128;not null"`
-	BlockManifest        JSONB  `gorm:"type:jsonb;not null"`
+	BlockManifest        JSONB  `gorm:"not null"`
 	ContentHash          string `gorm:"size:128;not null;index"`
 	ArchivedAt           *time.Time
 
@@ -1418,7 +1418,7 @@ type DynamicReportBlock struct {
 	EndTimeMs      int64  `gorm:"not null;index"`
 	PointCount     int    `gorm:"not null"`
 	ContentHash    string `gorm:"size:128;not null;index"`
-	Payload        JSONB  `gorm:"type:jsonb;not null"`
+	Payload        JSONB  `gorm:"not null"`
 
 	Study DynamicModelStudy `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
 }
@@ -1442,7 +1442,7 @@ type GeometryModelStudy struct {
 	DatasetHash      string `gorm:"size:128;not null;index"`
 	SettingVersion   string `gorm:"size:48;not null"`
 	SettingHash      string `gorm:"size:128;not null;index"`
-	Settings         JSONB  `gorm:"type:jsonb;not null"`
+	Settings         JSONB  `gorm:"not null"`
 	ComputeTaskID    *uint  `gorm:"index"`
 	ArtifactSetHash  string `gorm:"size:128;not null;default:''"`
 	PredictionID     *uint  `gorm:"index"`
@@ -1464,7 +1464,7 @@ type GeometryModelArtifact struct {
 	TrainingStartTimeMs int64              `gorm:"not null"`
 	TrainingEndTimeMs   int64              `gorm:"not null"`
 	ContentHash         string             `gorm:"size:128;not null;index"`
-	Payload             JSONB              `gorm:"type:jsonb;not null"`
+	Payload             JSONB              `gorm:"not null"`
 	Study               GeometryModelStudy `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
 }
 
@@ -1476,7 +1476,7 @@ type GeometryPredictionSnapshot struct {
 	ArtifactSetHash string             `gorm:"size:128;not null;index"`
 	DatasetHash     string             `gorm:"size:128;not null;index"`
 	ContentHash     string             `gorm:"size:128;not null;index"`
-	Payload         JSONB              `gorm:"type:jsonb;not null"`
+	Payload         JSONB              `gorm:"not null"`
 	Study           GeometryModelStudy `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;"`
 }
 
@@ -1500,11 +1500,11 @@ type ResearchConfiguration struct {
 	ExecutionMode         string `gorm:"size:32;not null;index"`
 	ParameterSpaceVersion string `gorm:"size:48;not null"`
 	ParameterSpaceHash    string `gorm:"size:128;not null;index"`
-	ParameterSpace        JSONB  `gorm:"type:jsonb;not null"`
+	ParameterSpace        JSONB  `gorm:"not null"`
 	DynamicMode           bool   `gorm:"not null;default:false;index"`
 	DynamicStudyID        *uint  `gorm:"index"`
 	DynamicPolicyID       *uint  `gorm:"index"`
-	Canonical             JSONB  `gorm:"type:jsonb;not null"`
+	Canonical             JSONB  `gorm:"not null"`
 	ArchivedAt            *time.Time
 
 	Owner    User                           `gorm:"foreignKey:OwnerUserID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
@@ -1518,7 +1518,7 @@ type ResearchConfigurationMetadata struct {
 	ConfigurationID uint   `gorm:"not null;uniqueIndex"`
 	Name            string `gorm:"size:180;not null"`
 	Notes           string `gorm:"type:text"`
-	Tags            JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags            JSONB  `gorm:"not null;default:'[]'"`
 	ArchivedAt      *time.Time
 
 	Configuration ResearchConfiguration `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
@@ -1555,7 +1555,7 @@ type ResearchStage struct {
 	StageKey        string `gorm:"size:128;not null"`
 	StageType       string `gorm:"size:48;not null;index"`
 	ManifestHash    string `gorm:"size:128;not null;index"`
-	Manifest        JSONB  `gorm:"type:jsonb;not null"`
+	Manifest        JSONB  `gorm:"not null"`
 	ComputeTaskID   *uint  `gorm:"index"`
 	Status          string `gorm:"size:32;not null;index"`
 	RequestedCount  int    `gorm:"not null;default:0"`
@@ -1580,8 +1580,8 @@ type ResearchEvaluationPoint struct {
 	ConfigurationID           uint   `gorm:"not null;index;uniqueIndex:idx_research_point_configuration_vector"`
 	VectorHash                string `gorm:"size:128;not null;uniqueIndex:idx_research_point_configuration_vector"`
 	CoordinateKey             string `gorm:"size:512;not null"`
-	Coordinates               JSONB  `gorm:"type:jsonb;not null"`
-	Parameters                JSONB  `gorm:"type:jsonb;not null"`
+	Coordinates               JSONB  `gorm:"not null"`
+	Parameters                JSONB  `gorm:"not null"`
 	Legality                  string `gorm:"size:24;not null;index"`
 	Status                    string `gorm:"size:32;not null;index"`
 	BacktestResultID          *uint  `gorm:"index"`
@@ -1589,7 +1589,7 @@ type ResearchEvaluationPoint struct {
 	BacktestResultContentHash string `gorm:"size:128;index"`
 	MetricsVersion            string `gorm:"size:48"`
 	MetricsHash               string `gorm:"size:128;index"`
-	Metrics                   JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Metrics                   JSONB  `gorm:"not null;default:'{}'"`
 	Qualified                 bool   `gorm:"not null;default:false;index"`
 
 	Configuration  ResearchConfiguration `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
@@ -1605,7 +1605,7 @@ type ResearchPointOrigin struct {
 	OriginKey  string `gorm:"size:160;not null;uniqueIndex:idx_research_point_origin"`
 	OriginType string `gorm:"size:48;not null;index"`
 	SobolIndex *int64 `gorm:"index"`
-	Reason     JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Reason     JSONB  `gorm:"not null;default:'{}'"`
 }
 
 type ResearchAnalysisSnapshot struct {
@@ -1621,7 +1621,7 @@ type ResearchAnalysisSnapshot struct {
 	RobustnessSnapshotID uint   `gorm:"not null;index"`
 	Completeness         string `gorm:"size:32;not null;index"`
 	ContentHash          string `gorm:"size:128;not null;index"`
-	Summary              JSONB  `gorm:"type:jsonb;not null"`
+	Summary              JSONB  `gorm:"not null"`
 }
 
 type RobustRegion struct {
@@ -1630,8 +1630,8 @@ type RobustRegion struct {
 	AnalysisSnapshotID uint   `gorm:"not null;index;uniqueIndex:idx_research_region_component"`
 	ComponentID        string `gorm:"size:128;not null;uniqueIndex:idx_research_region_component"`
 	Completeness       string `gorm:"size:32;not null;index"`
-	Boundary           JSONB  `gorm:"type:jsonb;not null"`
-	Lineage            JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Boundary           JSONB  `gorm:"not null"`
+	Lineage            JSONB  `gorm:"not null;default:'[]'"`
 }
 
 type RobustRegionPoint struct {
@@ -1654,13 +1654,13 @@ type RobustCandidate struct {
 	Version            string `gorm:"size:48;not null"`
 	SourceKind         string `gorm:"size:32;not null;index"`
 	Completeness       string `gorm:"size:32;not null;index"`
-	Roles              JSONB  `gorm:"type:jsonb;not null"`
+	Roles              JSONB  `gorm:"not null"`
 	AdoptionUnitHash   string `gorm:"size:128;not null;index"`
-	AdoptionUnit       JSONB  `gorm:"type:jsonb;not null"`
+	AdoptionUnit       JSONB  `gorm:"not null"`
 	Name               string `gorm:"size:180"`
 	Notes              string `gorm:"type:text"`
-	Tags               JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
-	Lineage            JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags               JSONB  `gorm:"not null;default:'[]'"`
+	Lineage            JSONB  `gorm:"not null;default:'[]'"`
 	ArchivedAt         *time.Time
 }
 
@@ -1676,7 +1676,7 @@ type CandidateAnalysisLink struct {
 	SourceID          string `gorm:"size:128"`
 	SourceVersion     string `gorm:"size:48"`
 	SourceContentHash string `gorm:"size:128"`
-	PartialSnapshot   JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	PartialSnapshot   JSONB  `gorm:"not null;default:'{}'"`
 	ErrorMessage      string `gorm:"type:text"`
 }
 
@@ -1689,7 +1689,7 @@ type CandidateGeneLink struct {
 	CandidateVersion string `gorm:"size:48;not null"`
 	ImportedAt       time.Time
 	LastPromotedAt   *time.Time
-	PromotionAudit   JSONB `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	PromotionAudit   JSONB `gorm:"not null;default:'[]'"`
 }
 
 type ResearchSeries struct {
@@ -1701,10 +1701,10 @@ type ResearchSeries struct {
 	Name                 string `gorm:"size:180;not null"`
 	SchemaVersion        string `gorm:"size:48;not null"`
 	CommonBackgroundHash string `gorm:"size:128;not null;index"`
-	CommonBackground     JSONB  `gorm:"type:jsonb;not null"`
-	ChangedFactors       JSONB  `gorm:"type:jsonb;not null"`
+	CommonBackground     JSONB  `gorm:"not null"`
+	ChangedFactors       JSONB  `gorm:"not null"`
 	CommonSchemaHash     string `gorm:"size:128;not null;index"`
-	CommonSchema         JSONB  `gorm:"type:jsonb;not null"`
+	CommonSchema         JSONB  `gorm:"not null"`
 	ArchivedAt           *time.Time
 }
 
@@ -1718,7 +1718,7 @@ type ResearchSeriesMember struct {
 	SeriesID        uint  `gorm:"not null;index;uniqueIndex:idx_research_series_member"`
 	ConfigurationID uint  `gorm:"not null;index;uniqueIndex:idx_research_series_member"`
 	DisplayOrder    int   `gorm:"not null"`
-	FactorValues    JSONB `gorm:"type:jsonb;not null"`
+	FactorValues    JSONB `gorm:"not null"`
 }
 
 func (ResearchSeriesMember) TableName() string { return "parameter_research_series_members" }
@@ -1730,12 +1730,12 @@ type ResearchComparisonSnapshot struct {
 	SnapshotKey        string `gorm:"size:128;not null;uniqueIndex"`
 	SchemaVersion      string `gorm:"size:48;not null"`
 	Eligibility        string `gorm:"size:40;not null;index"`
-	EligibilityReasons JSONB  `gorm:"type:jsonb;not null"`
-	MemberHashes       JSONB  `gorm:"type:jsonb;not null"`
+	EligibilityReasons JSONB  `gorm:"not null"`
+	MemberHashes       JSONB  `gorm:"not null"`
 	CommonManifestHash string `gorm:"size:128;not null;index"`
-	CommonManifest     JSONB  `gorm:"type:jsonb;not null"`
-	Missing            JSONB  `gorm:"type:jsonb;not null"`
-	Differences        JSONB  `gorm:"type:jsonb;not null"`
+	CommonManifest     JSONB  `gorm:"not null"`
+	Missing            JSONB  `gorm:"not null"`
+	Differences        JSONB  `gorm:"not null"`
 	ContentHash        string `gorm:"size:128;not null;index"`
 }
 
@@ -1754,13 +1754,13 @@ type SurrogateModelSnapshot struct {
 	SchemaVersion        string `gorm:"size:48;not null"`
 	TrainingPointSetHash string `gorm:"size:128;not null;index"`
 	BatchFoldHash        string `gorm:"size:128;not null"`
-	ModelSettings        JSONB  `gorm:"type:jsonb;not null"`
-	OOFMetrics           JSONB  `gorm:"type:jsonb;not null"`
+	ModelSettings        JSONB  `gorm:"not null"`
+	OOFMetrics           JSONB  `gorm:"not null"`
 	CanGuideReturn       bool   `gorm:"not null;default:false"`
 	CanGuideDrawdown     bool   `gorm:"not null;default:false"`
 	CanGuideConservative bool   `gorm:"not null;default:false"`
 	ArtifactHash         string `gorm:"size:128;not null;index"`
-	Artifact             JSONB  `gorm:"type:jsonb;not null"`
+	Artifact             JSONB  `gorm:"not null"`
 	ContentHash          string `gorm:"size:128;not null;index"`
 	Status               string `gorm:"size:32;not null;index"`
 	ComputeTaskID        *uint  `gorm:"index"`
@@ -1771,14 +1771,14 @@ type SurrogateProposal struct {
 	CreatedAt           time.Time
 	SurrogateSnapshotID uint   `gorm:"not null;index;uniqueIndex:idx_surrogate_proposal_vector"`
 	VectorHash          string `gorm:"size:128;not null;uniqueIndex:idx_surrogate_proposal_vector"`
-	ProposalTypes       JSONB  `gorm:"type:jsonb;not null"`
-	Coordinates         JSONB  `gorm:"type:jsonb;not null"`
-	Parameters          JSONB  `gorm:"type:jsonb;not null"`
-	Predictions         JSONB  `gorm:"type:jsonb;not null"`
-	Uncertainty         JSONB  `gorm:"type:jsonb;not null"`
+	ProposalTypes       JSONB  `gorm:"not null"`
+	Coordinates         JSONB  `gorm:"not null"`
+	Parameters          JSONB  `gorm:"not null"`
+	Predictions         JSONB  `gorm:"not null"`
+	Uncertainty         JSONB  `gorm:"not null"`
 	CandidatePoolHash   string `gorm:"size:128;not null"`
 	ActualPointID       *uint  `gorm:"index"`
-	ActualError         JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	ActualError         JSONB  `gorm:"not null;default:'{}'"`
 }
 
 // RandomParameterBatch is H's immutable random-question identity. TargetCount
@@ -1795,14 +1795,14 @@ type RandomParameterBatch struct {
 	RangeVersion          string `gorm:"size:48;not null"`
 	ParameterSpaceVersion string `gorm:"size:48;not null"`
 	ParameterSpaceHash    string `gorm:"size:128;not null;index"`
-	ParameterSpace        JSONB  `gorm:"type:jsonb;not null"`
+	ParameterSpace        JSONB  `gorm:"not null"`
 	FixedStructureHash    string `gorm:"size:128;not null;index"`
 	ModelArtifactHash     string `gorm:"size:128;index"`
 	PredictionSchemaHash  string `gorm:"size:128;index"`
 	DynamicPolicyHash     string `gorm:"size:128;index"`
 	AttemptCount          int    `gorm:"not null;default:0"`
 	RejectionCount        int    `gorm:"not null;default:0"`
-	RejectReasons         JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	RejectReasons         JSONB  `gorm:"not null;default:'{}'"`
 	ContentHash           string `gorm:"size:128;not null;index"`
 	ArchivedAt            *time.Time
 }
@@ -1812,8 +1812,8 @@ type RandomParameterRecord struct {
 	CreatedAt             time.Time
 	BatchID               uint   `gorm:"not null;index;uniqueIndex:idx_random_parameter_batch_index"`
 	SequenceIndex         int    `gorm:"not null;uniqueIndex:idx_random_parameter_batch_index"`
-	Coordinates           JSONB  `gorm:"type:jsonb;not null"`
-	Parameters            JSONB  `gorm:"type:jsonb;not null"`
+	Coordinates           JSONB  `gorm:"not null"`
+	Parameters            JSONB  `gorm:"not null"`
 	ContentHash           string `gorm:"size:128;not null;index"`
 	BacktestResultID      *uint  `gorm:"index"`
 	BacktestResultVersion string `gorm:"size:48"`
@@ -1831,7 +1831,7 @@ type ControlAnalysisTask struct {
 	TaskKey                 string `gorm:"size:128;not null;uniqueIndex:idx_control_task_owner_key"`
 	Name                    string `gorm:"size:180;not null"`
 	Notes                   string `gorm:"type:text"`
-	Tags                    JSONB  `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags                    JSONB  `gorm:"not null;default:'[]'"`
 	Status                  string `gorm:"size:32;not null;index"`
 	SourceKind              string `gorm:"size:32;not null;index"`
 	SourceGenomeID          *uint  `gorm:"index"`
@@ -1851,7 +1851,7 @@ type ControlAnalysisTask struct {
 	PredictionSchemaHash    string `gorm:"size:128;index"`
 	DynamicPolicyHash       string `gorm:"size:128;index"`
 	CanonicalHash           string `gorm:"size:128;not null;index"`
-	Canonical               JSONB  `gorm:"type:jsonb;not null"`
+	Canonical               JSONB  `gorm:"not null"`
 	ComputeTaskID           *uint  `gorm:"index"`
 	LatestSnapshotID        *uint  `gorm:"index"`
 	StartedAt               *time.Time
@@ -1872,7 +1872,7 @@ type ControlEvaluation struct {
 	BacktestResultVersion     string `gorm:"size:48;not null"`
 	BacktestResultContentHash string `gorm:"size:128;not null;index"`
 	PerformanceReportID       *uint  `gorm:"index"`
-	Summary                   JSONB  `gorm:"type:jsonb;not null"`
+	Summary                   JSONB  `gorm:"not null"`
 	SummaryHash               string `gorm:"size:128;not null;index"`
 }
 
@@ -1890,8 +1890,8 @@ type ControlAnalysisSnapshot struct {
 	FailedCount           int    `gorm:"not null"`
 	CancelledCount        int    `gorm:"not null"`
 	CacheHitCount         int    `gorm:"not null"`
-	Summary               JSONB  `gorm:"type:jsonb;not null"`
-	DetailManifest        JSONB  `gorm:"type:jsonb;not null"`
+	Summary               JSONB  `gorm:"not null"`
+	DetailManifest        JSONB  `gorm:"not null"`
 	ContentHash           string `gorm:"size:128;not null;index"`
 }
 
@@ -1915,7 +1915,7 @@ type KlineInverseStudy struct {
 	SchemaVersion          string     `gorm:"size:48;not null"`
 	Name                   string     `gorm:"size:180;not null"`
 	Notes                  string     `gorm:"type:text"`
-	Tags                   JSONB      `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	Tags                   JSONB      `gorm:"not null;default:'[]'"`
 	Status                 string     `gorm:"size:32;not null;index"`
 	CurrentStage           string     `gorm:"size:48;not null;default:draft"`
 	SourceKind             string     `gorm:"size:32;not null;index"`
@@ -1943,7 +1943,7 @@ type KlineInverseStudy struct {
 	BoundsHash             string     `gorm:"size:128;not null;index"`
 	CalibrationSourceHash  string     `gorm:"size:128;not null;index"`
 	CanonicalHash          string     `gorm:"size:128;not null;index"`
-	Canonical              JSONB      `gorm:"type:jsonb;not null"`
+	Canonical              JSONB      `gorm:"not null"`
 	CurrentSnapshotID      *uint      `gorm:"index"`
 	ArchivedAt             *time.Time `gorm:"index"`
 	StartedAt              *time.Time
@@ -1956,12 +1956,12 @@ type KlineInverseCalibration struct {
 	CreatedAt         time.Time
 	StudyID           uint   `gorm:"not null;uniqueIndex"`
 	SchemaVersion     string `gorm:"size:48;not null"`
-	SourceSnapshot    JSONB  `gorm:"type:jsonb;not null"`
+	SourceSnapshot    JSONB  `gorm:"not null"`
 	SourceContentHash string `gorm:"size:128;not null;index"`
-	ObservedBounds    JSONB  `gorm:"type:jsonb;not null"`
-	FinalBounds       JSONB  `gorm:"type:jsonb;not null"`
-	FeatureRanges     JSONB  `gorm:"type:jsonb;not null"`
-	Centers           JSONB  `gorm:"type:jsonb;not null"`
+	ObservedBounds    JSONB  `gorm:"not null"`
+	FinalBounds       JSONB  `gorm:"not null"`
+	FeatureRanges     JSONB  `gorm:"not null"`
+	Centers           JSONB  `gorm:"not null"`
 	CalibrationSeed   int64  `gorm:"not null"`
 	CalibrationCount  int    `gorm:"not null"`
 	CellCount         int    `gorm:"not null"`
@@ -1982,14 +1982,14 @@ type KlineInverseBatch struct {
 	BatchType          string `gorm:"size:32;not null;index"`
 	SchemaVersion      string `gorm:"size:48;not null"`
 	ManifestHash       string `gorm:"size:128;not null;index"`
-	Manifest           JSONB  `gorm:"type:jsonb;not null"`
+	Manifest           JSONB  `gorm:"not null"`
 	CompatibilityHash  string `gorm:"size:128;not null;index"`
 	Budget             int    `gorm:"not null"`
 	RNGStart           int64  `gorm:"not null"`
 	RNGEnd             int64  `gorm:"not null"`
 	CheckpointPosition int64  `gorm:"not null;default:0"`
 	CheckpointHash     string `gorm:"size:128"`
-	Checkpoint         JSONB  `gorm:"type:jsonb;not null;default:'{}'::jsonb"`
+	Checkpoint         JSONB  `gorm:"not null;default:'{}'"`
 	ComputeTaskID      *uint  `gorm:"index"`
 	Status             string `gorm:"size:32;not null;index"`
 	CompletedCount     int    `gorm:"not null;default:0"`
@@ -2014,8 +2014,8 @@ type KlineInversePath struct {
 	DatesHash         string `gorm:"size:128;not null;index"`
 	CoordinatesHash   string `gorm:"size:128;not null;index"`
 	OHLCContentHash   string `gorm:"size:128;not null;index"`
-	Coordinates       JSONB  `gorm:"type:jsonb;not null"`
-	OHLC              JSONB  `gorm:"type:jsonb;not null"`
+	Coordinates       JSONB  `gorm:"not null"`
+	OHLC              JSONB  `gorm:"not null"`
 	Permanent         bool   `gorm:"not null;default:false;index"`
 	PermanentReason   string `gorm:"size:64"`
 }
@@ -2037,7 +2037,7 @@ type KlineInverseEvaluation struct {
 	QAbsolute                 float64 `gorm:"type:double precision;not null"`
 	FeaturesVersion           string  `gorm:"size:64;not null"`
 	FeaturesHash              string  `gorm:"size:128;not null;index"`
-	Features                  JSONB   `gorm:"type:jsonb;not null"`
+	Features                  JSONB   `gorm:"not null"`
 	BacktestResultID          uint    `gorm:"not null;index"`
 	BacktestResultVersion     string  `gorm:"size:48;not null"`
 	BacktestResultContentHash string  `gorm:"size:128;not null;index"`
@@ -2062,7 +2062,7 @@ type KlineInverseLineageEdge struct {
 	Amplitude          float64 `gorm:"type:double precision;not null;default:0"`
 	ChangedStart       int     `gorm:"not null;default:0"`
 	ChangedLength      int     `gorm:"not null;default:0"`
-	ChangedChannels    JSONB   `gorm:"type:jsonb;not null;default:'[]'::jsonb"`
+	ChangedChannels    JSONB   `gorm:"not null;default:'[]'"`
 	RNGPosition        int64   `gorm:"not null"`
 	VariationVersion   string  `gorm:"size:64;not null"`
 }
@@ -2082,9 +2082,9 @@ type KlineInverseArchiveSnapshot struct {
 	BCellCount         int    `gorm:"not null"`
 	PermanentPathCount int    `gorm:"not null"`
 	LineageEdgeCount   int    `gorm:"not null"`
-	Summary            JSONB  `gorm:"type:jsonb;not null"`
-	ActiveParents      JSONB  `gorm:"type:jsonb;not null"`
-	CellSummary        JSONB  `gorm:"type:jsonb;not null"`
+	Summary            JSONB  `gorm:"not null"`
+	ActiveParents      JSONB  `gorm:"not null"`
+	CellSummary        JSONB  `gorm:"not null"`
 	ContentHash        string `gorm:"size:128;not null;index"`
 }
 
@@ -2096,7 +2096,7 @@ type KlineInverseProbeBatch struct {
 	AnchorPathID      uint   `gorm:"not null;index"`
 	CompatibilityHash string `gorm:"size:128;not null;index"`
 	ManifestHash      string `gorm:"size:128;not null;index"`
-	Manifest          JSONB  `gorm:"type:jsonb;not null"`
+	Manifest          JSONB  `gorm:"not null"`
 	Status            string `gorm:"size:32;not null;index"`
 }
 
@@ -2109,4 +2109,30 @@ type KlineInverseSourceLink struct {
 	SourceVersion     string `gorm:"size:64;not null"`
 	SourceContentHash string `gorm:"size:128;not null;index"`
 	BackLink          string `gorm:"size:256"`
+}
+
+type TWDispositionEvent struct {
+	ID                   uint `gorm:"primaryKey"`
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Market               string `gorm:"size:16;not null;index;uniqueIndex:idx_tw_disposition_event_key"`
+	StockCode            string `gorm:"size:16;not null;index;uniqueIndex:idx_tw_disposition_event_key"`
+	StockName            string `gorm:"size:64;not null"`
+	YahooSymbol          string `gorm:"size:24;not null;index"`
+	AnnounceDate         string `gorm:"size:16;not null;index;uniqueIndex:idx_tw_disposition_event_key"`
+	StartDate            string `gorm:"size:16;not null;index;uniqueIndex:idx_tw_disposition_event_key"`
+	EndDate              string `gorm:"size:16;not null;index"`
+	DispositionDays      int    `gorm:"not null;default:0"`
+	MatchIntervalMinutes int    `gorm:"not null;default:0;index"`
+	PreCollectType       string `gorm:"size:32;not null;default:other"`
+	IsDayTradeRelated    bool   `gorm:"not null;default:false;index"`
+	CumulativeCount      int    `gorm:"not null;default:0"`
+	CountTag             string `gorm:"size:16;not null;default:first;index"`
+	Regime               string `gorm:"size:32;not null;default:legacy_pre_202608;index"`
+	MeasureText          string `gorm:"type:text"`
+	ReasonText           string `gorm:"type:text"`
+}
+
+func (TWDispositionEvent) TableName() string {
+	return "tw_disposition_events"
 }
