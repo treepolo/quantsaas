@@ -3,11 +3,15 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"quantsaas/internal/saas/config"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -18,7 +22,7 @@ type DB struct {
 }
 
 func NewDB(cfg config.DatabaseConfig) (*DB, error) {
-	if cfg.DSN == "" {
+	if strings.TrimSpace(cfg.DSN) == "" {
 		return nil, fmt.Errorf("database DSN is required")
 	}
 
@@ -27,22 +31,68 @@ func NewDB(cfg config.DatabaseConfig) (*DB, error) {
 	// some dialect paths. Disable SQL trace so path payloads cannot inflate
 	// Docker/WSL log caches; services still return operation errors normally.
 	dbLogger := gormlogger.Default.LogMode(gormlogger.Silent)
-	gdb, err := gorm.Open(postgres.Open(cfg.DSN), &gorm.Config{Logger: dbLogger})
-	if err != nil {
-		return nil, fmt.Errorf("open postgres: %w", err)
+	driver := cfg.ResolveDriver()
+	var (
+		gdb *gorm.DB
+		err error
+	)
+	if driver == "sqlite" {
+		sqliteDSN, prepErr := prepareSQLiteDSN(cfg.DSN)
+		if prepErr != nil {
+			return nil, fmt.Errorf("prepare sqlite: %w", prepErr)
+		}
+		gdb, err = gorm.Open(sqlite.Open(sqliteDSN), &gorm.Config{Logger: dbLogger})
+		if err != nil {
+			return nil, fmt.Errorf("open sqlite: %w", err)
+		}
+	} else {
+		gdb, err = gorm.Open(postgres.Open(cfg.DSN), &gorm.Config{Logger: dbLogger})
+		if err != nil {
+			return nil, fmt.Errorf("open postgres: %w", err)
+		}
 	}
 
 	sqlDB, err := gdb.DB()
 	if err != nil {
 		return nil, fmt.Errorf("unwrap sql db: %w", err)
 	}
-	applyPoolConfig(sqlDB, cfg)
+	if driver == "sqlite" {
+		sqlDB.SetMaxIdleConns(1)
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetConnMaxLifetime(0)
+		_ = gdb.Exec("PRAGMA journal_mode=WAL;").Error
+		_ = gdb.Exec("PRAGMA busy_timeout=5000;").Error
+		_ = gdb.Exec("PRAGMA foreign_keys=ON;").Error
+	} else {
+		applyPoolConfig(sqlDB, cfg)
+	}
 
 	if err := AutoMigrate(gdb); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}
 
 	return &DB{DB: gdb}, nil
+}
+
+func prepareSQLiteDSN(raw string) (string, error) {
+	dsn := strings.TrimSpace(raw)
+	dsn = strings.TrimPrefix(dsn, "sqlite://")
+	if dsn == "" {
+		return "", fmt.Errorf("empty sqlite path")
+	}
+	if dsn == ":memory:" || strings.HasPrefix(strings.ToLower(dsn), "file:") {
+		return dsn, nil
+	}
+	pathOnly := dsn
+	if idx := strings.Index(pathOnly, "?"); idx >= 0 {
+		pathOnly = pathOnly[:idx]
+	}
+	if dir := filepath.Dir(pathOnly); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("create sqlite dir %s: %w", dir, err)
+		}
+	}
+	return dsn, nil
 }
 
 // AutoMigrate keeps the GORM model list as the only schema source for the
@@ -147,6 +197,7 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&ResearchDataset{},
 		&ResearchDatasetSeries{},
 		&DailyExecutionSnapshot{},
+		&TWDispositionEvent{},
 	); err != nil {
 		return err
 	}

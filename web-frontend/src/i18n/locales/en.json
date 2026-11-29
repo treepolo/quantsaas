@@ -16,10 +16,10 @@
     "settings": "Settings"
   },
   "navGroup": {
-    "dataPreparation": "1. Prepare Data",
-    "researchExecution": "2. Run Research",
-    "analysis": "3. Validate & Interpret",
-    "management": "4. Manage"
+    "independentResearch": "Research Tools",
+    "dataCenter": "Data Center",
+    "coreStrategy": "Core Strategy Lab",
+    "management": "System"
   },
   "common": {
     "loading": "Loading",

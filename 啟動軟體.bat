@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\dev\compose-up.ps1" -OpenBrowser
-pause
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\dev\run-native.ps1" %*
+if errorlevel 1 pause

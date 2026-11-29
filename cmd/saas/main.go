@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,17 +36,24 @@ import (
 )
 
 func main() {
+	defaultConfigPath := strings.TrimSpace(os.Getenv("CONFIG_PATH"))
+	if defaultConfigPath == "" {
+		defaultConfigPath = "config.yaml"
+	}
+	configPath := flag.String("config", defaultConfigPath, "path to config yaml")
+	flag.Parse()
+
 	logger, _ := zap.NewProduction()
 	defer logger.Sync()
 
-	cfg, err := config.Load("config.yaml")
+	cfg, err := config.Load(*configPath)
 	if err != nil {
-		logger.Fatal("load config failed", zap.Error(err))
+		logger.Fatal("load config failed", zap.String("config", *configPath), zap.Error(err))
 	}
 
 	db, err := store.NewDB(cfg.Database)
 	if err != nil {
-		logger.Fatal("init db failed", zap.Error(err))
+		logger.Fatal("init db failed", zap.String("driver", cfg.Database.ResolveDriver()), zap.Error(err))
 	}
 	sqlDB, _ := db.DB.DB()
 	defer sqlDB.Close()
@@ -55,7 +66,11 @@ func main() {
 	if err != nil {
 		logger.Fatal("init redis failed", zap.Error(err))
 	}
-	defer redisClient.Close()
+	if redisClient != nil {
+		defer redisClient.Close()
+	} else {
+		logger.Info("redis disabled; running without external cache")
+	}
 
 	authService, err := auth.NewService(cfg.JWT)
 	if err != nil {
@@ -147,13 +162,73 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("SaaS server listening", zap.String("addr", cfg.Server.Addr))
+		logger.Info("SaaS server listening", zap.String("addr", cfg.Server.Addr), zap.String("db_driver", cfg.Database.ResolveDriver()))
+		printAccessURLs(cfg.Server.Addr, cfg.Database.ResolveDriver())
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Fatal("http server failed", zap.Error(err))
 		}
 	}()
 
 	waitForShutdown(logger, server, scheduler, computeTasks, hub)
+}
+
+func printAccessURLs(addr string, driver string) {
+	port := "8080"
+	if _, p, err := net.SplitHostPort(addr); err == nil && p != "" {
+		port = p
+	}
+	fmt.Printf("\n==================================================\n")
+	fmt.Printf("QuantSaaS 已啟動 (資料庫: %s)\n", driver)
+	fmt.Printf("  本機網址:      http://localhost:%s\n", port)
+	lanURLs, tailscaleURLs := discoverNetworkURLs(port)
+	for _, u := range lanURLs {
+		fmt.Printf("  手機區網網址:  %s\n", u)
+	}
+	for _, u := range tailscaleURLs {
+		fmt.Printf("  Tailscale網址: %s\n", u)
+	}
+	fmt.Printf("提示：關閉此視窗或按 Ctrl+C 即完全退出並釋放記憶體。\n")
+	fmt.Printf("==================================================\n\n")
+}
+
+func discoverNetworkURLs(port string) (lan []string, tailscale []string) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, nil
+	}
+	_, tailscaleCIDR, _ := net.ParseCIDR("100.64.0.0/10")
+	seen := map[string]bool{}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, rawAddr := range addrs {
+			ipNet, ok := rawAddr.(*net.IPNet)
+			if !ok || ipNet.IP == nil {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			ipStr := ip4.String()
+			if seen[ipStr] {
+				continue
+			}
+			seen[ipStr] = true
+			url := fmt.Sprintf("http://%s:%s", ipStr, port)
+			if tailscaleCIDR != nil && tailscaleCIDR.Contains(ip4) {
+				tailscale = append(tailscale, url)
+			} else if ip4.IsPrivate() {
+				lan = append(lan, url)
+			}
+		}
+	}
+	return lan, tailscale
 }
 
 func waitForShutdown(logger *zap.Logger, server *http.Server, scheduler *saascron.Scheduler, computeTasks *computetask.Service, hub *ws.Hub) {
