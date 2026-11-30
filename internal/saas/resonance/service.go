@@ -138,6 +138,73 @@ type UpdateSavedModelRequest struct {
 	Tags  string `json:"tags"`
 }
 
+func (s *Service) loadSearchDatasets(
+	ctx context.Context,
+	userID uint,
+	primaryInstrumentID string,
+	primaryVersionID uint,
+	primaryLabel string,
+	interval string,
+	startMs int64,
+	endMs int64,
+	cfg resengine.SearchConfig,
+) ([]resengine.MarketDataset, error) {
+	loadOne := func(instID string, verID uint, iv string, label string) (resengine.MarketDataset, error) {
+		iv = strings.TrimSpace(iv)
+		if iv == "" {
+			iv = interval
+		}
+		rawBars, err := s.marketData.MarketChartBars(ctx, userID, strings.TrimSpace(instID), verID, iv, startMs, endMs, 50000)
+		if err != nil {
+			return resengine.MarketDataset{}, err
+		}
+		if len(rawBars) < 80 {
+			return resengine.MarketDataset{}, fmt.Errorf("標的 %s K 線筆數不足（目前 %d 根，參數搜尋至少需 80 根）", label, len(rawBars))
+		}
+		bars := make([]resengine.Bar, len(rawBars))
+		for i, b := range rawBars {
+			bars[i] = resengine.Bar{
+				TimeMs: b.OpenTime,
+				Open:   b.Open,
+				High:   b.High,
+				Low:    b.Low,
+				Close:  b.Close,
+				Volume: b.Volume,
+			}
+		}
+		if strings.TrimSpace(label) == "" {
+			label = strings.TrimSpace(instID)
+		}
+		return resengine.MarketDataset{
+			Label:      label,
+			Bars:       bars,
+			SplitIndex: resengine.SplitBarIndex(len(bars), cfg.TrainRatio),
+		}, nil
+	}
+
+	primary, err := loadOne(primaryInstrumentID, primaryVersionID, interval, primaryLabel)
+	if err != nil {
+		return nil, err
+	}
+	datasets := []resengine.MarketDataset{primary}
+	seen := map[string]bool{
+		fmt.Sprintf("%s|%d", strings.TrimSpace(primaryInstrumentID), primaryVersionID): true,
+	}
+	for _, ex := range cfg.ExtraTargets {
+		key := fmt.Sprintf("%s|%d", strings.TrimSpace(ex.InstrumentID), ex.VersionID)
+		if seen[key] || (strings.TrimSpace(ex.InstrumentID) == "" && ex.VersionID == 0) {
+			continue
+		}
+		seen[key] = true
+		ds, err := loadOne(ex.InstrumentID, ex.VersionID, ex.Interval, ex.SymbolLabel)
+		if err != nil {
+			return nil, err
+		}
+		datasets = append(datasets, ds)
+	}
+	return datasets, nil
+}
+
 func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSearchTaskRequest) (*SearchTaskDTO, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("資料庫未就緒")
@@ -180,44 +247,26 @@ func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSe
 		endMs = time.Now().AddDate(5, 0, 0).UnixMilli()
 	}
 
-	rawBars, err := s.marketData.MarketChartBars(
-		ctx,
-		userID,
-		strings.TrimSpace(req.InstrumentID),
-		req.VersionID,
-		interval,
-		startMs,
-		endMs,
-		50000,
-	)
+	symbolLabel := strings.TrimSpace(req.SymbolLabel)
+	if symbolLabel == "" {
+		symbolLabel = strings.TrimSpace(req.InstrumentID)
+	}
+	datasets, err := s.loadSearchDatasets(ctx, userID, req.InstrumentID, req.VersionID, symbolLabel, interval, startMs, endMs, cfg)
 	if err != nil {
 		return nil, err
 	}
-	if len(rawBars) < 80 {
-		return nil, fmt.Errorf("K 線筆數不足（目前 %d 根，參數搜尋至少需 80 根）", len(rawBars))
-	}
-
-	bars := make([]resengine.Bar, len(rawBars))
-	for i, b := range rawBars {
-		bars[i] = resengine.Bar{
-			TimeMs: b.OpenTime,
-			Open:   b.Open,
-			High:   b.High,
-			Low:    b.Low,
-			Close:  b.Close,
-			Volume: b.Volume,
-		}
-	}
-
-	splitIdx := resengine.SplitBarIndex(len(bars), cfg.TrainRatio)
+	bars := datasets[0].Bars
+	splitIdx := datasets[0].SplitIndex
 	var splitTimeMs int64
 	if splitIdx > 0 && splitIdx < len(bars) {
 		splitTimeMs = bars[splitIdx].TimeMs
 	}
-
-	symbolLabel := strings.TrimSpace(req.SymbolLabel)
-	if symbolLabel == "" {
-		symbolLabel = strings.TrimSpace(req.InstrumentID)
+	if len(datasets) > 1 {
+		labels := make([]string, len(datasets))
+		for i, d := range datasets {
+			labels[i] = d.Label
+		}
+		symbolLabel = fmt.Sprintf("聯測 %d 市場 (%s)", len(datasets), strings.Join(labels, " + "))
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -272,9 +321,9 @@ func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSe
 	s.mu.Unlock()
 
 	if isGA {
-		go s.runGAWorker(runCtx, row.ID, bars, splitIdx, cfg, act, nil, 0, 1, popSize, generations)
+		go s.runGAWorker(runCtx, row.ID, datasets, cfg, act, nil, 0, 1, popSize, generations)
 	} else {
-		go s.runSearchWorker(runCtx, row.ID, bars, splitIdx, candidates, cfg, act, nil, 0, 0)
+		go s.runSearchWorker(runCtx, row.ID, datasets, candidates, cfg, act, nil, 0, 0)
 	}
 
 	return s.toTaskDTO(row, false), nil
@@ -362,29 +411,12 @@ func (s *Service) ContinueSearchTask(ctx context.Context, userID uint, taskID ui
 		return nil, fmt.Errorf("未能產生新的未探索參數組合，可嘗試切換為擴大探索模式")
 	}
 
-	rawBars, err := s.marketData.MarketChartBars(
-		ctx,
-		userID,
-		strings.TrimSpace(row.InstrumentID),
-		row.VersionID,
-		row.Interval,
-		row.StartTimeMs,
-		row.EndTimeMs,
-		50000,
-	)
+	datasets, err := s.loadSearchDatasets(ctx, userID, row.InstrumentID, row.VersionID, row.SymbolLabel, row.Interval, row.StartTimeMs, row.EndTimeMs, cfg)
 	if err != nil {
 		return nil, err
 	}
-	bars := make([]resengine.Bar, len(rawBars))
-	for i, b := range rawBars {
-		bars[i] = resengine.Bar{
-			TimeMs: b.OpenTime,
-			Open:   b.Open,
-			High:   b.High,
-			Low:    b.Low,
-			Close:  b.Close,
-			Volume: b.Volume,
-		}
+	if len(datasets) == 1 && row.SplitIndex > 0 && row.SplitIndex < len(datasets[0].Bars) {
+		datasets[0].SplitIndex = row.SplitIndex
 	}
 
 	baseCompleted := row.CompletedCandidates
@@ -425,9 +457,9 @@ func (s *Service) ContinueSearchTask(ctx context.Context, userID uint, taskID ui
 	s.mu.Unlock()
 
 	if useGA {
-		go s.runGAWorker(runCtx, row.ID, bars, row.SplitIndex, cfg, act, prevTop, baseCompleted, newGen, popSize, gens)
+		go s.runGAWorker(runCtx, row.ID, datasets, cfg, act, prevTop, baseCompleted, newGen, popSize, gens)
 	} else {
-		go s.runSearchWorker(runCtx, row.ID, bars, row.SplitIndex, newCandidates, cfg, act, prevTop, baseCompleted, baseQualified)
+		go s.runSearchWorker(runCtx, row.ID, datasets, newCandidates, cfg, act, prevTop, baseCompleted, baseQualified)
 	}
 	return s.toTaskDTO(row, true), nil
 }
@@ -435,8 +467,7 @@ func (s *Service) ContinueSearchTask(ctx context.Context, userID uint, taskID ui
 func (s *Service) runSearchWorker(
 	ctx context.Context,
 	taskID uint,
-	bars []resengine.Bar,
-	splitIdx int,
+	datasets []resengine.MarketDataset,
 	candidates []resengine.Params,
 	cfg resengine.SearchConfig,
 	act *activeSearch,
@@ -505,7 +536,7 @@ func (s *Service) runSearchWorker(
 				if ctx.Err() != nil {
 					return
 				}
-				cand, err := resengine.EvaluateCandidate(bars, splitIdx, candidates[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+				cand, err := resengine.EvaluateCandidateMultiMarket(datasets, candidates[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
 				if err == nil {
 					results[idx] = cand
 					valid[idx] = true
@@ -581,8 +612,7 @@ func (s *Service) runSearchWorker(
 func (s *Service) runGAWorker(
 	ctx context.Context,
 	taskID uint,
-	bars []resengine.Bar,
-	splitIdx int,
+	datasets []resengine.MarketDataset,
 	cfg resengine.SearchConfig,
 	act *activeSearch,
 	prevTop []resengine.CandidateResult,
@@ -630,7 +660,7 @@ func (s *Service) runGAWorker(
 					if ctx.Err() != nil {
 						return
 					}
-					cand, err := resengine.EvaluateCandidate(bars, splitIdx, batch[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+					cand, err := resengine.EvaluateCandidateMultiMarket(datasets, batch[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
 					if err == nil {
 						results[idx] = cand
 						valid[idx] = true

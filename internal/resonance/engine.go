@@ -81,9 +81,10 @@ type Params struct {
 	DivergenceLookback int     `json:"divergence_lookback"`
 
 	// Adaptive Swing (Volatility-Regime + IBS short-term swing)
-	IBSThreshold  float64 `json:"ibs_threshold,omitempty"`    // IBS dip threshold (0.05..0.50, default 0.30)
-	VolPeriod     int     `json:"vol_period,omitempty"`       // realized volatility lookback days (5..30, default 10)
-	CalmVolCapPct float64 `json:"calm_vol_cap_pct,omitempty"` // annualized vol % cap for calm trend hold (10..40, default 20)
+	IBSThreshold    float64 `json:"ibs_threshold,omitempty"`      // IBS dip threshold (0.05..0.50, default 0.30)
+	VolPeriod       int     `json:"vol_period,omitempty"`         // realized volatility lookback days (5..30, default 10)
+	CalmVolCapPct   float64 `json:"calm_vol_cap_pct,omitempty"`   // annualized vol % cap for calm trend hold (10..40, default 20)
+	BearReboundRSI2 float64 `json:"bear_rebound_rsi2,omitempty"`  // 0=off; >0 (e.g. 5) enables bear-market panic rebound (RSI(2)<X & IBS<IBSThreshold -> Close>High[i-1])
 
 	// Trading & risk rules (no position sizing; full +1 / 0 / -1)
 	TradeMode       string  `json:"trade_mode"`
@@ -305,6 +306,12 @@ func NormalizeAndValidate(p Params) (Params, error) {
 		if p.CalmVolCapPct > 60.0 {
 			p.CalmVolCapPct = 60.0
 		}
+		if p.BearReboundRSI2 < 0 {
+			p.BearReboundRSI2 = 0
+		}
+		if p.BearReboundRSI2 > 25 {
+			p.BearReboundRSI2 = 25
+		}
 	}
 	switch p.SlopeFilter {
 	case "", SlopeNone:
@@ -456,6 +463,7 @@ type indicatorSeries struct {
 	atr         []float64
 	ibs         []float64
 	realizedVol []float64
+	rsi2        []float64
 	readyAt     int
 }
 
@@ -637,6 +645,7 @@ func computeIndicators(bars []Bar, p Params) indicatorSeries {
 	if p.TradeMode == ModeAdaptiveSwing {
 		ind.ibs = computeIBS(bars)
 		ind.realizedVol = computeRealizedVol(bars, p.VolPeriod)
+		ind.rsi2 = computeRSI(bars, 2)
 		ind.readyAt = maxInt(p.SlowMA, p.VolPeriod+2)
 	}
 	return ind
@@ -1376,6 +1385,7 @@ func detectAdaptiveSwingSignals(bars []Bar, ind indicatorSeries, p Params) ([]Si
 	}
 	belowStreak := 0
 	inLongLeg := false
+	inBearRebound := false
 
 	for i := ind.readyAt; i < n; i++ {
 		if i < 2 {
@@ -1394,23 +1404,13 @@ func detectAdaptiveSwingSignals(bars []Bar, ind indicatorSeries, p Params) ([]Si
 		}
 		calmTrend := aboveSlow && ind.fastMA[i] > ind.midMA[i] && ind.realizedVol[i] < p.CalmVolCapPct
 		ibsDip := aboveSlow && ind.ibs[i] < p.IBSThreshold
+		bearPanicDip := p.RegimeFilter && p.BearReboundRSI2 > 0 && !aboveSlow && ind.rsi2[i] < p.BearReboundRSI2 && ind.ibs[i] < p.IBSThreshold
 
-		// Stateless per-bar flags for simulator (ensures stop-loss re-entry works cleanly)
-		if calmTrend {
-			flags[i].rightEntry = true
-		} else if ibsDip {
-			flags[i].leftBuy = true
-		}
-		if p.RegimeFilter && belowStreak >= confirmN {
-			flags[i].longExit = true
-		} else if !calmTrend && b.Close > prev.High {
-			flags[i].leftSell = true
-		}
-
-		// Visual markers emitted only on clean state transitions
 		if !inLongLeg {
+			inBearRebound = false
 			if calmTrend {
 				inLongLeg = true
+				flags[i].rightEntry = true
 				markers = append(markers, SignalMarker{
 					Index:   i,
 					TimeMs:  b.TimeMs,
@@ -1421,6 +1421,7 @@ func detectAdaptiveSwingSignals(bars []Bar, ind indicatorSeries, p Params) ([]Si
 				})
 			} else if ibsDip {
 				inLongLeg = true
+				flags[i].leftBuy = true
 				markers = append(markers, SignalMarker{
 					Index:   i,
 					TimeMs:  b.TimeMs,
@@ -1429,10 +1430,40 @@ func detectAdaptiveSwingSignals(bars []Bar, ind indicatorSeries, p Params) ([]Si
 					Score:   2,
 					Reasons: []string{fmt.Sprintf("短波段低點買進 (IBS=%.2f<%.2f)", ind.ibs[i], p.IBSThreshold)},
 				})
+			} else if bearPanicDip {
+				inLongLeg = true
+				inBearRebound = true
+				flags[i].leftBuy = true
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalLeftBuy,
+					Price:   b.Low,
+					Score:   2,
+					Reasons: []string{fmt.Sprintf("熊市極端超賣搶反彈 (RSI2=%.1f<%.0f & IBS=%.2f)", ind.rsi2[i], p.BearReboundRSI2, ind.ibs[i])},
+				})
 			}
 		} else {
-			if flags[i].longExit {
+			if inBearRebound {
+				if b.Close > prev.High {
+					inLongLeg = false
+					inBearRebound = false
+					flags[i].leftSell = true
+					markers = append(markers, SignalMarker{
+						Index:   i,
+						TimeMs:  b.TimeMs,
+						Type:    SignalLeftSell,
+						Price:   b.High,
+						Score:   2,
+						Reasons: []string{"熊市反彈高點止盈 (收盤突破前日高點)"},
+					})
+				} else if aboveSlow {
+					// Transitioned back into bull regime while holding rebound
+					inBearRebound = false
+				}
+			} else if p.RegimeFilter && belowStreak >= confirmN {
 				inLongLeg = false
+				flags[i].longExit = true
 				markers = append(markers, SignalMarker{
 					Index:   i,
 					TimeMs:  b.TimeMs,
@@ -1441,8 +1472,9 @@ func detectAdaptiveSwingSignals(bars []Bar, ind indicatorSeries, p Params) ([]Si
 					Score:   2,
 					Reasons: []string{fmt.Sprintf("收盤連續%d日跌破慢線平倉", confirmN)},
 				})
-			} else if flags[i].leftSell {
+			} else if !calmTrend && b.Close > prev.High {
 				inLongLeg = false
+				flags[i].leftSell = true
 				markers = append(markers, SignalMarker{
 					Index:   i,
 					TimeMs:  b.TimeMs,

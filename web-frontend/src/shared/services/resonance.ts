@@ -43,6 +43,7 @@ export type ResonanceParams = {
   ibs_threshold?: number;
   vol_period?: number;
   calm_vol_cap_pct?: number;
+  bear_rebound_rsi2?: number;
   trade_mode: ResonanceTradeMode;
   allow_short: boolean;
   regime_filter?: boolean;
@@ -187,6 +188,7 @@ export type ResonanceSearchRanges = {
   ibs_threshold?: FloatRange;
   vol_period?: IntRange;
   calm_vol_cap_pct?: FloatRange;
+  bear_rebound_rsi2?: FloatRange;
 };
 
 export type ResonanceSearchSpace = {
@@ -231,9 +233,26 @@ export type ResonanceSearchSpace = {
   short_leverages?: number[];
 };
 
+export type ResonanceMarketTarget = {
+  instrument_id: string;
+  version_id: number;
+  symbol_label: string;
+  interval: string;
+};
+
+export type ResonanceMarketEvalSummary = {
+  label: string;
+  score: number;
+  qualified: boolean;
+  train: ResonanceSummary;
+  test?: ResonanceSummary;
+  full: ResonanceSummary;
+};
+
 export type ResonanceSearchConfig = {
   base_params: ResonanceParams;
   space: ResonanceSearchSpace;
+  extra_targets?: ResonanceMarketTarget[];
   method: ResonanceSearchMethod;
   max_samples: number;
   seed: number;
@@ -252,6 +271,7 @@ export type ResonanceCandidateResult = {
   train: ResonanceSummary;
   test?: ResonanceSummary;
   full: ResonanceSummary;
+  markets?: ResonanceMarketEvalSummary[];
 };
 
 export type ResonanceSearchTask = {

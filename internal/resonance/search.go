@@ -66,6 +66,7 @@ type SearchRanges struct {
 	IBSThreshold       *FloatRange `json:"ibs_threshold,omitempty"`
 	VolPeriod          *IntRange   `json:"vol_period,omitempty"`
 	CalmVolCapPct      *FloatRange `json:"calm_vol_cap_pct,omitempty"`
+	BearReboundRSI2    *FloatRange `json:"bear_rebound_rsi2,omitempty"`
 }
 
 type SearchSpace struct {
@@ -110,28 +111,52 @@ type SearchSpace struct {
 	ShortLeverages      []float64     `json:"short_leverages,omitempty"`
 }
 
+type MarketTarget struct {
+	InstrumentID string `json:"instrument_id"`
+	VersionID    uint   `json:"version_id"`
+	SymbolLabel  string `json:"symbol_label"`
+	Interval     string `json:"interval"`
+}
+
+type MarketDataset struct {
+	Label      string
+	Bars       []Bar
+	SplitIndex int
+}
+
+type MarketEvalSummary struct {
+	Label     string   `json:"label"`
+	Score     float64  `json:"score"`
+	Qualified bool     `json:"qualified"`
+	Train     Summary  `json:"train"`
+	Test      *Summary `json:"test,omitempty"`
+	Full      Summary  `json:"full"`
+}
+
 type SearchConfig struct {
-	BaseParams          Params      `json:"base_params"`
-	Space               SearchSpace `json:"space"`
-	Method              string      `json:"method"`                 // "random" | "grid"
-	MaxSamples          int         `json:"max_samples"`            // 10 .. 20000
-	Seed                int64       `json:"seed"`
-	TrainRatio          float64     `json:"train_ratio"`            // 0 (no split) or 0.50 .. 0.90 (default 0.70)
-	MinTrades           int         `json:"min_trades"`             // minimum trades in train set
-	MaxDrawdownLimitPct float64     `json:"max_drawdown_limit_pct"` // 0 = unlimited; e.g. 30 means |MaxDD| <= 30%
-	Objective           string      `json:"objective"`              // default "calmar"
-	TopK                int         `json:"top_k"`                  // default 50
+	BaseParams          Params         `json:"base_params"`
+	Space               SearchSpace    `json:"space"`
+	ExtraTargets        []MarketTarget `json:"extra_targets,omitempty"`
+	Method              string         `json:"method"`                 // "ga" | "random" | "grid"
+	MaxSamples          int            `json:"max_samples"`            // 10 .. 20000
+	Seed                int64          `json:"seed"`
+	TrainRatio          float64        `json:"train_ratio"`            // 0 (no split) or 0.50 .. 0.90 (default 0.70)
+	MinTrades           int            `json:"min_trades"`             // minimum trades in train set
+	MaxDrawdownLimitPct float64        `json:"max_drawdown_limit_pct"` // 0 = unlimited; e.g. 30 means |MaxDD| <= 30%
+	Objective           string         `json:"objective"`              // default "calmar"
+	TopK                int            `json:"top_k"`                  // default 50
 }
 
 type CandidateResult struct {
-	Rank                int      `json:"rank"`
-	Params              Params   `json:"params"`
-	Score               float64  `json:"score"`
-	Qualified           bool     `json:"qualified"`
-	ConstraintViolation float64  `json:"constraint_violation,omitempty"`
-	Train               Summary  `json:"train"`
-	Test                *Summary `json:"test,omitempty"`
-	Full                Summary  `json:"full"`
+	Rank                int                 `json:"rank"`
+	Params              Params              `json:"params"`
+	Score               float64             `json:"score"`
+	Qualified           bool                `json:"qualified"`
+	ConstraintViolation float64             `json:"constraint_violation,omitempty"`
+	Train               Summary             `json:"train"`
+	Test                *Summary            `json:"test,omitempty"`
+	Full                Summary             `json:"full"`
+	Markets             []MarketEvalSummary `json:"markets,omitempty"`
 }
 
 func DefaultSearchRanges() *SearchRanges {
@@ -802,6 +827,112 @@ func GenerateRefinedCandidates(elites []Params, cfg SearchConfig, count int, see
 	return out
 }
 
+// EvaluateCandidateMultiMarket evaluates a parameter candidate across 1 or more independent markets.
+// When multiple markets are provided, Score uses a maximin robust blend (0.55*Mean + 0.45*Min)
+// so a candidate must perform well on EVERY selected market (preventing single-market overfitting).
+func EvaluateCandidateMultiMarket(
+	datasets []MarketDataset,
+	rawParams Params,
+	objective string,
+	minTrades int,
+	maxDDLimitPct float64,
+) (CandidateResult, error) {
+	if len(datasets) == 0 {
+		return CandidateResult{}, fmt.Errorf("未提供任何市場資料集")
+	}
+	if len(datasets) == 1 {
+		return EvaluateCandidate(datasets[0].Bars, datasets[0].SplitIndex, rawParams, objective, minTrades, maxDDLimitPct)
+	}
+
+	evals := make([]CandidateResult, 0, len(datasets))
+	markets := make([]MarketEvalSummary, 0, len(datasets))
+	allQualified := true
+	totalViolation := 0.0
+	sumScore := 0.0
+	minScore := math.Inf(1)
+	hasTest := true
+
+	for _, ds := range datasets {
+		ev, err := EvaluateCandidate(ds.Bars, ds.SplitIndex, rawParams, objective, minTrades, maxDDLimitPct)
+		if err != nil {
+			return CandidateResult{}, err
+		}
+		evals = append(evals, ev)
+		markets = append(markets, MarketEvalSummary{
+			Label:     ds.Label,
+			Score:     ev.Score,
+			Qualified: ev.Qualified,
+			Train:     ev.Train,
+			Test:      ev.Test,
+			Full:      ev.Full,
+		})
+		if !ev.Qualified {
+			allQualified = false
+		}
+		totalViolation += ev.ConstraintViolation
+		sumScore += ev.Score
+		if ev.Score < minScore {
+			minScore = ev.Score
+		}
+		if ev.Test == nil {
+			hasTest = false
+		}
+	}
+
+	n := float64(len(evals))
+	round3 := func(v float64) float64 { return math.Round(v*1000) / 1000 }
+	round4 := func(v float64) float64 { return math.Round(v*10000) / 10000 }
+	avgSummary := func(getter func(CandidateResult) Summary) Summary {
+		var out Summary
+		for _, ev := range evals {
+			s := getter(ev)
+			out.TotalReturnPct += s.TotalReturnPct
+			out.AnnualizedReturnPct += s.AnnualizedReturnPct
+			out.BuyHoldReturnPct += s.BuyHoldReturnPct
+			out.ExcessReturnPct += s.ExcessReturnPct
+			out.MaxDrawdownPct += s.MaxDrawdownPct
+			out.CalmarRatio += s.CalmarRatio
+			out.BuyHoldMaxDDPct += s.BuyHoldMaxDDPct
+			out.TradeCount += s.TradeCount
+			out.WinRate += s.WinRate
+			out.ProfitFactor += s.ProfitFactor
+			out.AvgReturnPct += s.AvgReturnPct
+			out.AvgHoldBars += s.AvgHoldBars
+		}
+		out.TotalReturnPct = round2(out.TotalReturnPct / n)
+		out.AnnualizedReturnPct = round2(out.AnnualizedReturnPct / n)
+		out.BuyHoldReturnPct = round2(out.BuyHoldReturnPct / n)
+		out.ExcessReturnPct = round2(out.ExcessReturnPct / n)
+		out.MaxDrawdownPct = round2(out.MaxDrawdownPct / n)
+		out.CalmarRatio = round3(out.CalmarRatio / n)
+		out.BuyHoldMaxDDPct = round2(out.BuyHoldMaxDDPct / n)
+		out.TradeCount = int(math.Round(float64(out.TradeCount) / n))
+		out.WinRate = round2(out.WinRate / n)
+		out.ProfitFactor = round3(out.ProfitFactor / n)
+		out.AvgReturnPct = round2(out.AvgReturnPct / n)
+		out.AvgHoldBars = round2(out.AvgHoldBars / n)
+		return out
+	}
+
+	meanScore := sumScore / n
+	robustScore := round4(0.55*meanScore + 0.45*minScore)
+
+	res := CandidateResult{
+		Params:              evals[0].Params,
+		Score:               robustScore,
+		Qualified:           allQualified,
+		ConstraintViolation: round4(totalViolation),
+		Train:               avgSummary(func(c CandidateResult) Summary { return c.Train }),
+		Full:                avgSummary(func(c CandidateResult) Summary { return c.Full }),
+		Markets:             markets,
+	}
+	if hasTest {
+		tAvg := avgSummary(func(c CandidateResult) Summary { return *c.Test })
+		res.Test = &tAvg
+	}
+	return res, nil
+}
+
 // MergeAndRankCandidates merges previous top candidates with newly evaluated candidates,
 // deduplicating by paramKey and keeping the topK highest scoring models.
 func MergeAndRankCandidates(prev []CandidateResult, next []CandidateResult, topK int) []CandidateResult {
@@ -820,7 +951,7 @@ func MergeAndRankCandidates(prev []CandidateResult, next []CandidateResult, topK
 }
 
 func paramKey(p Params) string {
-	return fmt.Sprintf("%s|%v|%v|%d|%s|%d|%s|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%.2f|%d|%.1f|%s|%.5f|%.5f",
+	return fmt.Sprintf("%s|%v|%v|%d|%s|%d|%s|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%.2f|%d|%.1f|%.1f|%s|%.5f|%.5f",
 		p.TradeMode, p.AllowShort, p.RegimeFilter, p.ExitConfirmBars, p.SlopeFilter, p.SlopeLookback, p.LongExitRule, p.ShortCoverRule,
 		p.LongLeverage, p.ShortLeverage, p.LeftMinScore, p.RightMinScore, p.LeftCooldownBars,
 		p.FastMA, p.MidMA, p.SlowMA, p.RSIPeriod, p.RSIOversold, p.RSIOverbought,
@@ -828,7 +959,7 @@ func paramKey(p Params) string {
 		p.BOLLPeriod, p.BOLLStdDev, p.BiasThresholdPct,
 		p.WeightMA, p.WeightRSI, p.WeightMACD, p.WeightKDJ, p.WeightBOLL, p.WeightDivergence, p.DivergenceLookback,
 		p.StopLossPct, p.TrailingStopPct, p.ATRPeriod, p.ATRStopMult, p.TakeProfitPct,
-		p.IBSThreshold, p.VolPeriod, p.CalmVolCapPct,
+		p.IBSThreshold, p.VolPeriod, p.CalmVolCapPct, p.BearReboundRSI2,
 		p.ExecutionMode, p.FeeRate, p.SlippageRate,
 	)
 }

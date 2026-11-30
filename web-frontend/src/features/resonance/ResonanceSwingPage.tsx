@@ -892,6 +892,7 @@ export function ResonanceSwingPage() {
       {activeTab === "search" && (
         <ResonanceSearchPanel
           selectedSource={selectedSource ?? null}
+          availableSources={sources}
           baseParams={params}
           startTimeMs={startTimeMs}
           endTimeMs={endTimeMs}
@@ -912,10 +913,10 @@ export function ResonanceSwingPage() {
       {/* 核心條件列 */}
       <Card>
         {params.trade_mode === "adaptive_swing" && (
-          <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-200">
+          <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-200">
               <span>
-                <strong>波動自適應短波段雙引擎</strong>：低波牛市（快線&gt;中線 &amp; HV&lt;上限）持趨勢波段；高波震盪自動切換 IBS 低點買進、收盤突破前日高點止盈；收盤連續確認跌破慢線平倉避熊。
+                <strong>波動自適應短波段雙引擎</strong>：低波牛市（快線&gt;中線 &amp; HV&lt;上限）持趨勢；高波震盪自動切 IBS 低點買進、收盤過前高止盈；熊市（慢線下）可選開 <strong>RSI(2) 極端超賣搶反彈</strong>。
               </span>
               <button
                 type="button"
@@ -925,13 +926,14 @@ export function ResonanceSwingPage() {
                     ...prev,
                     trade_mode: "adaptive_swing",
                     fast_ma: 5,
-                    mid_ma: 10,
+                    mid_ma: 20,
                     slow_ma: 100,
                     regime_filter: true,
                     exit_confirm_bars: 3,
-                    ibs_threshold: 0.3,
-                    vol_period: 10,
-                    calm_vol_cap_pct: 20,
+                    ibs_threshold: 0.15,
+                    vol_period: 20,
+                    calm_vol_cap_pct: 24,
+                    bear_rebound_rsi2: 6,
                     allow_short: false,
                     stop_loss_pct: 0,
                     trailing_stop_pct: 0,
@@ -940,7 +942,7 @@ export function ResonanceSwingPage() {
                   }))
                 }
               >
-                重設研究基準 (5/10/100, IBS&lt;0.30, HV10&lt;20%)
+                套用四市場冠軍 (5/20/100, IBS&lt;0.15, HV20&lt;24%, 熊RSI2&lt;6)
               </button>
             </div>
             <div>
@@ -977,6 +979,20 @@ export function ResonanceSwingPage() {
                 className={inputClass}
                 value={params.calm_vol_cap_pct ?? 20}
                 onChange={(e) => patchParam("calm_vol_cap_pct", Math.max(8, Math.min(60, Number(e.target.value) || 20)))}
+              />
+            </div>
+            <div>
+              <label className={labelClass} title="0=關閉熊市交易；建議 5，於慢線下方逢 RSI(2)<5 且 IBS<門檻搶反彈，突破前日高點止盈">
+                熊市搶反彈 RSI2 (0=關)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                step={1}
+                className={inputClass}
+                value={params.bear_rebound_rsi2 ?? 0}
+                onChange={(e) => patchParam("bear_rebound_rsi2", Math.max(0, Math.min(20, Number(e.target.value) || 0)))}
               />
             </div>
             <div>

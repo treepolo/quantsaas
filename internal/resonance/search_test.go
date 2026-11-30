@@ -429,4 +429,18 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 	if len(ibsSeen) < 3 || len(volSeen) < 3 {
 		t.Fatalf("expected diverse IBS (%d) and CalmVolCapPct (%d) exploration", len(ibsSeen), len(volSeen))
 	}
+
+	// Verify multi-market joint evaluation uses maximin robust scoring and populates per-market breakdown
+	barsB := makeSyntheticBars(380)
+	ds := []MarketDataset{
+		{Label: "MKT_A", Bars: bars, SplitIndex: SplitBarIndex(len(bars), 0.7)},
+		{Label: "MKT_B", Bars: barsB, SplitIndex: SplitBarIndex(len(barsB), 0.7)},
+	}
+	multiRes, err := EvaluateCandidateMultiMarket(ds, p, ObjectiveCalmar, 1, 0)
+	if err != nil {
+		t.Fatalf("EvaluateCandidateMultiMarket failed: %v", err)
+	}
+	if len(multiRes.Markets) != 2 {
+		t.Fatalf("expected 2 per-market breakdown entries, got %d", len(multiRes.Markets))
+	}
 }

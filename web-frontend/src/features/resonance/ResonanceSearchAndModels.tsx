@@ -175,7 +175,8 @@ const DEFAULT_RANGES: Required<ResonanceSearchRanges> = {
   exit_confirm_bars: { min: 1, max: 3, step: 1 },
   ibs_threshold: { min: 0.2, max: 0.35, step: 0.05 },
   vol_period: { min: 5, max: 20, step: 5 },
-  calm_vol_cap_pct: { min: 16, max: 26, step: 2 }
+  calm_vol_cap_pct: { min: 16, max: 26, step: 2 },
+  bear_rebound_rsi2: { min: 3, max: 8, step: 1, allow_zero: true }
 };
 
 function IntRangeField({
@@ -448,6 +449,7 @@ function ResonanceLandscape2D({
 
 export function ResonanceSearchPanel({
   selectedSource,
+  availableSources = [],
   baseParams,
   startTimeMs,
   endTimeMs,
@@ -455,6 +457,7 @@ export function ResonanceSearchPanel({
   onAddCompare
 }: {
   selectedSource: MarketChartSource | null;
+  availableSources?: MarketChartSource[];
   baseParams: ResonanceParams;
   startTimeMs?: number;
   endTimeMs?: number;
@@ -462,6 +465,32 @@ export function ResonanceSearchPanel({
   onAddCompare?: (label: string, params: ResonanceParams) => void;
 }) {
   const queryClient = useQueryClient();
+  const [extraTargetKeys, setExtraTargetKeys] = useState<string[]>([]);
+  const sourceKeyOf = (s: MarketChartSource) => `${s.instrument.id}|${s.version_id || 0}|${s.interval || "1d"}`;
+  const dailySources = useMemo(
+    () => availableSources.filter((s) => (s.interval || "1d") === "1d"),
+    [availableSources]
+  );
+  const toggleExtraTarget = (key: string) => {
+    setExtraTargetKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+  const applyCrossMarketBundle = (symbols: string[]) => {
+    const primaryKey = selectedSource ? sourceKeyOf(selectedSource) : "";
+    const matched = dailySources
+      .filter((s) => {
+        const sym = (s.instrument.symbol || "").toUpperCase();
+        const name = (s.instrument.display_name || "").toUpperCase();
+        return symbols.some((t) => sym.includes(t) || name.includes(t));
+      })
+      .map(sourceKeyOf)
+      .filter((k) => k !== primaryKey);
+    setExtraTargetKeys(matched);
+    setNotice(
+      matched.length > 0
+        ? `已選取 ${matched.length + (primaryKey ? 1 : 0)} 個市場聯合尋優（採 55% 平均 + 45% 最弱市場防過擬合評分）`
+        : "目前資料庫尚未找到對應的額外日線市場"
+    );
+  };
   const saved = useMemo(() => loadSavedSearchSettings(), []);
 
   const [taskName, setTaskName] = useState("");
@@ -656,6 +685,14 @@ export function ResonanceSearchPanel({
         weight_bolls: parseIntList(weightBOLLText),
         weight_divergences: parseIntList(weightDivText)
       };
+      const extraTargets = dailySources
+        .filter((s) => extraTargetKeys.includes(sourceKeyOf(s)) && sourceKeyOf(s) !== sourceKeyOf(selectedSource))
+        .map((s) => ({
+          instrument_id: s.version_id ? "" : s.instrument.id,
+          version_id: s.version_id || 0,
+          symbol_label: s.instrument.symbol || s.instrument.display_name || s.instrument.id,
+          interval: s.interval || "1d"
+        }));
       return resonanceApi.startSearchTask({
         name: taskName.trim() || undefined,
         instrument_id: selectedSource.version_id ? undefined : selectedSource.instrument.id,
@@ -671,6 +708,7 @@ export function ResonanceSearchPanel({
             short_leverage: shortLeverage
           },
           space,
+          extra_targets: extraTargets.length > 0 ? extraTargets : undefined,
           method,
           max_samples: maxSamples,
           seed: Date.now() % 100000000,
@@ -871,9 +909,10 @@ export function ResonanceSearchPanel({
         mid_ma: { min: 8, max: 25, step: 1 },
         slow_ma: { min: 50, max: 150, step: 10 },
         exit_confirm_bars: { min: 1, max: 4, step: 1 },
-        ibs_threshold: { min: 0.2, max: 0.35, step: 0.05 },
-        vol_period: { min: 5, max: 20, step: 5 },
-        calm_vol_cap_pct: { min: 16, max: 26, step: 2 }
+        ibs_threshold: { min: 0.15, max: 0.3, step: 0.05 },
+        vol_period: { min: 10, max: 25, step: 5 },
+        calm_vol_cap_pct: { min: 18, max: 28, step: 2 },
+        bear_rebound_rsi2: { min: 4, max: 8, step: 1, allow_zero: true }
       });
       setEnableStopLoss(false);
       setEnableTrailingStop(false);
@@ -1242,6 +1281,62 @@ export function ResonanceSearchPanel({
           </button>
         </div>
 
+        {/* 跨市場聯合尋優選擇列 */}
+        {dailySources.length > 1 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-cyan-500/20 bg-cyan-500/[0.06] px-2.5 py-2 text-[11px]">
+            <span className="font-semibold text-cyan-200">跨市場聯測防過擬合：</span>
+            <button
+              type="button"
+              onClick={() => setExtraTargetKeys([])}
+              className={`rounded px-2 py-0.5 transition ${
+                extraTargetKeys.length === 0
+                  ? "bg-teal-500/25 text-teal-100 ring-1 ring-teal-400/50"
+                  : "bg-slate-900/80 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              僅單一標的
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCrossMarketBundle(["^NDX", "^SOX"])}
+              className="rounded border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-cyan-100 hover:bg-cyan-500/25"
+            >
+              費半 + 那指100
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCrossMarketBundle(["^NDX", "^SOX", "^GSPC", "^TWII"])}
+              className="rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-100 hover:bg-emerald-500/25"
+            >
+              四大指數全聯測 (NDX+SOX+GSPC+TWII)
+            </button>
+            <span className="mx-1 text-slate-600">|</span>
+            {dailySources.map((s) => {
+              const key = sourceKeyOf(s);
+              const isPrimary = selectedSource ? key === sourceKeyOf(selectedSource) : false;
+              const checked = isPrimary || extraTargetKeys.includes(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={isPrimary}
+                  onClick={() => toggleExtraTarget(key)}
+                  className={`rounded px-2 py-0.5 transition ${
+                    isPrimary
+                      ? "cursor-default bg-teal-500/30 text-teal-100 ring-1 ring-teal-400/60"
+                      : checked
+                        ? "bg-cyan-500/25 text-cyan-100 ring-1 ring-cyan-400/60"
+                        : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {s.instrument.symbol || s.instrument.display_name}
+                  {isPrimary ? " (主)" : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {showSpace && (
           <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
             {tradeModes.includes("adaptive_swing") && (
@@ -1249,7 +1344,7 @@ export function ResonanceSearchPanel({
                 <div className="mb-1.5 text-[11px] font-semibold text-cyan-300">
                   0. 波動自適應短波段參數（IBS 低點買進 + 低波趨勢上限）
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
                   <FloatRangeField
                     label="IBS 低點門檻 (0.05~0.50)"
                     step={0.05}
@@ -1266,6 +1361,12 @@ export function ResonanceSearchPanel({
                     step={1}
                     value={ranges.calm_vol_cap_pct}
                     onChange={(v) => updateRange("calm_vol_cap_pct", v)}
+                  />
+                  <FloatRangeField
+                    label="熊市搶反彈 RSI2 (0=關)"
+                    step={1}
+                    value={ranges.bear_rebound_rsi2}
+                    onChange={(v) => updateRange("bear_rebound_rsi2", v)}
                   />
                   <IntRangeField
                     label="跌破慢線確認根數"
@@ -1884,21 +1985,51 @@ export function ResonanceSearchPanel({
                               )}
                               ・左{c.params.left_min_score}/右{c.params.right_min_score}
                             </div>
-                            <div className="font-mono text-[11px] text-slate-400">
-                              EMA {c.params.fast_ma}/{c.params.mid_ma}/{c.params.slow_ma} ・ 權重 M{c.params.weight_ma}/R
-                              {c.params.weight_rsi}/D{c.params.weight_macd}/K{c.params.weight_kdj}/B{c.params.weight_boll}/背
-                              {c.params.weight_divergence}
-                            </div>
-                            <div className="font-mono text-[10px] text-slate-400">
-                              斜率:{slopeFilterLabels[c.params.slope_filter || "none"]}
-                              {c.params.slope_filter && c.params.slope_filter !== "none" ? `(${c.params.slope_lookback ?? 3})` : ""} ・ 多出:
-                              {exitRuleLabels[c.params.long_exit_rule || "fast_mid"]} ・ 空補:
-                              {exitRuleLabels[c.params.short_cover_rule || "fast_mid"]}
-                            </div>
+                            {c.params.trade_mode === "adaptive_swing" ? (
+                              <div className="font-mono text-[11px] text-cyan-300">
+                                EMA {c.params.fast_ma}/{c.params.mid_ma}/{c.params.slow_ma} ・ IBS&lt;{c.params.ibs_threshold ?? 0.3} ・ HV
+                                {c.params.vol_period ?? 10}&lt;{c.params.calm_vol_cap_pct ?? 20}% ・ 熊反彈RSI2&lt;
+                                {c.params.bear_rebound_rsi2 ?? 0} ・ 確認{c.params.exit_confirm_bars ?? 3}日
+                              </div>
+                            ) : (
+                              <>
+                                <div className="font-mono text-[11px] text-slate-400">
+                                  EMA {c.params.fast_ma}/{c.params.mid_ma}/{c.params.slow_ma} ・ 權重 M{c.params.weight_ma}/R
+                                  {c.params.weight_rsi}/D{c.params.weight_macd}/K{c.params.weight_kdj}/B{c.params.weight_boll}/背
+                                  {c.params.weight_divergence}
+                                </div>
+                                <div className="font-mono text-[10px] text-slate-400">
+                                  斜率:{slopeFilterLabels[c.params.slope_filter || "none"]}
+                                  {c.params.slope_filter && c.params.slope_filter !== "none" ? `(${c.params.slope_lookback ?? 3})` : ""} ・ 多出:
+                                  {exitRuleLabels[c.params.long_exit_rule || "fast_mid"]} ・ 空補:
+                                  {exitRuleLabels[c.params.short_cover_rule || "fast_mid"]}
+                                </div>
+                              </>
+                            )}
                             <div className="font-mono text-[10px] text-slate-500">
                               SL {c.params.stop_loss_pct}% / Trail {c.params.trailing_stop_pct}% / ATR {c.params.atr_stop_mult}x / TP{" "}
                               {c.params.take_profit_pct}%
                             </div>
+                            {c.markets && c.markets.length > 1 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {c.markets.map((mk) => {
+                                  const s = mk.test ?? mk.train;
+                                  return (
+                                    <span
+                                      key={mk.label}
+                                      className="rounded border border-white/10 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-200"
+                                      title={`樣本內 Cal=${fmtNum(mk.train.calmar_ratio)} / 樣本外 Cal=${fmtNum(s.calmar_ratio)} 年化${fmtPct(s.annualized_return_pct)} 回撤${fmtPct(s.max_drawdown_pct)} 勝率${s.win_rate.toFixed(0)}% (${s.trade_count}筆)`}
+                                    >
+                                      <span className="text-cyan-300">{mk.label}</span>{" "}
+                                      <span className={s.calmar_ratio >= 0.5 ? "text-emerald-300" : "text-amber-300"}>
+                                        Cal {fmtNum(s.calmar_ratio)}
+                                      </span>{" "}
+                                      ({fmtPct(s.annualized_return_pct)}/{fmtPct(s.max_drawdown_pct)})
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2 pr-2 font-mono font-semibold text-teal-300">
                             {fmtNum(c.train.calmar_ratio)}
