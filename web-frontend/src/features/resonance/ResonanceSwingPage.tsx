@@ -1468,8 +1468,39 @@ export function ResonanceSwingPage() {
                   type="number"
                   step={0.0005}
                   className={inputClass}
+                  title="單邊手續費率（如 0.0005 = 0.05%）"
                   value={params.fee_rate}
-                  onChange={(e) => patchParam("fee_rate", Number(e.target.value))}
+                  onChange={(e) => patchParam("fee_rate", Math.max(0, Number(e.target.value)))}
+                />
+              </div>
+            </div>
+            <div>
+              <label
+                className={labelClass}
+                title="滑價率：單邊買賣價差+開盤滑價（如 0.0005=0.05%）；ETF年化費用%：管理費+融資成本（實務約 1x:0.1%, 2x:3%, 3x:5.5%）"
+              >
+                單邊滑價率 / ETF年化費用%
+              </label>
+              <div className="grid grid-cols-2 gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  max={0.05}
+                  step={0.0001}
+                  className={inputClass}
+                  title="單邊買賣價差與開盤滑價（美股流動性ETF約 0.0003~0.0005）"
+                  value={params.slippage_rate}
+                  onChange={(e) => patchParam("slippage_rate", Math.max(0, Number(e.target.value)))}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  step={0.5}
+                  className={inputClass}
+                  title="ETF 每日扣減的年化總費用率%（含管理費+融資息差，如 2x≈3%、3x≈5.5%）"
+                  value={params.annual_drag_pct ?? 0}
+                  onChange={(e) => patchParam("annual_drag_pct", Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
                 />
               </div>
             </div>

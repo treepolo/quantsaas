@@ -99,6 +99,7 @@ type Params struct {
 	ShortLeverage        float64 `json:"short_leverage"`                   // 1.0 = short underlying, e.g. 2.0 / 3.0 = synthetic daily -Sx inverse ETF
 	TargetVolPct         float64 `json:"target_vol_pct,omitempty"`         // 0 = fixed 100% allocation; >0 (e.g. 28, 35) = dynamic ETF+Cash weight = clamp(TargetVol/(L*HV20), 0, 1) rebalanced at next open
 	RebalanceDeadbandPct float64 `json:"rebalance_deadband_pct,omitempty"` // min weight change % to trigger next-open rebalance (default 15 when TargetVolPct > 0)
+	AnnualDragPct        float64 `json:"annual_drag_pct,omitempty"`        // annualized ETF expense ratio + financing drag % (deducted daily from leveraged ETF NAV; e.g. 2x≈3%, 3x≈5.5%)
 	ExecutionMode        string  `json:"execution_mode"`
 	StopLossPct     float64 `json:"stop_loss_pct"`
 	TrailingStopPct float64 `json:"trailing_stop_pct"`
@@ -279,6 +280,12 @@ func NormalizeAndValidate(p Params) (Params, error) {
 		}
 	} else if p.RebalanceDeadbandPct < 0 {
 		p.RebalanceDeadbandPct = 0
+	}
+	if p.AnnualDragPct < 0 || math.IsNaN(p.AnnualDragPct) || math.IsInf(p.AnnualDragPct, 0) {
+		p.AnnualDragPct = 0
+	}
+	if p.AnnualDragPct > 30 {
+		p.AnnualDragPct = 30
 	}
 	if p.LeftMinScore < 1 || p.LeftMinScore > 12 {
 		return p, fmt.Errorf("左側共鳴門檻須介於 1 到 12")
@@ -1671,15 +1678,20 @@ func nextPositionFromFlags(pos int, f barSignalFlags, p Params) (hasAction bool,
 }
 
 // synthesizeDailyLeveragedBars generates a synthetic daily-reset leveraged ETF bar series
-// from underlying bars using the exact same daily return compounding rule as marketdata.buildDailyLeveragedRows.
+// from underlying bars using the exact same daily return compounding rule as marketdata.buildDailyLeveragedRows,
+// with optional daily NAV deduction for ETF expense ratio + swap financing drag (annualDragPct / 252).
 // Positive multiplier (e.g. +3.0) produces a daily leveraged long ETF; negative multiplier (e.g. -3.0) produces a daily inverse ETF.
-func synthesizeDailyLeveragedBars(src []Bar, multiplier float64) []Bar {
+func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct float64) []Bar {
 	n := len(src)
 	out := make([]Bar, n)
 	if n == 0 {
 		return out
 	}
 	const floorPrice = 0.0001
+	dailyDrag := 0.0
+	if annualDragPct > 0 {
+		dailyDrag = (annualDragPct / 100.0) / 252.0
+	}
 	clamp := func(v float64) float64 {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < floorPrice {
 			return floorPrice
@@ -1698,9 +1710,9 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64) []Bar {
 			}
 			cOpen = prevChildClose
 			if base > 0 {
-				cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/base-1)))
-				pH := clamp(prevChildClose * (1 + multiplier*(row.High/base-1)))
-				pL := clamp(prevChildClose * (1 + multiplier*(row.Low/base-1)))
+				cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/base-1) - dailyDrag))
+				pH := clamp(prevChildClose * (1 + multiplier*(row.High/base-1) - dailyDrag))
+				pL := clamp(prevChildClose * (1 + multiplier*(row.Low/base-1) - dailyDrag))
 				cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
 				cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
 			} else {
@@ -1708,9 +1720,9 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64) []Bar {
 			}
 		} else {
 			cOpen = clamp(prevChildClose * (1 + multiplier*(row.Open/prevSrcClose-1)))
-			cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/prevSrcClose-1)))
-			pH := clamp(prevChildClose * (1 + multiplier*(row.High/prevSrcClose-1)))
-			pL := clamp(prevChildClose * (1 + multiplier*(row.Low/prevSrcClose-1)))
+			cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/prevSrcClose-1) - dailyDrag))
+			pH := clamp(prevChildClose * (1 + multiplier*(row.High/prevSrcClose-1) - dailyDrag))
+			pL := clamp(prevChildClose * (1 + multiplier*(row.Low/prevSrcClose-1) - dailyDrag))
 			cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
 			cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
 		}
@@ -1742,12 +1754,12 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 
 	hv20 := computeRealizedVol(bars, 20)
 	longBars := bars
-	if math.Abs(p.LongLeverage-1.0) > 1e-6 {
-		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage)
+	if math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 {
+		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage, p.AnnualDragPct)
 	}
 	shortBars := bars
-	if p.AllowShort && math.Abs(p.ShortLeverage-1.0) > 1e-6 {
-		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage)
+	if p.AllowShort && (math.Abs(p.ShortLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0) {
+		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage, p.AnnualDragPct)
 	}
 	etfBarFor := func(i, side int) Bar {
 		if side == 1 {
@@ -2050,18 +2062,18 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 	equityCurve := make([]EquityPoint, n)
 	trades := make([]TradeRecord, 0, 64)
 
-	useLongETF := math.Abs(p.LongLeverage-1.0) > 1e-6
-	useShortETF := math.Abs(p.ShortLeverage-1.0) > 1e-6
+	useLongETF := math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0
+	useShortETF := math.Abs(p.ShortLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0
 	longBars := bars
 	longATR := atr
 	if useLongETF {
-		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage)
+		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage, p.AnnualDragPct)
 		longATR = computeATR(longBars, p.ATRPeriod)
 	}
 	shortBars := bars
 	shortATR := atr
 	if useShortETF {
-		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage)
+		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage, p.AnnualDragPct)
 		shortATR = computeATR(shortBars, p.ATRPeriod)
 	}
 

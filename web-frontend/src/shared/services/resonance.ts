@@ -56,6 +56,7 @@ export type ResonanceParams = {
   short_leverage: number;
   target_vol_pct?: number;
   rebalance_deadband_pct?: number;
+  annual_drag_pct?: number;
   execution_mode: ResonanceExecutionMode;
   stop_loss_pct: number;
   trailing_stop_pct: number;
