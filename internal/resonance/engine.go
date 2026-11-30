@@ -17,6 +17,19 @@ const (
 	SignalLeftSell   = "left_sell"
 	SignalRightEntry = "right_entry"
 	SignalRightExit  = "right_exit"
+	SignalLongExit   = "long_exit"
+	SignalShortCover = "short_cover"
+
+	SlopeNone     = "none"
+	SlopeFast     = "fast"
+	SlopeMid      = "mid"
+	SlopeSlow     = "slow"
+	SlopeFastSlow = "fast_slow"
+
+	ExitRuleFastMid   = "fast_mid"
+	ExitRuleFastSlow  = "fast_slow"
+	ExitRuleMidSlow   = "mid_slow"
+	ExitRuleCloseSlow = "close_slow"
 )
 
 type Bar struct {
@@ -54,19 +67,37 @@ type Params struct {
 	BOLLStdDev float64 `json:"boll_std_dev"`
 
 	// Resonance scoring & thresholds
-	BiasThresholdPct float64 `json:"bias_threshold_pct"`
-	LeftMinScore     int     `json:"left_min_score"`
-	RightMinScore    int     `json:"right_min_score"`
-	LeftCooldownBars int     `json:"left_cooldown_bars"`
+	BiasThresholdPct   float64 `json:"bias_threshold_pct"`
+	LeftMinScore       int     `json:"left_min_score"`
+	RightMinScore      int     `json:"right_min_score"`
+	LeftCooldownBars   int     `json:"left_cooldown_bars"`
+	WeightMA           int     `json:"weight_ma"`
+	WeightRSI          int     `json:"weight_rsi"`
+	WeightMACD         int     `json:"weight_macd"`
+	WeightKDJ          int     `json:"weight_kdj"`
+	WeightBOLL         int     `json:"weight_boll"`
+	WeightDivergence   int     `json:"weight_divergence"`
+	DivergenceLookback int     `json:"divergence_lookback"`
 
 	// Trading & risk rules (no position sizing; full +1 / 0 / -1)
-	TradeMode     string  `json:"trade_mode"`
-	AllowShort    bool    `json:"allow_short"`
-	ExecutionMode string  `json:"execution_mode"`
-	StopLossPct   float64 `json:"stop_loss_pct"`
-	TakeProfitPct float64 `json:"take_profit_pct"`
-	FeeRate       float64 `json:"fee_rate"`
-	SlippageRate  float64 `json:"slippage_rate"`
+	TradeMode       string  `json:"trade_mode"`
+	AllowShort      bool    `json:"allow_short"`
+	RegimeFilter    bool    `json:"regime_filter"`     // true = long only when Close > SlowMA; short only when Close < SlowMA
+	ExitConfirmBars int     `json:"exit_confirm_bars"` // consecutive bars confirming exit/cover (1..5, default 1)
+	SlopeFilter     string  `json:"slope_filter"`      // "none" | "fast" | "mid" | "slow" | "fast_slow"
+	SlopeLookback   int     `json:"slope_lookback"`    // bars to measure MA slope (default 3)
+	LongExitRule    string  `json:"long_exit_rule"`    // "fast_mid" | "fast_slow" | "mid_slow" | "close_slow"
+	ShortCoverRule  string  `json:"short_cover_rule"`  // "fast_mid" | "fast_slow" | "mid_slow" | "close_slow"
+	LongLeverage    float64 `json:"long_leverage"`    // 1.0 = spot/underlying, e.g. 2.0 / 3.0 = synthetic daily +Lx ETF
+	ShortLeverage   float64 `json:"short_leverage"`   // 1.0 = short underlying, e.g. 2.0 / 3.0 = synthetic daily -Sx inverse ETF
+	ExecutionMode   string  `json:"execution_mode"`
+	StopLossPct     float64 `json:"stop_loss_pct"`
+	TrailingStopPct float64 `json:"trailing_stop_pct"`
+	ATRPeriod       int     `json:"atr_period"`
+	ATRStopMult     float64 `json:"atr_stop_mult"`
+	TakeProfitPct   float64 `json:"take_profit_pct"`
+	FeeRate         float64 `json:"fee_rate"`
+	SlippageRate    float64 `json:"slippage_rate"`
 }
 
 func DefaultParams() Params {
@@ -85,17 +116,35 @@ func DefaultParams() Params {
 		KDJHigh:          80,
 		BOLLPeriod:       20,
 		BOLLStdDev:       2.0,
-		BiasThresholdPct: 5.0,
-		LeftMinScore:     3,
-		RightMinScore:    3,
-		LeftCooldownBars: 5,
-		TradeMode:        ModeCombined,
-		AllowShort:       true,
-		ExecutionMode:    ExecNextOpen,
-		StopLossPct:      0,
-		TakeProfitPct:    0,
-		FeeRate:          0.001,
-		SlippageRate:     0.0005,
+		BiasThresholdPct:   5.0,
+		LeftMinScore:       3,
+		RightMinScore:      3,
+		LeftCooldownBars:   5,
+		WeightMA:           1,
+		WeightRSI:          1,
+		WeightMACD:         1,
+		WeightKDJ:          1,
+		WeightBOLL:         1,
+		WeightDivergence:   1,
+		DivergenceLookback: 20,
+		TradeMode:          ModeCombined,
+		AllowShort:         false,
+		RegimeFilter:       true,
+		ExitConfirmBars:    2,
+		SlopeFilter:        SlopeNone,
+		SlopeLookback:      3,
+		LongExitRule:       ExitRuleCloseSlow,
+		ShortCoverRule:     ExitRuleCloseSlow,
+		LongLeverage:       1.0,
+		ShortLeverage:      1.0,
+		ExecutionMode:      ExecNextOpen,
+		StopLossPct:        0,
+		TrailingStopPct:    0,
+		ATRPeriod:          14,
+		ATRStopMult:        0,
+		TakeProfitPct:      0,
+		FeeRate:            0.001,
+		SlippageRate:       0.0005,
 	}
 }
 
@@ -152,11 +201,65 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	if p.BiasThresholdPct <= 0 {
 		p.BiasThresholdPct = def.BiasThresholdPct
 	}
-	if p.LeftMinScore < 1 || p.LeftMinScore > 5 {
-		return p, fmt.Errorf("左側共鳴門檻須介於 1 到 5")
+	if p.WeightMA < 0 {
+		p.WeightMA = 0
 	}
-	if p.RightMinScore < 1 || p.RightMinScore > 5 {
-		return p, fmt.Errorf("右側共鳴門檻須介於 1 到 5")
+	if p.WeightRSI < 0 {
+		p.WeightRSI = 0
+	}
+	if p.WeightMACD < 0 {
+		p.WeightMACD = 0
+	}
+	if p.WeightKDJ < 0 {
+		p.WeightKDJ = 0
+	}
+	if p.WeightBOLL < 0 {
+		p.WeightBOLL = 0
+	}
+	if p.WeightDivergence < 0 {
+		p.WeightDivergence = 0
+	}
+	// Backward compatibility for saved models created before weights existed
+	if p.WeightMA == 0 && p.WeightRSI == 0 && p.WeightMACD == 0 && p.WeightKDJ == 0 && p.WeightBOLL == 0 && p.WeightDivergence == 0 {
+		p.WeightMA = def.WeightMA
+		p.WeightRSI = def.WeightRSI
+		p.WeightMACD = def.WeightMACD
+		p.WeightKDJ = def.WeightKDJ
+		p.WeightBOLL = def.WeightBOLL
+		p.WeightDivergence = def.WeightDivergence
+	}
+	if p.DivergenceLookback <= 4 {
+		p.DivergenceLookback = def.DivergenceLookback
+	}
+	if p.DivergenceLookback > 120 {
+		p.DivergenceLookback = 120
+	}
+	if p.ATRPeriod <= 1 {
+		p.ATRPeriod = def.ATRPeriod
+	}
+	if p.TrailingStopPct < 0 {
+		p.TrailingStopPct = 0
+	}
+	if p.ATRStopMult < 0 {
+		p.ATRStopMult = 0
+	}
+	if p.LongLeverage <= 0 || math.IsNaN(p.LongLeverage) || math.IsInf(p.LongLeverage, 0) {
+		p.LongLeverage = 1.0
+	}
+	if p.LongLeverage > 10 {
+		p.LongLeverage = 10
+	}
+	if p.ShortLeverage <= 0 || math.IsNaN(p.ShortLeverage) || math.IsInf(p.ShortLeverage, 0) {
+		p.ShortLeverage = 1.0
+	}
+	if p.ShortLeverage > 10 {
+		p.ShortLeverage = 10
+	}
+	if p.LeftMinScore < 1 || p.LeftMinScore > 12 {
+		return p, fmt.Errorf("左側共鳴門檻須介於 1 到 12")
+	}
+	if p.RightMinScore < 1 || p.RightMinScore > 12 {
+		return p, fmt.Errorf("右側共鳴門檻須介於 1 到 12")
 	}
 	if p.LeftCooldownBars < 0 {
 		p.LeftCooldownBars = 0
@@ -167,6 +270,39 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	case ModeRightOnly, ModeLeftOnly, ModeCombined:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
+	}
+	switch p.SlopeFilter {
+	case "", SlopeNone:
+		p.SlopeFilter = SlopeNone
+	case SlopeFast, SlopeMid, SlopeSlow, SlopeFastSlow:
+	default:
+		return p, fmt.Errorf("不支援的斜率濾網: %s", p.SlopeFilter)
+	}
+	if p.SlopeLookback <= 0 {
+		p.SlopeLookback = def.SlopeLookback
+	}
+	if p.SlopeLookback > 30 {
+		p.SlopeLookback = 30
+	}
+	if p.ExitConfirmBars <= 0 {
+		p.ExitConfirmBars = 1
+	}
+	if p.ExitConfirmBars > 5 {
+		p.ExitConfirmBars = 5
+	}
+	switch p.LongExitRule {
+	case "", ExitRuleFastMid:
+		p.LongExitRule = ExitRuleFastMid
+	case ExitRuleFastSlow, ExitRuleMidSlow, ExitRuleCloseSlow:
+	default:
+		return p, fmt.Errorf("不支援的多頭出場規則: %s", p.LongExitRule)
+	}
+	switch p.ShortCoverRule {
+	case "", ExitRuleFastMid:
+		p.ShortCoverRule = ExitRuleFastMid
+	case ExitRuleFastSlow, ExitRuleMidSlow, ExitRuleCloseSlow:
+	default:
+		return p, fmt.Errorf("不支援的空頭回補規則: %s", p.ShortCoverRule)
 	}
 	switch p.ExecutionMode {
 	case "":
@@ -245,6 +381,7 @@ type Summary struct {
 	BuyHoldReturnPct    float64   `json:"buy_hold_return_pct"`
 	ExcessReturnPct     float64   `json:"excess_return_pct"`
 	MaxDrawdownPct      float64   `json:"max_drawdown_pct"`
+	CalmarRatio         float64   `json:"calmar_ratio"`
 	BuyHoldMaxDDPct     float64   `json:"buy_hold_max_drawdown_pct"`
 	TradeCount          int       `json:"trade_count"`
 	WinRate             float64   `json:"win_rate"`
@@ -281,6 +418,7 @@ type indicatorSeries struct {
 	bollMid   []float64
 	bollUpper []float64
 	bollLower []float64
+	atr       []float64
 	readyAt   int
 }
 
@@ -300,13 +438,15 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 
 	ind := computeIndicators(bars, params)
 	signals, barSignals := detectResonanceSignals(bars, ind, params)
-	summary, equity, trades := simulateTrades(bars, barSignals, params)
+	summary, equity, trades := simulateTrades(bars, barSignals, ind.atr, params)
 
 	sigCounts := map[string]int{
 		SignalLeftBuy:    0,
 		SignalLeftSell:   0,
 		SignalRightEntry: 0,
 		SignalRightExit:  0,
+		SignalLongExit:   0,
+		SignalShortCover: 0,
 	}
 	for _, s := range signals {
 		sigCounts[s.Type]++
@@ -366,6 +506,7 @@ func computeIndicators(bars []Bar, p Params) indicatorSeries {
 		kdjK:      make([]float64, n),
 		kdjD:      make([]float64, n),
 		kdjJ:      make([]float64, n),
+		atr:       computeATR(bars, p.ATRPeriod),
 	}
 
 	// MACD (O(N))
@@ -459,6 +600,36 @@ func computeIndicators(bars []Bar, p Params) indicatorSeries {
 	return ind
 }
 
+func computeATR(bars []Bar, period int) []float64 {
+	n := len(bars)
+	out := make([]float64, n)
+	if n == 0 || period <= 0 {
+		return out
+	}
+	trSum := 0.0
+	for i := 0; i < n; i++ {
+		tr := bars[i].High - bars[i].Low
+		if i > 0 {
+			prevClose := bars[i-1].Close
+			hDiff := math.Abs(bars[i].High - prevClose)
+			lDiff := math.Abs(bars[i].Low - prevClose)
+			if hDiff > tr {
+				tr = hDiff
+			}
+			if lDiff > tr {
+				tr = lDiff
+			}
+		}
+		if i < period {
+			trSum += tr
+			out[i] = trSum / float64(i+1)
+		} else {
+			out[i] = (out[i-1]*float64(period-1) + tr) / float64(period)
+		}
+	}
+	return out
+}
+
 func computeEMA(bars []Bar, period int) []float64 {
 	n := len(bars)
 	out := make([]float64, n)
@@ -525,6 +696,8 @@ type barSignalFlags struct {
 	leftSell   bool
 	rightEntry bool
 	rightExit  bool
+	longExit   bool
+	shortCover bool
 }
 
 func detectResonanceSignals(bars []Bar, ind indicatorSeries, p Params) ([]SignalMarker, []barSignalFlags) {
@@ -535,40 +708,195 @@ func detectResonanceSignals(bars []Bar, ind indicatorSeries, p Params) ([]Signal
 	lastLeftBuy := -1_000_000
 	lastLeftSell := -1_000_000
 	rightState := 0 // 1 = bullish, -1 = bearish, 0 = neutral
+	inLongLeg := false
+	inShortLeg := false
+	prevHadBullDiv := false
+	prevHadBearDiv := false
+	prevBullSlopeOK := false
+	prevBearSlopeOK := false
+	leftBuyConsumedRSI := false
+	leftSellConsumedRSI := false
+	leftBuyConsumedBOLL := false
+	leftSellConsumedBOLL := false
+	leftBuyConsumedBias := false
+	leftSellConsumedBias := false
+
+	wantLeft := p.TradeMode == ModeLeftOnly || p.TradeMode == ModeCombined
+	wantRight := p.TradeMode == ModeRightOnly || p.TradeMode == ModeCombined
 
 	for i := ind.readyAt; i < n; i++ {
-		b := bars[i]
-		if b.Close <= 0 || ind.slowMA[i] <= 0 {
+		if i < 2 {
 			continue
 		}
-		biasPct := (b.Close - ind.slowMA[i]) / ind.slowMA[i] * 100.0
+		b := bars[i]
+		prev := bars[i-1]
+		if b.Close <= 0 || prev.Close <= 0 || ind.slowMA[i] <= 0 || ind.slowMA[i-1] <= 0 {
+			continue
+		}
+		prevBiasPct := (prev.Close - ind.slowMA[i-1]) / ind.slowMA[i-1] * 100.0
+		currBiasPct := (b.Close - ind.slowMA[i]) / ind.slowMA[i] * 100.0
 
-		// 1) Left-side Buy (oversold bounce resonance)
+		// Reset each oscillator/band/bias extreme latch ONLY when it genuinely returns to neutral
+		// (RSI crosses 50, price returns to BOLL midline, bias returns to 0% at slow MA),
+		// preventing slow bull/bear staircases from spamming consecutive same-side signals.
+		if ind.rsi[i] >= 50 {
+			leftBuyConsumedRSI = false
+		}
+		if ind.rsi[i] <= 50 {
+			leftSellConsumedRSI = false
+		}
+		if b.Close >= ind.bollMid[i] {
+			leftBuyConsumedBOLL = false
+		}
+		if b.Close <= ind.bollMid[i] {
+			leftSellConsumedBOLL = false
+		}
+		if currBiasPct >= 0 {
+			leftBuyConsumedBias = false
+		}
+		if currBiasPct <= 0 {
+			leftSellConsumedBias = false
+		}
+
+		// 1) Left-side Buy: each enabled extreme factor fires at most once until returning to neutral.
+		recentRSIOversold := ind.rsi[i] <= p.RSIOversold || ind.rsi[i-1] <= p.RSIOversold || ind.rsi[i-2] <= p.RSIOversold
+		recentTouchedLower := false
+		for k := 0; k < 5 && i-k >= 0; k++ {
+			if bars[i-k].Low <= ind.bollLower[i-k] {
+				recentTouchedLower = true
+			}
+		}
+		divBullReason, hasBullDiv := "", false
+		if wantLeft && p.WeightDivergence > 0 && i >= p.DivergenceLookback+2 {
+			divBullReason, hasBullDiv = detectBullishDivergence(bars, ind, i, p.DivergenceLookback)
+		}
+		firstBullDiv := hasBullDiv && !prevHadBullDiv
+		prevHadBullDiv = hasBullDiv
+
+		rsiOversoldReady := recentRSIOversold && !leftBuyConsumedRSI && ind.rsi[i] > ind.rsi[i-1]
+		leftBuyExtremeOK := p.WeightRSI == 0 || rsiOversoldReady || firstBullDiv
 		lbScore := 0
-		lbReasons := make([]string, 0, 5)
-		if b.Low <= ind.bollLower[i] || b.Close <= ind.bollLower[i]*1.005 {
-			lbScore++
-			lbReasons = append(lbReasons, "觸及BOLL下軌")
+		lbReasons := make([]string, 0, 6)
+		lbTurningUp := b.Close > prev.Close || b.Close > b.Open
+		if wantLeft && lbTurningUp && leftBuyExtremeOK {
+			if p.WeightBOLL > 0 && !leftBuyConsumedBOLL {
+				reclaimed := recentTouchedLower && b.Close > ind.bollLower[i]
+				if reclaimed {
+					lbScore += p.WeightBOLL
+					lbReasons = append(lbReasons, "觸及BOLL下軌後站回")
+				}
+			}
+			if p.WeightRSI > 0 {
+				if rsiOversoldReady {
+					lbScore += p.WeightRSI
+					lbReasons = append(lbReasons, fmt.Sprintf("RSI超賣拐頭向上(%.1f)", ind.rsi[i]))
+				}
+			}
+			if p.WeightKDJ > 0 {
+				lowZone := ind.kdjK[i-1] <= p.KDJLow+10 || ind.kdjJ[i-1] <= 10
+				goldenCross := ind.kdjK[i-1] <= ind.kdjD[i-1] && ind.kdjK[i] > ind.kdjD[i]
+				if lowZone && goldenCross {
+					lbScore += p.WeightKDJ
+					lbReasons = append(lbReasons, fmt.Sprintf("KDJ低檔金叉(K=%.0f)", ind.kdjK[i]))
+				}
+			}
+			if p.WeightMACD > 0 {
+				histTurn := ind.macdHist[i-1] < 0 && ind.macdHist[i-1] <= ind.macdHist[i-2] && ind.macdHist[i] > ind.macdHist[i-1]
+				difCross := ind.macdDif[i-1] <= ind.macdDea[i-1] && ind.macdDif[i] > ind.macdDea[i] && ind.macdDif[i] < 0
+				if histTurn || difCross {
+					lbScore += p.WeightMACD
+					lbReasons = append(lbReasons, "MACD綠柱首根縮腳/低檔金叉")
+				}
+			}
+			if p.WeightMA > 0 && !leftBuyConsumedBias {
+				if (prevBiasPct <= -p.BiasThresholdPct || currBiasPct <= -p.BiasThresholdPct) && b.Close > prev.Close {
+					lbScore += p.WeightMA
+					lbReasons = append(lbReasons, fmt.Sprintf("負乖離止跌反彈(%.1f%%)", currBiasPct))
+				}
+			}
+			if firstBullDiv {
+				lbScore += p.WeightDivergence
+				lbReasons = append(lbReasons, divBullReason)
+			}
 		}
-		if ind.rsi[i] <= p.RSIOversold {
-			lbScore++
-			lbReasons = append(lbReasons, fmt.Sprintf("RSI超賣(%.1f)", ind.rsi[i]))
+
+		// 2) Left-side Sell: each enabled extreme factor fires at most once until returning to neutral.
+		recentRSIOverbought := ind.rsi[i] >= p.RSIOverbought || ind.rsi[i-1] >= p.RSIOverbought || ind.rsi[i-2] >= p.RSIOverbought
+		recentTouchedUpper := false
+		for k := 0; k < 5 && i-k >= 0; k++ {
+			if bars[i-k].High >= ind.bollUpper[i-k] {
+				recentTouchedUpper = true
+			}
 		}
-		if ind.kdjK[i] <= p.KDJLow || ind.kdjJ[i] <= 10 || (ind.kdjK[i] < 35 && ind.kdjK[i] > ind.kdjD[i] && ind.kdjK[i-1] <= ind.kdjD[i-1]) {
-			lbScore++
-			lbReasons = append(lbReasons, fmt.Sprintf("KDJ低檔(K=%.0f)", ind.kdjK[i]))
+		divBearReason, hasBearDiv := "", false
+		if wantLeft && p.WeightDivergence > 0 && i >= p.DivergenceLookback+2 {
+			divBearReason, hasBearDiv = detectBearishDivergence(bars, ind, i, p.DivergenceLookback)
 		}
-		if ind.macdHist[i] < 0 && ind.macdHist[i] > ind.macdHist[i-1] {
-			lbScore++
-			lbReasons = append(lbReasons, "MACD綠柱縮腳")
+		firstBearDiv := hasBearDiv && !prevHadBearDiv
+		prevHadBearDiv = hasBearDiv
+
+		rsiOverboughtReady := recentRSIOverbought && !leftSellConsumedRSI && ind.rsi[i] < ind.rsi[i-1]
+		leftSellExtremeOK := p.WeightRSI == 0 || rsiOverboughtReady || firstBearDiv
+		lsScore := 0
+		lsReasons := make([]string, 0, 6)
+		lsTurningDown := b.Close < prev.Close || b.Close < b.Open
+		if wantLeft && lsTurningDown && leftSellExtremeOK {
+			if p.WeightBOLL > 0 && !leftSellConsumedBOLL {
+				fellBack := recentTouchedUpper && b.Close < ind.bollUpper[i]
+				if fellBack {
+					lsScore += p.WeightBOLL
+					lsReasons = append(lsReasons, "觸及BOLL上軌後回落")
+				}
+			}
+			if p.WeightRSI > 0 {
+				if rsiOverboughtReady {
+					lsScore += p.WeightRSI
+					lsReasons = append(lsReasons, fmt.Sprintf("RSI超買拐頭向下(%.1f)", ind.rsi[i]))
+				}
+			}
+			if p.WeightKDJ > 0 {
+				highZone := ind.kdjK[i-1] >= p.KDJHigh-10 || ind.kdjJ[i-1] >= 90
+				deathCross := ind.kdjK[i-1] >= ind.kdjD[i-1] && ind.kdjK[i] < ind.kdjD[i]
+				if highZone && deathCross {
+					lsScore += p.WeightKDJ
+					lsReasons = append(lsReasons, fmt.Sprintf("KDJ高檔死叉(K=%.0f)", ind.kdjK[i]))
+				}
+			}
+			if p.WeightMACD > 0 {
+				histTurn := ind.macdHist[i-1] > 0 && ind.macdHist[i-1] >= ind.macdHist[i-2] && ind.macdHist[i] < ind.macdHist[i-1]
+				difCross := ind.macdDif[i-1] >= ind.macdDea[i-1] && ind.macdDif[i] < ind.macdDea[i] && ind.macdDif[i] > 0
+				if histTurn || difCross {
+					lsScore += p.WeightMACD
+					lsReasons = append(lsReasons, "MACD紅柱首根縮短/高檔死叉")
+				}
+			}
+			if p.WeightMA > 0 && !leftSellConsumedBias {
+				if (prevBiasPct >= p.BiasThresholdPct || currBiasPct >= p.BiasThresholdPct) && b.Close < prev.Close {
+					lsScore += p.WeightMA
+					lsReasons = append(lsReasons, fmt.Sprintf("正乖離見頂回落(+%.1f%%)", currBiasPct))
+				}
+			}
+			if firstBearDiv {
+				lsScore += p.WeightDivergence
+				lsReasons = append(lsReasons, divBearReason)
+			}
 		}
-		if biasPct <= -p.BiasThresholdPct {
-			lbScore++
-			lbReasons = append(lbReasons, fmt.Sprintf("負乖離(%.1f%%)", biasPct))
-		}
-		if lbScore >= p.LeftMinScore && i-lastLeftBuy > p.LeftCooldownBars {
+
+		// Macro regime filter (strictly causal): long entries require Close > SlowMA; short entries require Close < SlowMA.
+		bullRegimeOK := !p.RegimeFilter || b.Close > ind.slowMA[i]
+		bearRegimeOK := !p.RegimeFilter || b.Close < ind.slowMA[i]
+
+		if wantLeft && bullRegimeOK && lbScore >= p.LeftMinScore && lbScore > lsScore && i-lastLeftBuy > p.LeftCooldownBars {
 			flags[i].leftBuy = true
 			lastLeftBuy = i
+			leftBuyConsumedRSI = true
+			leftBuyConsumedBOLL = true
+			leftBuyConsumedBias = true
+			inLongLeg = true
+			inShortLeg = false
+			if rightState == -1 {
+				rightState = 0
+			}
 			markers = append(markers, SignalMarker{
 				Index:   i,
 				TimeMs:  b.TimeMs,
@@ -577,178 +905,581 @@ func detectResonanceSignals(bars []Bar, ind indicatorSeries, p Params) ([]Signal
 				Score:   lbScore,
 				Reasons: lbReasons,
 			})
+		} else if wantLeft && lsScore >= p.LeftMinScore && lsScore > lbScore && i-lastLeftSell > p.LeftCooldownBars {
+			// In long-only mode (or combined mode where left_sell only takes profit on longs),
+			// do not emit meaningless left_sell dots when already flat.
+			canEmitLeftSell := inLongLeg || (p.TradeMode == ModeLeftOnly && p.AllowShort)
+			if canEmitLeftSell {
+				flags[i].leftSell = true
+				lastLeftSell = i
+				leftSellConsumedRSI = true
+				leftSellConsumedBOLL = true
+				leftSellConsumedBias = true
+				inLongLeg = false
+				if rightState == 1 {
+					rightState = 0
+				}
+				if p.TradeMode == ModeLeftOnly && p.AllowShort {
+					inShortLeg = true
+				}
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalLeftSell,
+					Price:   b.High,
+					Score:   lsScore,
+					Reasons: lsReasons,
+				})
+			}
 		}
 
-		// 2) Left-side Sell (overbought top resonance)
-		lsScore := 0
-		lsReasons := make([]string, 0, 5)
-		if b.High >= ind.bollUpper[i] || b.Close >= ind.bollUpper[i]*0.995 {
-			lsScore++
-			lsReasons = append(lsReasons, "觸及BOLL上軌")
-		}
-		if ind.rsi[i] >= p.RSIOverbought {
-			lsScore++
-			lsReasons = append(lsReasons, fmt.Sprintf("RSI超買(%.1f)", ind.rsi[i]))
-		}
-		if ind.kdjK[i] >= p.KDJHigh || ind.kdjJ[i] >= 90 || (ind.kdjK[i] > 65 && ind.kdjK[i] < ind.kdjD[i] && ind.kdjK[i-1] >= ind.kdjD[i-1]) {
-			lsScore++
-			lsReasons = append(lsReasons, fmt.Sprintf("KDJ高檔(K=%.0f)", ind.kdjK[i]))
-		}
-		if ind.macdHist[i] > 0 && ind.macdHist[i] < ind.macdHist[i-1] {
-			lsScore++
-			lsReasons = append(lsReasons, "MACD紅柱縮短")
-		}
-		if biasPct >= p.BiasThresholdPct {
-			lsScore++
-			lsReasons = append(lsReasons, fmt.Sprintf("正乖離(+%.1f%%)", biasPct))
-		}
-		if lsScore >= p.LeftMinScore && i-lastLeftSell > p.LeftCooldownBars {
-			flags[i].leftSell = true
-			lastLeftSell = i
-			markers = append(markers, SignalMarker{
-				Index:   i,
-				TimeMs:  b.TimeMs,
-				Type:    SignalLeftSell,
-				Price:   b.High,
-				Score:   lsScore,
-				Reasons: lsReasons,
-			})
-		}
-
-		// 3) Right-side Entry (bullish trend + momentum resonance)
+		// 3) Right-side Entry (swing trend confirmation: require MA fast>mid alignment to filter choppy noise)
 		reScore := 0
 		reReasons := make([]string, 0, 5)
-		if ind.fastMA[i] > ind.midMA[i] {
-			reScore++
+		reTrendConfirmed := p.WeightMA == 0 || (ind.fastMA[i] > ind.midMA[i] && b.Close > ind.midMA[i])
+		reFreshFlip := false
+		if p.WeightMA > 0 && ind.fastMA[i] > ind.midMA[i] {
+			reScore += p.WeightMA
 			reReasons = append(reReasons, "快線站上中線")
+			if ind.fastMA[i-1] <= ind.midMA[i-1] {
+				reFreshFlip = true
+			}
 		}
-		if b.Close > ind.midMA[i] && b.Close >= ind.bollMid[i] {
-			reScore++
+		if p.WeightBOLL > 0 && b.Close > ind.midMA[i] && b.Close >= ind.bollMid[i] {
+			reScore += p.WeightBOLL
 			reReasons = append(reReasons, "價格站上均線/BOLL中軌")
+			if prev.Close <= ind.midMA[i-1] || prev.Close < ind.bollMid[i-1] {
+				reFreshFlip = true
+			}
 		}
-		if ind.macdHist[i] > 0 || ind.macdDif[i] > ind.macdDea[i] {
-			reScore++
+		if p.WeightMACD > 0 && ind.macdDif[i] > ind.macdDea[i] && ind.macdHist[i] > 0 {
+			reScore += p.WeightMACD
 			reReasons = append(reReasons, "MACD多頭動能")
+			if ind.macdHist[i-1] <= 0 && ind.macdHist[i] > 0 {
+				reFreshFlip = true
+			}
 		}
-		if ind.rsi[i] > 50 {
-			reScore++
+		if p.WeightRSI > 0 && ind.rsi[i] > 52 {
+			reScore += p.WeightRSI
 			reReasons = append(reReasons, fmt.Sprintf("RSI強勢(%.1f)", ind.rsi[i]))
+			if ind.rsi[i-1] <= 52 {
+				reFreshFlip = true
+			}
 		}
-		if ind.kdjK[i] > ind.kdjD[i] {
-			reScore++
+		if p.WeightKDJ > 0 && ind.kdjK[i] > ind.kdjD[i] && ind.kdjK[i] > 50 {
+			reScore += p.WeightKDJ
 			reReasons = append(reReasons, "KDJ多頭排列")
 		}
 
-		// 4) Right-side Exit (bearish trend + momentum resonance)
+		// 4) Right-side Exit (swing bear confirmation: require MA fast<mid alignment to filter choppy noise)
 		rxScore := 0
 		rxReasons := make([]string, 0, 5)
-		if ind.fastMA[i] < ind.midMA[i] {
-			rxScore++
+		rxTrendConfirmed := p.WeightMA == 0 || (ind.fastMA[i] < ind.midMA[i] && b.Close < ind.midMA[i])
+		rxFreshFlip := false
+		if p.WeightMA > 0 && ind.fastMA[i] < ind.midMA[i] {
+			rxScore += p.WeightMA
 			rxReasons = append(rxReasons, "快線跌破中線")
+			if ind.fastMA[i-1] >= ind.midMA[i-1] {
+				rxFreshFlip = true
+			}
 		}
-		if b.Close < ind.midMA[i] && b.Close <= ind.bollMid[i] {
-			rxScore++
+		if p.WeightBOLL > 0 && b.Close < ind.midMA[i] && b.Close <= ind.bollMid[i] {
+			rxScore += p.WeightBOLL
 			rxReasons = append(rxReasons, "價格跌破均線/BOLL中軌")
+			if prev.Close >= ind.midMA[i-1] || prev.Close > ind.bollMid[i-1] {
+				rxFreshFlip = true
+			}
 		}
-		if ind.macdHist[i] < 0 || ind.macdDif[i] < ind.macdDea[i] {
-			rxScore++
+		if p.WeightMACD > 0 && ind.macdDif[i] < ind.macdDea[i] && ind.macdHist[i] < 0 {
+			rxScore += p.WeightMACD
 			rxReasons = append(rxReasons, "MACD空頭動能")
+			if ind.macdHist[i-1] >= 0 && ind.macdHist[i] < 0 {
+				rxFreshFlip = true
+			}
 		}
-		if ind.rsi[i] < 50 {
-			rxScore++
+		if p.WeightRSI > 0 && ind.rsi[i] < 48 {
+			rxScore += p.WeightRSI
 			rxReasons = append(rxReasons, fmt.Sprintf("RSI轉弱(%.1f)", ind.rsi[i]))
+			if ind.rsi[i-1] >= 48 {
+				rxFreshFlip = true
+			}
 		}
-		if ind.kdjK[i] < ind.kdjD[i] {
-			rxScore++
+		if p.WeightKDJ > 0 && ind.kdjK[i] < ind.kdjD[i] && ind.kdjK[i] < 50 {
+			rxScore += p.WeightKDJ
 			rxReasons = append(rxReasons, "KDJ空頭排列")
 		}
 
-		if reScore >= p.RightMinScore && reScore > rxScore && rightState != 1 {
-			flags[i].rightEntry = true
-			rightState = 1
-			markers = append(markers, SignalMarker{
-				Index:   i,
-				TimeMs:  b.TimeMs,
-				Type:    SignalRightEntry,
-				Price:   b.Low,
-				Score:   reScore,
-				Reasons: reReasons,
-			})
-		} else if rxScore >= p.RightMinScore && rxScore > reScore && rightState != -1 {
-			flags[i].rightExit = true
-			rightState = -1
-			markers = append(markers, SignalMarker{
-				Index:   i,
-				TimeMs:  b.TimeMs,
-				Type:    SignalRightExit,
-				Price:   b.High,
-				Score:   rxScore,
-				Reasons: rxReasons,
-			})
+		// 5) MA Slope filter (strictly causal: compares MA[i] vs MA[i-slopeLookback])
+		slopeK := p.SlopeLookback
+		if slopeK < 1 {
+			slopeK = 1
+		}
+		bullSlopeOK := true
+		bearSlopeOK := true
+		if p.SlopeFilter != SlopeNone && i >= slopeK {
+			fastUp := ind.fastMA[i] > ind.fastMA[i-slopeK]
+			fastDn := ind.fastMA[i] < ind.fastMA[i-slopeK]
+			midUp := ind.midMA[i] > ind.midMA[i-slopeK]
+			midDn := ind.midMA[i] < ind.midMA[i-slopeK]
+			slowUp := ind.slowMA[i] > ind.slowMA[i-slopeK]
+			slowDn := ind.slowMA[i] < ind.slowMA[i-slopeK]
+			switch p.SlopeFilter {
+			case SlopeFast:
+				bullSlopeOK = fastUp
+				bearSlopeOK = fastDn
+			case SlopeMid:
+				bullSlopeOK = midUp
+				bearSlopeOK = midDn
+			case SlopeSlow:
+				bullSlopeOK = slowUp
+				bearSlopeOK = slowDn
+			case SlopeFastSlow:
+				bullSlopeOK = fastUp && slowUp
+				bearSlopeOK = fastDn && slowDn
+			}
+		}
+		if p.SlopeFilter != SlopeNone {
+			if bullSlopeOK && !prevBullSlopeOK {
+				reFreshFlip = true
+			}
+			if bearSlopeOK && !prevBearSlopeOK {
+				rxFreshFlip = true
+			}
+		}
+		prevBullSlopeOK = bullSlopeOK
+		prevBearSlopeOK = bearSlopeOK
+
+		// 5) Independent Long-Exit (做多賣出 → 平多轉空手) & Short-Cover (做空回補 → 平空轉空手)
+		//    Supports ExitConfirmBars (1..5 consecutive bars) to filter 1-day fakeout whipsaws.
+		confirmN := p.ExitConfirmBars
+		if confirmN < 1 {
+			confirmN = 1
+		}
+		justClosedLong := false
+		justClosedShort := false
+		if wantRight && inLongLeg && i >= confirmN {
+			longExitHit := true
+			longExitReason := ""
+			for k := 0; k < confirmN; k++ {
+				idx := i - k
+				switch p.LongExitRule {
+				case ExitRuleFastSlow:
+					if ind.fastMA[idx] >= ind.slowMA[idx] {
+						longExitHit = false
+					}
+					longExitReason = "快線跌破慢線(多單賣出)"
+				case ExitRuleMidSlow:
+					if ind.midMA[idx] >= ind.slowMA[idx] {
+						longExitHit = false
+					}
+					longExitReason = "中線下穿慢線(多單賣出)"
+				case ExitRuleCloseSlow:
+					if bars[idx].Close >= ind.slowMA[idx] {
+						longExitHit = false
+					}
+					longExitReason = "收盤跌破慢線(多單賣出)"
+				default: // ExitRuleFastMid
+					if ind.fastMA[idx] >= ind.midMA[idx] {
+						longExitHit = false
+					}
+					longExitReason = "快線下穿中線(多單賣出)"
+				}
+				if !longExitHit {
+					break
+				}
+			}
+			if longExitHit {
+				flags[i].longExit = true
+				inLongLeg = false
+				justClosedLong = true
+				if rightState == 1 {
+					rightState = 0
+				}
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalLongExit,
+					Price:   b.High,
+					Score:   rxScore,
+					Reasons: []string{longExitReason},
+				})
+			}
+		}
+
+		if wantRight && p.AllowShort && inShortLeg && i >= confirmN {
+			shortCoverHit := true
+			shortCoverReason := ""
+			for k := 0; k < confirmN; k++ {
+				idx := i - k
+				switch p.ShortCoverRule {
+				case ExitRuleFastSlow:
+					if ind.fastMA[idx] <= ind.slowMA[idx] {
+						shortCoverHit = false
+					}
+					shortCoverReason = "快線站上慢線(空單回補)"
+				case ExitRuleMidSlow:
+					if ind.midMA[idx] <= ind.slowMA[idx] {
+						shortCoverHit = false
+					}
+					shortCoverReason = "中線上穿慢線(空單回補)"
+				case ExitRuleCloseSlow:
+					if bars[idx].Close <= ind.slowMA[idx] {
+						shortCoverHit = false
+					}
+					shortCoverReason = "收盤站上慢線(空單回補)"
+				default: // ExitRuleFastMid
+					if ind.fastMA[idx] <= ind.midMA[idx] {
+						shortCoverHit = false
+					}
+					shortCoverReason = "快線上穿中線(空單回補)"
+				}
+				if !shortCoverHit {
+					break
+				}
+			}
+			if shortCoverHit {
+				flags[i].shortCover = true
+				inShortLeg = false
+				justClosedShort = true
+				if rightState == -1 {
+					rightState = 0
+				}
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalShortCover,
+					Price:   b.Low,
+					Score:   reScore,
+					Reasons: []string{shortCoverReason},
+				})
+			}
+		}
+
+		// 6) Right-side Entry / Short Entry (with Macro Regime & MA Slope filter)
+		if wantRight && !justClosedLong && !justClosedShort && !inLongLeg && !inShortLeg {
+			if bullRegimeOK && bullSlopeOK && reTrendConfirmed && reScore >= p.RightMinScore && reScore > rxScore && rightState != 1 && (reFreshFlip || rightState == 0) {
+				flags[i].rightEntry = true
+				rightState = 1
+				inLongLeg = true
+				if p.RegimeFilter {
+					reReasons = append(reReasons, "站上慢線牛市格局")
+				}
+				if p.SlopeFilter != SlopeNone {
+					reReasons = append(reReasons, "均線斜率轉正")
+				}
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalRightEntry,
+					Price:   b.Low,
+					Score:   reScore,
+					Reasons: reReasons,
+				})
+			} else if bearRegimeOK && bearSlopeOK && rxTrendConfirmed && rxScore >= p.RightMinScore && rxScore > reScore && rightState != -1 && (rxFreshFlip || rightState == 0) {
+				flags[i].rightExit = true
+				rightState = -1
+				if p.AllowShort {
+					inShortLeg = true
+					if p.RegimeFilter {
+						rxReasons = append(rxReasons, "跌破慢線空頭格局")
+					}
+					if p.SlopeFilter != SlopeNone {
+						rxReasons = append(rxReasons, "均線斜率轉負")
+					}
+					markers = append(markers, SignalMarker{
+						Index:   i,
+						TimeMs:  b.TimeMs,
+						Type:    SignalRightExit,
+						Price:   b.High,
+						Score:   rxScore,
+						Reasons: rxReasons,
+					})
+				}
+			}
 		}
 	}
 
 	return markers, flags
 }
 
-func desiredPositionFromFlags(f barSignalFlags, mode string, allowShort bool) (hasAction bool, targetPos int, reason string) {
-	wantLong := false
-	wantShort := false
-	longReason := ""
-	shortReason := ""
-
-	switch mode {
-	case ModeRightOnly:
-		if f.rightEntry {
-			wantLong = true
-			longReason = "右側進場"
-		}
-		if f.rightExit {
-			wantShort = true
-			shortReason = "右側出場"
-		}
-	case ModeLeftOnly:
-		if f.leftBuy {
-			wantLong = true
-			longReason = "左側博弈"
-		}
-		if f.leftSell {
-			wantShort = true
-			shortReason = "左側見頂"
-		}
-	default: // ModeCombined
-		if f.rightEntry {
-			wantLong = true
-			longReason = "右側進場"
-		} else if f.leftBuy {
-			wantLong = true
-			longReason = "左側博弈"
-		}
-		if f.rightExit {
-			wantShort = true
-			shortReason = "右側出場"
-		} else if f.leftSell {
-			wantShort = true
-			shortReason = "左側見頂"
+// detectBullishDivergence checks strictly past bars [i-lookback, i-3] for a prior low:
+// current low makes a new low below the prior low, while RSI or MACD DIF stays higher.
+func detectBullishDivergence(bars []Bar, ind indicatorSeries, i int, lookback int) (string, bool) {
+	start := i - lookback
+	if start < 1 {
+		start = 1
+	}
+	end := i - 3
+	if end <= start {
+		return "", false
+	}
+	prevLowIdx := start
+	for j := start + 1; j <= end; j++ {
+		if bars[j].Low < bars[prevLowIdx].Low {
+			prevLowIdx = j
 		}
 	}
-
-	if wantLong && !wantShort {
-		return true, 1, longReason
+	if bars[i].Low >= bars[prevLowIdx].Low {
+		return "", false
 	}
-	if wantShort && !wantLong {
-		if allowShort {
-			return true, -1, shortReason
-		}
-		return true, 0, shortReason
+	rsiDiv := ind.rsi[i] > ind.rsi[prevLowIdx]+2.0
+	macdDiv := ind.macdDif[i] > ind.macdDif[prevLowIdx]
+	if rsiDiv && macdDiv {
+		return "RSI+MACD雙底背離", true
 	}
-	return false, 0, ""
+	if rsiDiv {
+		return "RSI底背離", true
+	}
+	if macdDiv {
+		return "MACD底背離", true
+	}
+	return "", false
 }
 
-func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []EquityPoint, []TradeRecord) {
+// detectBearishDivergence checks strictly past bars [i-lookback, i-3] for a prior high:
+// current high makes a new high above the prior high, while RSI or MACD DIF stays lower.
+func detectBearishDivergence(bars []Bar, ind indicatorSeries, i int, lookback int) (string, bool) {
+	start := i - lookback
+	if start < 1 {
+		start = 1
+	}
+	end := i - 3
+	if end <= start {
+		return "", false
+	}
+	prevHighIdx := start
+	for j := start + 1; j <= end; j++ {
+		if bars[j].High > bars[prevHighIdx].High {
+			prevHighIdx = j
+		}
+	}
+	if bars[i].High <= bars[prevHighIdx].High {
+		return "", false
+	}
+	rsiDiv := ind.rsi[i] < ind.rsi[prevHighIdx]-2.0
+	macdDiv := ind.macdDif[i] < ind.macdDif[prevHighIdx]
+	if rsiDiv && macdDiv {
+		return "RSI+MACD雙頂背離", true
+	}
+	if rsiDiv {
+		return "RSI頂背離", true
+	}
+	if macdDiv {
+		return "MACD頂背離", true
+	}
+	return "", false
+}
+
+// nextPositionFromFlags implements the 4-action position state machine:
+// Open Long (0 -> +1), Close Long (+1 -> 0), Open Short (0 -> -1), Cover Short (-1 -> 0).
+// Long exit and short cover transition cleanly to flat (0) without forcing a reversal.
+func nextPositionFromFlags(pos int, f barSignalFlags, p Params) (hasAction bool, targetPos int, reason string) {
+	mode := p.TradeMode
+	allowShort := p.AllowShort
+
+	switch mode {
+	case ModeLeftOnly:
+		if pos == 0 {
+			if f.leftBuy && !f.leftSell {
+				return true, 1, "左側博弈(多進)"
+			}
+			if f.leftSell && !f.leftBuy && allowShort {
+				return true, -1, "左側見頂(空進)"
+			}
+			return false, 0, ""
+		}
+		if pos == 1 {
+			if f.leftSell {
+				if allowShort {
+					return true, -1, "左側見頂"
+				}
+				return true, 0, "左側見頂止盈"
+			}
+			return false, 1, ""
+		}
+		// pos == -1
+		if f.leftBuy {
+			return true, 1, "左側博弈回補"
+		}
+		return false, -1, ""
+
+	case ModeRightOnly:
+		if pos == 0 {
+			if f.rightEntry && !f.rightExit {
+				return true, 1, "右側多進"
+			}
+			if f.rightExit && !f.rightEntry && allowShort {
+				return true, -1, "右側空進"
+			}
+			return false, 0, ""
+		}
+		if pos == 1 {
+			if f.longExit {
+				return true, 0, "做多賣出"
+			}
+			// If using fast_mid exit rule and rightExit fires directly, exit to flat (or short if allowed & confirmed)
+			if p.LongExitRule == ExitRuleFastMid && f.rightExit {
+				if allowShort {
+					return true, -1, "右側空進"
+				}
+				return true, 0, "右側多出"
+			}
+			return false, 1, ""
+		}
+		// pos == -1
+		if f.shortCover {
+			return true, 0, "做空回補"
+		}
+		if p.ShortCoverRule == ExitRuleFastMid && f.rightEntry {
+			return true, 1, "右側多進"
+		}
+		return false, -1, ""
+
+	default: // ModeCombined
+		if pos == 0 {
+			if f.rightEntry && !f.rightExit {
+				return true, 1, "右側多進"
+			}
+			if f.leftBuy && !f.leftSell && !f.rightExit {
+				return true, 1, "左側博弈(多進)"
+			}
+			if f.rightExit && !f.rightEntry && allowShort {
+				return true, -1, "右側空進"
+			}
+			return false, 0, ""
+		}
+		if pos == 1 {
+			if f.leftSell {
+				return true, 0, "左側見頂止盈"
+			}
+			if f.longExit {
+				return true, 0, "做多賣出"
+			}
+			if p.LongExitRule == ExitRuleFastMid && f.rightExit {
+				if allowShort {
+					return true, -1, "右側空進"
+				}
+				return true, 0, "右側多出"
+			}
+			return false, 1, ""
+		}
+		// pos == -1
+		if f.leftBuy {
+			return true, 0, "左側止跌回補"
+		}
+		if f.shortCover {
+			return true, 0, "做空回補"
+		}
+		if p.ShortCoverRule == ExitRuleFastMid && f.rightEntry {
+			return true, 1, "右側多進"
+		}
+		return false, -1, ""
+	}
+}
+
+// synthesizeDailyLeveragedBars generates a synthetic daily-reset leveraged ETF bar series
+// from underlying bars using the exact same daily return compounding rule as marketdata.buildDailyLeveragedRows.
+// Positive multiplier (e.g. +3.0) produces a daily leveraged long ETF; negative multiplier (e.g. -3.0) produces a daily inverse ETF.
+func synthesizeDailyLeveragedBars(src []Bar, multiplier float64) []Bar {
+	n := len(src)
+	out := make([]Bar, n)
+	if n == 0 {
+		return out
+	}
+	const floorPrice = 0.0001
+	clamp := func(v float64) float64 {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < floorPrice {
+			return floorPrice
+		}
+		return v
+	}
+
+	prevChildClose := 10000.0
+	prevSrcClose := 0.0
+	for i, row := range src {
+		var cOpen, cClose, cHigh, cLow float64
+		if i == 0 || prevSrcClose <= 0 {
+			base := row.Open
+			if base <= 0 {
+				base = row.Close
+			}
+			cOpen = prevChildClose
+			if base > 0 {
+				cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/base-1)))
+				pH := clamp(prevChildClose * (1 + multiplier*(row.High/base-1)))
+				pL := clamp(prevChildClose * (1 + multiplier*(row.Low/base-1)))
+				cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
+				cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
+			} else {
+				cClose, cHigh, cLow = cOpen, cOpen, cOpen
+			}
+		} else {
+			cOpen = clamp(prevChildClose * (1 + multiplier*(row.Open/prevSrcClose-1)))
+			cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/prevSrcClose-1)))
+			pH := clamp(prevChildClose * (1 + multiplier*(row.High/prevSrcClose-1)))
+			pL := clamp(prevChildClose * (1 + multiplier*(row.Low/prevSrcClose-1)))
+			cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
+			cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
+		}
+		out[i] = Bar{
+			TimeMs: row.TimeMs,
+			Open:   cOpen,
+			High:   cHigh,
+			Low:    cLow,
+			Close:  cClose,
+			Volume: row.Volume,
+		}
+		prevSrcClose = row.Close
+		prevChildClose = cClose
+	}
+	return out
+}
+
+func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params) (Summary, []EquityPoint, []TradeRecord) {
 	n := len(bars)
 	equityCurve := make([]EquityPoint, n)
 	trades := make([]TradeRecord, 0, 64)
+
+	useLongETF := math.Abs(p.LongLeverage-1.0) > 1e-6
+	useShortETF := math.Abs(p.ShortLeverage-1.0) > 1e-6
+	longBars := bars
+	longATR := atr
+	if useLongETF {
+		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage)
+		longATR = computeATR(longBars, p.ATRPeriod)
+	}
+	shortBars := bars
+	shortATR := atr
+	if useShortETF {
+		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage)
+		shortATR = computeATR(shortBars, p.ATRPeriod)
+	}
+
+	execBarFor := func(i int, side int) Bar {
+		if side == 1 {
+			return longBars[i]
+		}
+		if side == -1 {
+			return shortBars[i]
+		}
+		return bars[i]
+	}
+	execATRFor := func(i int, side int) float64 {
+		idx := i - 1
+		if idx < 0 {
+			idx = i
+		}
+		if side == 1 && idx < len(longATR) {
+			return longATR[idx]
+		}
+		if side == -1 && idx < len(shortATR) {
+			return shortATR[idx]
+		}
+		if idx < len(atr) {
+			return atr[idx]
+		}
+		return 0
+	}
 
 	cashEquity := 1.0
 	pos := 0 // +1 long, -1 short, 0 flat
@@ -756,6 +1487,8 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 	entryIdx := 0
 	entryTimeMs := int64(0)
 	entryReason := ""
+	peakHigh := 0.0
+	troughLow := 0.0
 
 	pendingAction := false
 	pendingTarget := 0
@@ -775,10 +1508,10 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 	bhMaxDD := 0.0
 	tradeID := 1
 
-	closePosition := func(exitIdx int, exitTimeMs int64, rawExitPrice float64, reason string) {
+	closePosition := func(exitIdx int, exitTimeMs int64, rawExitPrice float64, reason string) float64 {
 		if pos == 0 || entryPrice <= 0 || rawExitPrice <= 0 {
 			pos = 0
-			return
+			return 0
 		}
 		var effectiveExit float64
 		var grossRet float64
@@ -788,8 +1521,14 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 			grossRet = (effectiveExit - entryPrice) / entryPrice
 		} else {
 			side = "short"
-			effectiveExit = rawExitPrice * (1 + p.SlippageRate)
-			grossRet = (entryPrice - effectiveExit) / entryPrice
+			if useShortETF {
+				// Long an inverse leveraged ETF: profit when synthetic inverse ETF rises
+				effectiveExit = rawExitPrice * (1 - p.SlippageRate)
+				grossRet = (effectiveExit - entryPrice) / entryPrice
+			} else {
+				effectiveExit = rawExitPrice * (1 + p.SlippageRate)
+				grossRet = (entryPrice - effectiveExit) / entryPrice
+			}
 		}
 		netFactor := (1 + grossRet) * (1 - p.FeeRate)
 		if netFactor < 0 {
@@ -803,6 +1542,15 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 		roundTrip := ((1 - p.FeeRate) * netFactor - 1) * 100
 		_ = tradeNetPct
 
+		finalReason := reason
+		if roundTrip > 0 {
+			if finalReason == "移動停損" {
+				finalReason = "移動停利"
+			} else if finalReason == "ATR停損" {
+				finalReason = "ATR停利"
+			}
+		}
+
 		trades = append(trades, TradeRecord{
 			TradeID:     tradeID,
 			Side:        side,
@@ -813,13 +1561,14 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 			ExitIndex:   exitIdx,
 			ExitTimeMs:  exitTimeMs,
 			ExitPrice:   round4(effectiveExit),
-			ExitReason:  reason,
+			ExitReason:  finalReason,
 			HoldBars:    exitIdx - entryIdx,
 			ReturnPct:   round2(roundTrip),
 		})
 		tradeID++
 		pos = 0
 		entryPrice = 0
+		return roundTrip
 	}
 
 	openPosition := func(idx int, timeMs int64, rawEntryPrice float64, target int, reason string) {
@@ -827,7 +1576,7 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 			return
 		}
 		cashEquity *= (1 - p.FeeRate)
-		if target == 1 {
+		if target == 1 || (target == -1 && useShortETF) {
 			entryPrice = rawEntryPrice * (1 + p.SlippageRate)
 		} else {
 			entryPrice = rawEntryPrice * (1 - p.SlippageRate)
@@ -836,58 +1585,114 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 		entryIdx = idx
 		entryTimeMs = timeMs
 		entryReason = reason
+		peakHigh = rawEntryPrice
+		troughLow = rawEntryPrice
 	}
 
-	checkIntradayStops := func(i int, b Bar) bool {
+	checkIntradayStops := func(i int) bool {
 		if pos == 0 || entryPrice <= 0 {
 			return false
 		}
-		if pos == 1 {
+		eb := execBarFor(i, pos)
+		prevATR := execATRFor(i, pos)
+		// When pos == 1 (long) or pos == -1 with inverse ETF (long inverse ETF),
+		// profit increases as eb rises, so stops trigger on eb.Low <= stop.
+		isLongVehicle := pos == 1 || (pos == -1 && useShortETF)
+
+		if isLongVehicle {
+			bestSL := -1.0
+			bestSLReason := ""
 			if p.StopLossPct > 0 {
 				sl := entryPrice * (1 - p.StopLossPct/100)
-				if b.Low <= sl {
-					fill := sl
-					if b.Open < fill {
-						fill = b.Open
-					}
-					closePosition(i, b.TimeMs, fill, "固定停損")
-					stopLossCount++
-					return true
+				if sl > bestSL {
+					bestSL = sl
+					bestSLReason = "固定停損"
 				}
+			}
+			if p.TrailingStopPct > 0 && peakHigh > 0 {
+				tsl := peakHigh * (1 - p.TrailingStopPct/100)
+				if tsl > bestSL {
+					bestSL = tsl
+					bestSLReason = "移動停損"
+				}
+			}
+			if p.ATRStopMult > 0 && peakHigh > 0 && prevATR > 0 {
+				asl := peakHigh - p.ATRStopMult*prevATR
+				if asl > bestSL {
+					bestSL = asl
+					bestSLReason = "ATR停損"
+				}
+			}
+			if bestSL > 0 && eb.Low <= bestSL {
+				fill := bestSL
+				if eb.Open < fill {
+					fill = eb.Open
+				}
+				ret := closePosition(i, eb.TimeMs, fill, bestSLReason)
+				if ret > 0 && (bestSLReason == "移動停損" || bestSLReason == "ATR停損") {
+					takeProfitCount++
+				} else {
+					stopLossCount++
+				}
+				return true
 			}
 			if p.TakeProfitPct > 0 {
 				tp := entryPrice * (1 + p.TakeProfitPct/100)
-				if b.High >= tp {
+				if eb.High >= tp {
 					fill := tp
-					if b.Open > fill {
-						fill = b.Open
+					if eb.Open > fill {
+						fill = eb.Open
 					}
-					closePosition(i, b.TimeMs, fill, "固定停利")
+					closePosition(i, eb.TimeMs, fill, "固定停利")
 					takeProfitCount++
 					return true
 				}
 			}
-		} else if pos == -1 {
+		} else {
+			bestSL := math.MaxFloat64
+			bestSLReason := ""
 			if p.StopLossPct > 0 {
 				sl := entryPrice * (1 + p.StopLossPct/100)
-				if b.High >= sl {
-					fill := sl
-					if b.Open > fill {
-						fill = b.Open
-					}
-					closePosition(i, b.TimeMs, fill, "固定停損")
-					stopLossCount++
-					return true
+				if sl < bestSL {
+					bestSL = sl
+					bestSLReason = "固定停損"
 				}
+			}
+			if p.TrailingStopPct > 0 && troughLow > 0 {
+				tsl := troughLow * (1 + p.TrailingStopPct/100)
+				if tsl < bestSL {
+					bestSL = tsl
+					bestSLReason = "移動停損"
+				}
+			}
+			if p.ATRStopMult > 0 && troughLow > 0 && prevATR > 0 {
+				asl := troughLow + p.ATRStopMult*prevATR
+				if asl < bestSL {
+					bestSL = asl
+					bestSLReason = "ATR停損"
+				}
+			}
+			if bestSL < math.MaxFloat64 && eb.High >= bestSL {
+				fill := bestSL
+				if eb.Open > fill {
+					fill = eb.Open
+				}
+				ret := closePosition(i, eb.TimeMs, fill, bestSLReason)
+				if ret > 0 && (bestSLReason == "移動停損" || bestSLReason == "ATR停損") {
+					takeProfitCount++
+				} else {
+					stopLossCount++
+				}
+				return true
 			}
 			if p.TakeProfitPct > 0 {
 				tp := entryPrice * (1 - p.TakeProfitPct/100)
-				if b.Low <= tp {
+				if eb.Low <= tp {
 					fill := tp
-					if b.Open < fill {
-						fill = b.Open
+					if eb.Open < fill {
+						fill = eb.Open
 					}
-					closePosition(i, b.TimeMs, fill, "固定停利")
+					closePosition(i, eb.TimeMs, fill, "固定停利")
 					takeProfitCount++
 					return true
 				}
@@ -903,10 +1708,12 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 		if p.ExecutionMode == ExecNextOpen && pendingAction {
 			if pendingTarget != pos {
 				if pos != 0 {
-					closePosition(i, b.TimeMs, b.Open, pendingReason)
+					ebClose := execBarFor(i, pos)
+					closePosition(i, b.TimeMs, ebClose.Open, pendingReason)
 				}
 				if pendingTarget != 0 {
-					openPosition(i, b.TimeMs, b.Open, pendingTarget, pendingReason)
+					ebOpen := execBarFor(i, pendingTarget)
+					openPosition(i, b.TimeMs, ebOpen.Open, pendingTarget, pendingReason)
 				}
 			}
 			pendingAction = false
@@ -914,18 +1721,31 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 
 		// Intraday SL/TP check during bar i (for already-open position)
 		if pos != 0 && (p.ExecutionMode == ExecNextOpen || i > entryIdx) {
-			checkIntradayStops(i, b)
+			checkIntradayStops(i)
+		}
+		// Update trailing extremes after bar i closes (no lookahead)
+		if pos != 0 {
+			eb := execBarFor(i, pos)
+			if pos == 1 || (pos == -1 && useShortETF) {
+				if eb.High > peakHigh {
+					peakHigh = eb.High
+				}
+			} else if eb.Low > 0 && (troughLow == 0 || eb.Low < troughLow) {
+				troughLow = eb.Low
+			}
 		}
 
-		// Evaluate end-of-bar resonance signal
-		hasAct, targetPos, reason := desiredPositionFromFlags(flags[i], p.TradeMode, p.AllowShort)
+		// Evaluate end-of-bar 4-action signal (open long / close long / open short / cover short)
+		hasAct, targetPos, reason := nextPositionFromFlags(pos, flags[i], p)
 		if hasAct && targetPos != pos {
 			if p.ExecutionMode == ExecSameClose {
 				if pos != 0 {
-					closePosition(i, b.TimeMs, b.Close, reason)
+					ebClose := execBarFor(i, pos)
+					closePosition(i, b.TimeMs, ebClose.Close, reason)
 				}
 				if targetPos != 0 {
-					openPosition(i, b.TimeMs, b.Close, targetPos, reason)
+					ebOpen := execBarFor(i, targetPos)
+					openPosition(i, b.TimeMs, ebOpen.Close, targetPos, reason)
 				}
 			} else if i < n-1 {
 				pendingAction = true
@@ -934,12 +1754,15 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 			}
 		}
 
-		// Mark-to-market equity at bar i close
+		// Mark-to-market equity at bar i close (using execution vehicle price)
 		mtm := cashEquity
-		if pos == 1 && entryPrice > 0 {
-			mtm = cashEquity * (1 + (b.Close-entryPrice)/entryPrice)
-		} else if pos == -1 && entryPrice > 0 {
-			mtm = cashEquity * (1 + (entryPrice-b.Close)/entryPrice)
+		if pos != 0 && entryPrice > 0 {
+			eb := execBarFor(i, pos)
+			if pos == 1 || (pos == -1 && useShortETF) {
+				mtm = cashEquity * (1 + (eb.Close-entryPrice)/entryPrice)
+			} else {
+				mtm = cashEquity * (1 + (entryPrice-eb.Close)/entryPrice)
+			}
 		}
 		if mtm < 0 {
 			mtm = 0
@@ -977,8 +1800,8 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 
 	// Close remaining open position at final close for complete trade stats
 	if pos != 0 && n > 0 {
-		last := bars[n-1]
-		closePosition(n-1, last.TimeMs, last.Close, "期末平倉")
+		lastExec := execBarFor(n-1, pos)
+		closePosition(n-1, bars[n-1].TimeMs, lastExec.Close, "期末平倉")
 		equityCurve[n-1].Equity = round4(cashEquity)
 		equityCurve[n-1].Position = 0
 	}
@@ -996,12 +1819,21 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, p Params) (Summary, []Eq
 		annReturnPct = (math.Pow(finalEquity, 1/years) - 1) * 100
 	}
 
+	calmarRatio := 0.0
+	absDD := math.Abs(maxDD)
+	if absDD >= 0.01 {
+		calmarRatio = annReturnPct / absDD
+	} else if annReturnPct > 0 {
+		calmarRatio = 99.99
+	}
+
 	summary := Summary{
 		TotalReturnPct:      round2(totalReturnPct),
 		AnnualizedReturnPct: round2(annReturnPct),
 		BuyHoldReturnPct:    round2(bhReturnPct),
 		ExcessReturnPct:     round2(totalReturnPct - bhReturnPct),
 		MaxDrawdownPct:      round2(maxDD),
+		CalmarRatio:         round2(calmarRatio),
 		BuyHoldMaxDDPct:     round2(bhMaxDD),
 		TradeCount:          len(trades),
 		StopLossCount:       stopLossCount,

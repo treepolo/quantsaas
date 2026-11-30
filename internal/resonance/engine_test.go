@@ -58,19 +58,39 @@ func TestResonanceSignalsAndThreeModes(t *testing.T) {
 }
 
 func TestStopLossTriggersConservativelyOnGapOrIntradayLow(t *testing.T) {
-	bars := syntheticSwingBars(180)
+	bars := syntheticSwingBars(260)
 	pNoSL := DefaultParams()
 	pNoSL.TradeMode = ModeRightOnly
+	pNoSL.AllowShort = true
+	pNoSL.RegimeFilter = false
+	pNoSL.LongExitRule = ExitRuleFastMid
+	pNoSL.ExitConfirmBars = 1
 	pNoSL.StopLossPct = 0
-
-	pWithSL := pNoSL
-	pWithSL.StopLossPct = 3.0
 
 	resNoSL, err := RunBacktest(bars, pNoSL)
 	if err != nil {
 		t.Fatalf("no-SL failed: %v", err)
 	}
-	resWithSL, err := RunBacktest(bars, pWithSL)
+	if len(resNoSL.Trades) == 0 {
+		t.Fatalf("expected at least 1 trade in no-SL baseline")
+	}
+
+	// Inject an intraday adverse spike on the first trade's holding bar
+	spiked := make([]Bar, len(bars))
+	copy(spiked, bars)
+	tr := resNoSL.Trades[0]
+	hitIdx := tr.EntryIndex + 1
+	if hitIdx < len(spiked) {
+		if tr.Side == "long" {
+			spiked[hitIdx].Low = tr.EntryPrice * 0.90
+		} else {
+			spiked[hitIdx].High = tr.EntryPrice * 1.10
+		}
+	}
+
+	pWithSL := pNoSL
+	pWithSL.StopLossPct = 3.0
+	resWithSL, err := RunBacktest(spiked, pWithSL)
 	if err != nil {
 		t.Fatalf("with-SL failed: %v", err)
 	}
@@ -78,7 +98,7 @@ func TestStopLossTriggersConservativelyOnGapOrIntradayLow(t *testing.T) {
 		t.Fatalf("no-SL StopLossCount = %d, want 0", resNoSL.Summary.StopLossCount)
 	}
 	if resWithSL.Summary.StopLossCount == 0 {
-		t.Fatalf("expected tight 3%% stop loss to trigger at least once")
+		t.Fatalf("expected tight 3%% stop loss to trigger on adverse intraday spike")
 	}
 }
 

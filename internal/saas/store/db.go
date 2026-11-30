@@ -98,7 +98,7 @@ func prepareSQLiteDSN(raw string) (string, error) {
 // AutoMigrate keeps the GORM model list as the only schema source for the
 // service and maintenance tools.
 func AutoMigrate(gdb *gorm.DB) error {
-	if err := gdb.AutoMigrate(
+	models := []any{
 		&User{},
 		&StrategyTemplate{},
 		&StrategyInstance{},
@@ -198,10 +198,53 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&ResearchDatasetSeries{},
 		&DailyExecutionSnapshot{},
 		&TWDispositionEvent{},
-	); err != nil {
+		&ResonanceSearchTask{},
+		&ResonanceSavedModel{},
+		&EventStateSnapshot{},
+	}
+
+	if gdb.Dialector.Name() == "sqlite" {
+		if err := autoMigrateSQLiteFast(gdb, models); err != nil {
+			return err
+		}
+		return repairResearchSeriesOwnerKey(gdb)
+	}
+
+	if err := gdb.AutoMigrate(models...); err != nil {
 		return err
 	}
 	return repairResearchSeriesOwnerKey(gdb)
+}
+
+// autoMigrateSQLiteFast avoids GORM's SQLite AlterColumn table-rebuilds on
+// every startup for large existing tables (triggered by Postgres-specific tags
+// such as type:jsonb / type:timestamptz). Missing tables are created via full
+// AutoMigrate; existing tables only receive missing columns via GORM Migrator.
+func autoMigrateSQLiteFast(gdb *gorm.DB, models []any) error {
+	migrator := gdb.Migrator()
+	for _, m := range models {
+		if !migrator.HasTable(m) {
+			if err := gdb.AutoMigrate(m); err != nil {
+				return err
+			}
+			continue
+		}
+		stmt := &gorm.Statement{DB: gdb}
+		if err := stmt.Parse(m); err != nil || stmt.Schema == nil {
+			continue
+		}
+		for _, f := range stmt.Schema.Fields {
+			if f.DBName == "" || f.IgnoreMigration {
+				continue
+			}
+			if !migrator.HasColumn(m, f.DBName) {
+				if err := migrator.AddColumn(m, f.DBName); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // GORM does not replace an existing index when its name is unchanged but its

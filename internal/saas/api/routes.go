@@ -23,6 +23,7 @@ import (
 	"quantsaas/internal/saas/marketdata"
 	parameterresearchsvc "quantsaas/internal/saas/parameterresearch"
 	perturbationsvc "quantsaas/internal/saas/perturbation"
+	resonancesvc "quantsaas/internal/saas/resonance"
 	robustnesssvc "quantsaas/internal/saas/robustness"
 	saasstore "quantsaas/internal/saas/store"
 	twdispsvc "quantsaas/internal/saas/twdisposition"
@@ -338,12 +339,33 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 	if marketDataSvc == nil {
 		marketDataSvc = marketdata.NewService(deps.DB, nil)
 	}
-	eventStudyHandler := NewEventStudyHandler(marketDataSvc)
-	lab.POST("/lab/event-study/analyze", eventStudyHandler.Analyze)
+	eventStudyHandler := NewEventStudyHandler(deps.DB, marketDataSvc)
+	eventStudyAPI := lab.Group("/lab/event-study")
+	eventStudyAPI.POST("/analyze", eventStudyHandler.Analyze)
+	eventStudyAPI.POST("/state-report", eventStudyHandler.StateReport)
+	eventStudyAPI.POST("/state-scan", eventStudyHandler.StateScan)
+	eventStudyAPI.GET("/snapshots", eventStudyHandler.ListSnapshots)
+	eventStudyAPI.POST("/snapshots", eventStudyHandler.CreateSnapshot)
+	eventStudyAPI.DELETE("/snapshots/:id", eventStudyHandler.DeleteSnapshot)
 
-	resonanceHandler := NewResonanceHandler(marketDataSvc)
-	lab.GET("/lab/resonance/default-params", resonanceHandler.DefaultParams)
-	lab.POST("/lab/resonance/backtest", resonanceHandler.Backtest)
+	resonanceService := resonancesvc.NewService(deps.DB, marketDataSvc)
+	resonanceHandler := NewResonanceHandler(marketDataSvc, resonanceService)
+	resonanceAPI := lab.Group("/lab/resonance")
+	resonanceAPI.GET("/default-params", resonanceHandler.DefaultParams)
+	resonanceAPI.GET("/default-search-config", resonanceHandler.DefaultSearchConfig)
+	resonanceAPI.POST("/backtest", resonanceHandler.Backtest)
+	resonanceAPI.POST("/search/tasks", resonanceHandler.StartSearchTask)
+	resonanceAPI.GET("/search/tasks", resonanceHandler.ListSearchTasks)
+	resonanceAPI.GET("/search/tasks/:id", resonanceHandler.GetSearchTask)
+	resonanceAPI.POST("/search/tasks/:id/continue", resonanceHandler.ContinueSearchTask)
+	resonanceAPI.POST("/search/tasks/:id/pause", resonanceHandler.PauseSearchTask)
+	resonanceAPI.POST("/search/tasks/:id/resume", resonanceHandler.ResumeSearchTask)
+	resonanceAPI.POST("/search/tasks/:id/cancel", resonanceHandler.CancelSearchTask)
+	resonanceAPI.DELETE("/search/tasks/:id", resonanceHandler.DeleteSearchTask)
+	resonanceAPI.GET("/models", resonanceHandler.ListModels)
+	resonanceAPI.POST("/models", resonanceHandler.CreateModel)
+	resonanceAPI.PATCH("/models/:id", resonanceHandler.UpdateModel)
+	resonanceAPI.DELETE("/models/:id", resonanceHandler.DeleteModel)
 
 	twDispService := deps.TWDisposition
 	if twDispService == nil {

@@ -26,11 +26,74 @@ type Service struct {
 }
 
 func NewService(db *gorm.DB, md *marketdata.Service) *Service {
-	return &Service{
+	svc := &Service{
 		db:         db,
 		marketData: md,
 		httpClient: &http.Client{Timeout: 25 * time.Second},
 	}
+	svc.cleanupLegacyMetadata()
+	return svc
+}
+
+func (s *Service) cleanupLegacyMetadata() {
+	if s.db == nil {
+		return
+	}
+	// Fix legacy "tw_stock" / "台股" market tags so Taiwan disposition stocks appear under "tw" (台股).
+	_ = s.db.Model(&saasstore.ResearchInstrument{}).
+		Where("market IN ?", []string{"tw_stock", "台股"}).
+		Update("market", "tw").Error
+
+	// Clean any dirty TPEx relative link paths from research_instruments and tw_disposition_events.
+	var insts []saasstore.ResearchInstrument
+	if err := s.db.Where("display_name LIKE ?", "%mainboard/%").Find(&insts).Error; err == nil {
+		for _, inst := range insts {
+			cleaned := cleanStockName(inst.DisplayName)
+			if cleaned != inst.DisplayName && cleaned != "" {
+				_ = s.db.Model(&inst).Update("display_name", cleaned).Error
+			}
+		}
+	}
+	var events []saasstore.TWDispositionEvent
+	if err := s.db.Where("stock_name LIKE ?", "%mainboard/%").Find(&events).Error; err == nil {
+		for _, ev := range events {
+			cleaned := cleanStockName(ev.StockName)
+			if cleaned != ev.StockName && cleaned != "" {
+				_ = s.db.Model(&ev).Update("stock_name", cleaned).Error
+			}
+		}
+	}
+}
+
+func cleanStockName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	// Strip HTML tags if present
+	for {
+		lt := strings.IndexByte(s, '<')
+		if lt < 0 {
+			break
+		}
+		gt := strings.IndexByte(s[lt:], '>')
+		if gt < 0 {
+			s = s[:lt]
+			break
+		}
+		s = s[:lt] + s[lt+gt+1:]
+	}
+	// Strip TPEx relative path suffixes such as "(../../../mainboard/...)"
+	if idx := strings.Index(s, "(../"); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.Index(s, "（../"); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.Index(s, "../../../"); idx >= 0 {
+		s = s[:idx]
+	}
+	return strings.TrimSpace(s)
 }
 
 type SyncRequest struct {
@@ -521,10 +584,10 @@ func (s *Service) Backtest(ctx context.Context, req BacktestRequest) (BacktestRe
 				_, _ = s.marketData.UpsertInstrument(ctx, marketdata.UpsertInstrumentRequest{
 					ID:                 sym,
 					Symbol:             sym,
-					DisplayName:        w.name,
+					DisplayName:        cleanStockName(w.name),
 					DataSource:         marketdata.DataSourceYahoo,
 					SupportedIntervals: []string{"1d"},
-					Market:             "tw_stock",
+					Market:             "tw",
 				})
 				nowMs := time.Now().UnixMilli()
 				fetchEnd := w.endMs
@@ -620,7 +683,7 @@ func (s *Service) upsertEvents(ctx context.Context, events []core.DispositionEve
 		models = append(models, saasstore.TWDispositionEvent{
 			Market:               ev.Market,
 			StockCode:            ev.StockCode,
-			StockName:            ev.StockName,
+			StockName:            cleanStockName(ev.StockName),
 			YahooSymbol:          ev.YahooSymbol,
 			AnnounceDate:         ev.AnnounceDate,
 			StartDate:            ev.StartDate,

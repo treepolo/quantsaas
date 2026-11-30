@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"quantsaas/internal/saas/api"
 	"quantsaas/internal/saas/auth"

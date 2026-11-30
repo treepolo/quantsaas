@@ -370,7 +370,7 @@ export const marketDataApi = {
       interval: input.interval,
       start_time_ms: String(input.startTimeMs),
       end_time_ms: String(input.endTimeMs),
-      limit: String(input.limit ?? 5000)
+      limit: String(input.limit ?? 20000)
     });
     if (input.instrumentId) query.set("instrument_id", input.instrumentId);
     if (input.versionId) query.set("version_id", String(input.versionId));

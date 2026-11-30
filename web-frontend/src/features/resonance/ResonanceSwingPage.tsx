@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Play, Radar } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BookmarkPlus, ChevronDown, ChevronUp, Database, Play, Radar, Search } from "lucide-react";
+import { ResonanceModelLibraryPanel, ResonanceSearchPanel } from "./ResonanceSearchAndModels";
 import {
   CartesianGrid,
   Line,
@@ -18,9 +19,12 @@ import {
   type ResonanceBacktestResponse,
   type ResonanceChartBar,
   type ResonanceExecutionMode,
+  type ResonanceExitRule,
   type ResonanceParams,
   type ResonanceSignalMarker,
-  type ResonanceTradeMode
+  type ResonanceSlopeFilter,
+  type ResonanceTradeMode,
+  type ResonanceTradeRecord
 } from "../../shared/services/resonance";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardHeader, CardTitle } from "../../shared/ui/Card";
@@ -41,22 +45,36 @@ function fmtPct(v: number, signed = true) {
 
 const signalMeta: Record<ResonanceSignalMarker["type"], { label: string; color: string; short: string }> = {
   left_buy: { label: "左側博弈", color: "#ef4444", short: "左買" },
-  right_entry: { label: "右側進場", color: "#f59e0b", short: "右進" },
-  right_exit: { label: "右側出場", color: "#3b82f6", short: "右出" },
+  right_entry: { label: "右側多進", color: "#f59e0b", short: "右進" },
+  long_exit: { label: "做多賣出", color: "#fb923c", short: "多出" },
+  right_exit: { label: "右側空進", color: "#3b82f6", short: "空進" },
+  short_cover: { label: "做空回補", color: "#2dd4bf", short: "空補" },
   left_sell: { label: "左側見頂", color: "#22c55e", short: "左頂" }
+};
+
+type TradeChartMarker = {
+  index: number;
+  kind: "long_entry" | "short_entry" | "exit_win" | "exit_loss" | "exit_stop";
+  price: number;
+  short: string;
+  color: string;
+  detail: string;
 };
 
 function ResonanceSignalChart({
   bars,
   signals,
+  trades,
   showBoll
 }: {
   bars: ResonanceChartBar[];
   signals: ResonanceSignalMarker[];
+  trades: ResonanceTradeRecord[];
   showBoll: boolean;
 }) {
   const [range, setRange] = useState<ChartRange | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [markerMode, setMarkerMode] = useState<"trades" | "signals">("trades");
 
   useEffect(() => {
     if (bars.length === 0) {
@@ -83,6 +101,47 @@ function ResonanceSignalChart({
     }
     return m;
   }, [visibleSignals]);
+
+  const tradeMarkers = useMemo(() => {
+    const out: TradeChartMarker[] = [];
+    for (const tr of trades) {
+      if (tr.entry_index >= start && tr.entry_index <= end && bars[tr.entry_index]) {
+        const eb = bars[tr.entry_index];
+        out.push({
+          index: tr.entry_index,
+          kind: tr.side === "long" ? "long_entry" : "short_entry",
+          price: tr.side === "long" ? eb.low : eb.high,
+          short: tr.side === "long" ? "多進" : "空進",
+          color: tr.side === "long" ? "#10b981" : "#a855f7",
+          detail: `#${tr.trade_id} ${tr.side === "long" ? "做多進場" : "做空進場"}（${tr.entry_reason}）`
+        });
+      }
+      if (tr.exit_index >= start && tr.exit_index <= end && bars[tr.exit_index]) {
+        const xb = bars[tr.exit_index];
+        const isStop = tr.exit_reason.includes("停損") && tr.return_pct <= 0;
+        const isWin = tr.return_pct >= 0;
+        out.push({
+          index: tr.exit_index,
+          kind: isStop ? "exit_stop" : isWin ? "exit_win" : "exit_loss",
+          price: tr.side === "long" ? xb.high : xb.low,
+          short: isStop ? "停損" : `${tr.return_pct >= 0 ? "+" : ""}${tr.return_pct.toFixed(0)}%`,
+          color: isStop ? "#ef4444" : isWin ? "#38bdf8" : "#94a3b8",
+          detail: `#${tr.trade_id} ${tr.exit_reason}・持有 ${tr.hold_bars} 根・損益 ${fmtPct(tr.return_pct)}`
+        });
+      }
+    }
+    return out;
+  }, [trades, bars, start, end]);
+
+  const tradeMarkerMap = useMemo(() => {
+    const m = new Map<number, TradeChartMarker[]>();
+    for (const tm of tradeMarkers) {
+      const list = m.get(tm.index) ?? [];
+      list.push(tm);
+      m.set(tm.index, list);
+    }
+    return m;
+  }, [tradeMarkers]);
 
   const width = 960;
   const height = 400;
@@ -128,6 +187,7 @@ function ResonanceSignalChart({
   const candleW = Math.max(1.2, Math.min(8, stepPx * 0.65));
   const hoveredBar = hoverIdx !== null && visibleBars[hoverIdx] ? visibleBars[hoverIdx] : null;
   const hoveredSignals = hoverIdx !== null ? signalMap.get(start + hoverIdx) ?? [] : [];
+  const hoveredTradeMarkers = hoverIdx !== null ? tradeMarkerMap.get(start + hoverIdx) ?? [] : [];
 
   const yTicks = Array.from({ length: 5 }, (_, i) => domMin + ((domMax - domMin) * i) / 4);
 
@@ -135,6 +195,26 @@ function ResonanceSignalChart({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
         <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5">
+            <button
+              type="button"
+              onClick={() => setMarkerMode("trades")}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                markerMode === "trades" ? "bg-teal-500/25 text-teal-200" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              實際成交進出點 ({trades.length} 筆)
+            </button>
+            <button
+              type="button"
+              onClick={() => setMarkerMode("signals")}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                markerMode === "signals" ? "bg-teal-500/25 text-teal-200" : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              全部指標訊號 ({signals.length})
+            </button>
+          </div>
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-emerald-400" /> 快線
           </span>
@@ -144,10 +224,23 @@ function ResonanceSignalChart({
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-rose-400" /> 慢線
           </span>
-          <span className="inline-flex items-center gap-1 text-rose-300">● 左側博弈</span>
-          <span className="inline-flex items-center gap-1 text-amber-300">● 右側進場</span>
-          <span className="inline-flex items-center gap-1 text-blue-300">● 右側出場</span>
-          <span className="inline-flex items-center gap-1 text-emerald-300">● 左側見頂</span>
+          {markerMode === "trades" ? (
+            <>
+              <span className="inline-flex items-center gap-1 text-emerald-300">▲ 多進</span>
+              <span className="inline-flex items-center gap-1 text-purple-300">▼ 空進</span>
+              <span className="inline-flex items-center gap-1 text-sky-300">● 獲利出</span>
+              <span className="inline-flex items-center gap-1 text-rose-400">✕ 停損</span>
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1 text-rose-300">● 左側博弈</span>
+              <span className="inline-flex items-center gap-1 text-amber-300">● 右側多進</span>
+              <span className="inline-flex items-center gap-1 text-orange-300">● 做多賣出</span>
+              <span className="inline-flex items-center gap-1 text-blue-300">● 右側空進</span>
+              <span className="inline-flex items-center gap-1 text-teal-300">● 做空回補</span>
+              <span className="inline-flex items-center gap-1 text-emerald-300">● 左側見頂</span>
+            </>
+          )}
         </div>
         {hoveredBar && (
           <div className="font-mono text-[11px] text-slate-200">
@@ -157,12 +250,22 @@ function ResonanceSignalChart({
         )}
       </div>
 
-      {hoveredSignals.length > 0 && (
+      {markerMode === "trades" && hoveredTradeMarkers.length > 0 && (
+        <div className="flex flex-wrap gap-3 rounded-lg border border-white/10 bg-slate-900/90 px-3 py-1.5 text-xs">
+          {hoveredTradeMarkers.map((tm, idx) => (
+            <span key={idx} className="font-medium" style={{ color: tm.color }}>
+              {tm.detail}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {markerMode === "signals" && hoveredSignals.length > 0 && (
         <div className="flex flex-wrap gap-2 rounded-lg border border-white/10 bg-slate-900/90 px-3 py-1.5 text-xs">
           {hoveredSignals.map((s, idx) => (
             <span key={idx} className="inline-flex items-center gap-1.5">
               <span className="font-semibold" style={{ color: signalMeta[s.type].color }}>
-                [{signalMeta[s.type].label} {s.score}/5]
+                [{signalMeta[s.type].label} {s.score}分]
               </span>
               <span className="text-slate-300">{s.reasons.join(" + ")}</span>
             </span>
@@ -241,31 +344,71 @@ function ResonanceSignalChart({
           <path d={buildLinePath((b) => b.mid_ma)} fill="none" stroke="#38bdf8" strokeWidth="1.5" />
           <path d={buildLinePath((b) => b.slow_ma)} fill="none" stroke="#f43f5e" strokeWidth="1.5" />
 
-          {/* Resonance Signals */}
-          {visibleSignals.map((s, idx) => {
-            const localIdx = s.index - start;
-            const cx = xAt(localIdx);
-            const isBelow = s.type === "left_buy" || s.type === "right_entry";
-            const cy = yAt(s.price) + (isBelow ? 12 : -12);
-            const meta = signalMeta[s.type];
-            return (
-              <g key={idx}>
-                <circle cx={cx} cy={cy} r="4.5" fill={meta.color} stroke="#020617" strokeWidth="1.2" />
-                {visibleBars.length <= 260 && (
-                  <text
-                    x={cx}
-                    y={isBelow ? cy + 12 : cy - 7}
-                    textAnchor="middle"
-                    fill={meta.color}
-                    fontSize="9"
-                    fontWeight="600"
-                  >
-                    {meta.short}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {/* Resonance Signals OR Actual Trades */}
+          {markerMode === "signals"
+            ? visibleSignals.map((s, idx) => {
+                const localIdx = s.index - start;
+                const cx = xAt(localIdx);
+                const isBelow = s.type === "left_buy" || s.type === "right_entry" || s.type === "short_cover";
+                const cy = yAt(s.price) + (isBelow ? 12 : -12);
+                const meta = signalMeta[s.type];
+                return (
+                  <g key={idx}>
+                    <circle cx={cx} cy={cy} r="4.5" fill={meta.color} stroke="#020617" strokeWidth="1.2" />
+                    {visibleBars.length <= 420 && (
+                      <text
+                        x={cx}
+                        y={isBelow ? cy + 12 : cy - 7}
+                        textAnchor="middle"
+                        fill={meta.color}
+                        fontSize="9"
+                        fontWeight="600"
+                      >
+                        {meta.short}
+                      </text>
+                    )}
+                  </g>
+                );
+              })
+            : tradeMarkers.map((tm, idx) => {
+                const localIdx = tm.index - start;
+                const cx = xAt(localIdx);
+                const isBelow = tm.kind === "long_entry";
+                const cy = yAt(tm.price) + (isBelow ? 13 : -13);
+                return (
+                  <g key={idx}>
+                    {tm.kind === "long_entry" ? (
+                      <polygon
+                        points={`${cx},${cy - 5} ${cx - 5},${cy + 4} ${cx + 5},${cy + 4}`}
+                        fill={tm.color}
+                        stroke="#020617"
+                        strokeWidth="1"
+                      />
+                    ) : tm.kind === "short_entry" ? (
+                      <polygon
+                        points={`${cx},${cy + 5} ${cx - 5},${cy - 4} ${cx + 5},${cy - 4}`}
+                        fill={tm.color}
+                        stroke="#020617"
+                        strokeWidth="1"
+                      />
+                    ) : (
+                      <circle cx={cx} cy={cy} r="4.5" fill={tm.color} stroke="#020617" strokeWidth="1.2" />
+                    )}
+                    {visibleBars.length <= 420 && (
+                      <text
+                        x={cx}
+                        y={isBelow ? cy + 13 : cy - 8}
+                        textAnchor="middle"
+                        fill={tm.color}
+                        fontSize="9"
+                        fontWeight="600"
+                      >
+                        {tm.short}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
 
           {/* Crosshair */}
           {hoverIdx !== null && visibleBars[hoverIdx] && (
@@ -308,6 +451,7 @@ function ResonanceSignalChart({
 }
 
 export function ResonanceSwingPage() {
+  const queryClient = useQueryClient();
   const sourcesQuery = useQuery({
     queryKey: ["market-chart-sources"],
     queryFn: marketDataApi.chartSources
@@ -317,11 +461,64 @@ export function ResonanceSwingPage() {
     [sourcesQuery.data?.items]
   );
 
-  const [sourceKey, setSourceKey] = useState("");
-  const [params, setParams] = useState<ResonanceParams>(defaultResonanceParams);
+  const [activeTab, setActiveTab] = useState<"search" | "models" | "backtest">("search");
+  const [sourceKey, setSourceKey] = useState(() => {
+    try {
+      return window.localStorage.getItem("quantsaas:resonance-source-key:v1") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [startDate, setStartDate] = useState(() => {
+    try {
+      return window.localStorage.getItem("quantsaas:resonance-start-date:v1") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [endDate, setEndDate] = useState(() => {
+    try {
+      return window.localStorage.getItem("quantsaas:resonance-end-date:v1") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [params, setParams] = useState<ResonanceParams>(() => {
+    try {
+      const raw = window.localStorage.getItem("quantsaas:resonance-backtest-params:v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return { ...defaultResonanceParams, ...parsed };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return defaultResonanceParams;
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("quantsaas:resonance-backtest-params:v1", JSON.stringify(params));
+      if (sourceKey) window.localStorage.setItem("quantsaas:resonance-source-key:v1", sourceKey);
+      window.localStorage.setItem("quantsaas:resonance-start-date:v1", startDate);
+      window.localStorage.setItem("quantsaas:resonance-end-date:v1", endDate);
+    } catch {
+      // ignore
+    }
+  }, [params, sourceKey, startDate, endDate]);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBoll, setShowBoll] = useState(true);
+  const [equityScale, setEquityScale] = useState<"linear" | "log">("linear");
   const [result, setResult] = useState<ResonanceBacktestResponse | null>(null);
+  const [comparisons, setComparisons] = useState<
+    { id: string; label: string; color: string; result: ResonanceBacktestResponse }[]
+  >([]);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  const startTimeMs = startDate ? new Date(`${startDate}T00:00:00Z`).getTime() : undefined;
+  const endTimeMs = endDate ? new Date(`${endDate}T23:59:59Z`).getTime() : undefined;
 
   useEffect(() => {
     if (!sourceKey && sources.length > 0) {
@@ -337,59 +534,381 @@ export function ResonanceSwingPage() {
   );
 
   const runMutation = useMutation({
-    mutationFn: () => {
-      if (!selectedSource) {
+    mutationFn: (override?: {
+      params?: ResonanceParams;
+      instrument_id?: string;
+      version_id?: number;
+      interval?: string;
+    }) => {
+      const targetParams = override?.params ?? params;
+      const instId = override?.instrument_id !== undefined ? override.instrument_id : selectedSource?.version_id ? undefined : selectedSource?.instrument.id;
+      const verId = override?.version_id !== undefined ? override.version_id : selectedSource?.version_id;
+      const interval = override?.interval ?? selectedSource?.interval ?? "1d";
+      if (!instId && !verId) {
         return Promise.reject(new Error("請先在「行情資料」匯入至少 70 根以上的歷史行情"));
       }
       return resonanceApi.backtest({
-        instrument_id: selectedSource.version_id ? undefined : selectedSource.instrument.id,
-        version_id: selectedSource.version_id,
-        interval: selectedSource.interval,
-        params
+        instrument_id: instId || undefined,
+        version_id: verId || undefined,
+        interval,
+        start_time_ms: startTimeMs,
+        end_time_ms: endTimeMs,
+        params: targetParams
       });
     },
     onSuccess: (data) => setResult(data)
   });
 
+  const saveCurrentModelMutation = useMutation({
+    mutationFn: () => {
+      if (!result || !selectedSource) throw new Error("請先執行回測");
+      const label = selectedSource.instrument.display_name || selectedSource.instrument.symbol;
+      return resonanceApi.createModel({
+        name: `${label} [${selectedSource.interval}] 共鳴模型`,
+        notes: `手動回測保存・Calmar ${result.summary.calmar_ratio.toFixed(2)}・總報酬 ${fmtPct(result.summary.total_return_pct)}`,
+        tags: `${result.params.trade_mode},${result.params.allow_short ? "多空" : "純多"}`,
+        instrument_id: selectedSource.version_id ? undefined : selectedSource.instrument.id,
+        version_id: selectedSource.version_id || undefined,
+        symbol_label: label,
+        interval: selectedSource.interval,
+        params: result.params,
+        summary: result.summary
+      });
+    },
+    onSuccess: (saved) => {
+      setSaveNotice(`已保存到模型庫：「${saved.name}」`);
+      queryClient.invalidateQueries({ queryKey: ["resonance-saved-models"] });
+    }
+  });
+
+  const handleInspectBacktest = (
+    nextParams: ResonanceParams,
+    overrideSource?: { instrument_id: string; version_id: number; interval: string }
+  ) => {
+    setParams(nextParams);
+    setActiveTab("backtest");
+    if (overrideSource) {
+      const matched = sources.find((s) =>
+        overrideSource.version_id
+          ? s.version_id === overrideSource.version_id && s.interval === overrideSource.interval
+          : !s.version_id && s.instrument.id === overrideSource.instrument_id && s.interval === overrideSource.interval
+      );
+      if (matched) {
+        setSourceKey(marketSourceKey(matched));
+      }
+      runMutation.mutate({
+        params: nextParams,
+        instrument_id: overrideSource.version_id ? undefined : overrideSource.instrument_id,
+        version_id: overrideSource.version_id || undefined,
+        interval: overrideSource.interval
+      });
+      return;
+    }
+    runMutation.mutate({ params: nextParams });
+  };
+
   const patchParam = <K extends keyof ResonanceParams>(key: K, value: ResonanceParams[K]) => {
     setParams((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const compareColors = ["#f59e0b", "#a855f7", "#38bdf8", "#f472b6", "#84cc16", "#fb7185"];
+
+  const handleAddCompare = async (label: string, compParams: ResonanceParams) => {
+    if (!selectedSource) {
+      setSaveNotice("請先選擇行情標的再加入疊圖比較");
+      return;
+    }
+    try {
+      const res = await resonanceApi.backtest({
+        instrument_id: selectedSource.version_id ? undefined : selectedSource.instrument.id,
+        version_id: selectedSource.version_id || undefined,
+        interval: selectedSource.interval || "1d",
+        start_time_ms: startTimeMs,
+        end_time_ms: endTimeMs,
+        params: compParams
+      });
+      setComparisons((prev) => {
+        const nextIdx = prev.length % compareColors.length;
+        const item = {
+          id: `${Date.now()}-${nextIdx}`,
+          label,
+          color: compareColors[nextIdx],
+          result: res
+        };
+        return [...prev.slice(-5), item];
+      });
+      if (!result) setResult(res);
+      setActiveTab("backtest");
+      setSaveNotice(`已加入疊圖比較：「${label}」（目前共 ${Math.min(6, comparisons.length + 1)} 組對照曲線）`);
+    } catch (err) {
+      setSaveNotice(`疊圖回測失敗：${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const equityChartData = useMemo(() => {
     if (!result) return [];
     const eq = result.equity;
     const step = Math.max(1, Math.floor(eq.length / 400));
+    const compMaps = comparisons.map((c) => {
+      const m = new Map<number, number>();
+      for (const pt of c.result.equity) {
+        m.set(pt.time_ms, pt.equity);
+      }
+      return m;
+    });
     return eq
       .filter((_, i) => i % step === 0 || i === eq.length - 1)
-      .map((pt) => ({
-        date: fmtDate(pt.time_ms),
-        strategy: Number(((pt.equity - 1) * 100).toFixed(2)),
-        buyHold: Number(((pt.buy_hold_equity - 1) * 100).toFixed(2))
-      }));
+      .map((pt) => {
+        const row: Record<string, string | number> = {
+          date: fmtDate(pt.time_ms),
+          strategy:
+            equityScale === "log"
+              ? Number(Math.max(0.01, pt.equity).toFixed(4))
+              : Number(((pt.equity - 1) * 100).toFixed(2)),
+          buyHold:
+            equityScale === "log"
+              ? Number(Math.max(0.01, pt.buy_hold_equity).toFixed(4))
+              : Number(((pt.buy_hold_equity - 1) * 100).toFixed(2))
+        };
+        comparisons.forEach((c, idx) => {
+          const val = compMaps[idx].get(pt.time_ms);
+          if (val !== undefined) {
+            row[`cmp_${c.id}`] =
+              equityScale === "log"
+                ? Number(Math.max(0.01, val).toFixed(4))
+                : Number(((val - 1) * 100).toFixed(2));
+          }
+        });
+        return row;
+      });
+  }, [result, comparisons, equityScale]);
+
+  const yearlyBreakdown = useMemo(() => {
+    if (!result || result.equity.length < 2) return [];
+    const byYear = new Map<
+      string,
+      { startEq: number; endEq: number; startBH: number; endBH: number; peak: number; maxDD: number }
+    >();
+    let prevEq = result.equity[0].equity;
+    let prevBH = result.equity[0].buy_hold_equity;
+    for (const pt of result.equity) {
+      const yr = new Date(pt.time_ms).toISOString().slice(0, 4);
+      const cur = byYear.get(yr);
+      if (!cur) {
+        byYear.set(yr, {
+          startEq: prevEq,
+          endEq: pt.equity,
+          startBH: prevBH,
+          endBH: pt.buy_hold_equity,
+          peak: pt.equity,
+          maxDD: 0
+        });
+      } else {
+        cur.endEq = pt.equity;
+        cur.endBH = pt.buy_hold_equity;
+        if (pt.equity > cur.peak) cur.peak = pt.equity;
+        const dd = cur.peak > 0 ? ((pt.equity - cur.peak) / cur.peak) * 100 : 0;
+        if (dd < cur.maxDD) cur.maxDD = dd;
+      }
+      prevEq = pt.equity;
+      prevBH = pt.buy_hold_equity;
+    }
+    return Array.from(byYear.entries()).map(([year, v]) => {
+      const stratRet = v.startEq > 0 ? ((v.endEq - v.startEq) / v.startEq) * 100 : 0;
+      const bhRet = v.startBH > 0 ? ((v.endBH - v.startBH) / v.startBH) * 100 : 0;
+      return {
+        year,
+        stratRet,
+        bhRet,
+        excess: stratRet - bhRet,
+        maxDD: v.maxDD
+      };
+    });
   }, [result]);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
             <Radar className="h-5 w-5 text-teal-400" />
             多指標共鳴波段系統
           </h1>
           <p className="text-xs text-slate-400">
-            結合 MA / RSI / MACD / KDJ / BOLL 五指標共鳴計分，繪製左右側進出訊號並以滿倉多空 (+1 / 0 / -1) 驗證波段績效。
+            支援背景自動參數搜尋（卡瑪比率優先＋樣本內/外防過擬合）、模型保存庫與完整左右側訊號 K 線回測。
           </p>
         </div>
-        <Button
-          icon={Play}
-          loading={runMutation.isPending}
-          onClick={() => runMutation.mutate()}
-          disabled={!selectedSource}
-        >
-          執行共鳴回測
-        </Button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-[240px]">
+            <select className={inputClass} value={sourceKey} onChange={(e) => setSourceKey(e.target.value)}>
+              {sources.length === 0 && <option value="">尚無足夠長度的行情（至少 70 根）</option>}
+              {sources.map((s) => (
+                <option key={marketSourceKey(s)} value={marketSourceKey(s)}>
+                  {s.instrument.display_name || s.instrument.symbol} [{s.interval}] ({s.bar_count} 根)
+                </option>
+              ))}
+            </select>
+          </div>
+          {activeTab === "backtest" && (
+            <>
+              <Button
+                icon={Play}
+                loading={runMutation.isPending}
+                onClick={() => runMutation.mutate(undefined)}
+                disabled={!selectedSource}
+              >
+                執行共鳴回測
+              </Button>
+              {result && (
+                <Button
+                  variant="secondary"
+                  icon={BookmarkPlus}
+                  loading={saveCurrentModelMutation.isPending}
+                  onClick={() => saveCurrentModelMutation.mutate()}
+                >
+                  存入模型庫
+                </Button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
+      {/* 三分頁切換 */}
+      <div className="flex flex-wrap gap-2 border-b border-white/10 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("search")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "search"
+              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Search className="h-3.5 w-3.5" />
+          參數搜尋與運算進度
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("models")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "models"
+              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Database className="h-3.5 w-3.5" />
+          模型保存庫
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("backtest")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "backtest"
+              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Radar className="h-3.5 w-3.5" />
+          單組回測與 K 線圖
+        </button>
+      </div>
+
+      {saveNotice && (
+        <div className="flex items-center justify-between rounded-lg border border-teal-500/40 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+          <span>{saveNotice}</span>
+          <button type="button" className="text-teal-300 hover:underline" onClick={() => setSaveNotice(null)}>
+            關閉
+          </button>
+        </div>
+      )}
+
+      {/* 日期區間快速切片列（搜尋與回測共用） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-slate-400">區間篩選：</span>
+          <input
+            type="date"
+            className="h-8 rounded-lg border border-white/10 bg-slate-900/80 px-2 text-xs text-slate-100"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+          />
+          <span className="text-slate-500">至</span>
+          <input
+            type="date"
+            className="h-8 rounded-lg border border-white/10 bg-slate-900/80 px-2 text-xs text-slate-100"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
+            onClick={() => {
+              setStartDate("");
+              setEndDate("");
+            }}
+          >
+            全區間
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
+            onClick={() => {
+              setStartDate("2021-10-01");
+              setEndDate("2023-12-31");
+            }}
+          >
+            2022 熊市複盤
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
+            onClick={() => {
+              setStartDate("2007-08-01");
+              setEndDate("2010-06-30");
+            }}
+          >
+            2008 金融危機
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
+            onClick={() => {
+              const now = new Date();
+              const prev = new Date(now);
+              prev.setFullYear(prev.getFullYear() - 3);
+              setStartDate(prev.toISOString().slice(0, 10));
+              setEndDate("");
+            }}
+          >
+            近 3 年
+          </button>
+        </div>
+      </div>
+
+      {activeTab === "search" && (
+        <ResonanceSearchPanel
+          selectedSource={selectedSource ?? null}
+          baseParams={params}
+          startTimeMs={startTimeMs}
+          endTimeMs={endTimeMs}
+          onInspectBacktest={handleInspectBacktest}
+          onAddCompare={handleAddCompare}
+        />
+      )}
+
+      {activeTab === "models" && (
+        <ResonanceModelLibraryPanel
+          selectedSource={selectedSource ?? null}
+          onInspectBacktest={handleInspectBacktest}
+        />
+      )}
+
+      {activeTab === "backtest" && (
+      <>
       {/* 核心條件列 */}
       <Card>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
@@ -428,6 +947,32 @@ export function ResonanceSwingPage() {
             </select>
           </div>
           <div>
+            <label className={labelClass}>合成每日槓桿ETF (多 / 空反向)</label>
+            <div className="grid grid-cols-2 gap-1">
+              <input
+                type="number"
+                min={1}
+                max={10}
+                step={0.5}
+                className={inputClass}
+                title="做多槓桿倍數（1=原標的）"
+                value={params.long_leverage}
+                onChange={(e) => patchParam("long_leverage", Math.max(1, Number(e.target.value) || 1))}
+              />
+              <input
+                type="number"
+                min={1}
+                max={10}
+                step={0.5}
+                className={inputClass}
+                title="做空反向ETF倍數（1=原標的）"
+                value={params.short_leverage}
+                disabled={!params.allow_short}
+                onChange={(e) => patchParam("short_leverage", Math.max(1, Number(e.target.value) || 1))}
+              />
+            </div>
+          </div>
+          <div>
             <label className={labelClass}>固定停損 % (0=關閉)</label>
             <input
               type="number"
@@ -452,48 +997,127 @@ export function ResonanceSwingPage() {
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-4 lg:grid-cols-6">
+        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-3 lg:grid-cols-6">
           <div>
-            <label className={labelClass}>左側共鳴門檻 (1–5)</label>
-            <input
-              type="number"
-              min={1}
-              max={5}
-              className={inputClass}
-              value={params.left_min_score}
-              onChange={(e) => patchParam("left_min_score", Math.min(5, Math.max(1, Number(e.target.value))))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>右側共鳴門檻 (1–5)</label>
-            <input
-              type="number"
-              min={1}
-              max={5}
-              className={inputClass}
-              value={params.right_min_score}
-              onChange={(e) => patchParam("right_min_score", Math.min(5, Math.max(1, Number(e.target.value))))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>成交時點</label>
+            <label className={labelClass}>牛熊大趨勢濾網</label>
             <select
               className={inputClass}
-              value={params.execution_mode}
-              onChange={(e) => patchParam("execution_mode", e.target.value as ResonanceExecutionMode)}
+              value={params.regime_filter ? "on" : "off"}
+              onChange={(e) => patchParam("regime_filter", e.target.value === "on")}
             >
-              <option value="next_open">隔根開盤（無偷看）</option>
-              <option value="same_close">當根收盤</option>
+              <option value="on">開啟（站上慢線才做多）</option>
+              <option value="off">關閉（不限牛熊）</option>
             </select>
           </div>
           <div>
-            <label className={labelClass}>左側冷卻根數</label>
+            <label className={labelClass}>出場確認根數 (1–5)</label>
+            <input
+              type="number"
+              min={1}
+              max={5}
+              className={inputClass}
+              value={params.exit_confirm_bars ?? 2}
+              onChange={(e) => patchParam("exit_confirm_bars", Math.min(5, Math.max(1, Number(e.target.value) || 1)))}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>均線斜率濾網</label>
+            <select
+              className={inputClass}
+              value={params.slope_filter || "none"}
+              onChange={(e) => patchParam("slope_filter", e.target.value as ResonanceSlopeFilter)}
+            >
+              <option value="none">不限斜率</option>
+              <option value="fast">快線斜率轉向</option>
+              <option value="mid">中線斜率轉向</option>
+              <option value="slow">慢線斜率轉向</option>
+              <option value="fast_slow">快＋慢雙線轉向</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>斜率回看根數</label>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              className={inputClass}
+              value={params.slope_lookback ?? 3}
+              onChange={(e) => patchParam("slope_lookback", Math.max(1, Number(e.target.value) || 3))}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>做多賣出條件（平多轉空手）</label>
+            <select
+              className={inputClass}
+              value={params.long_exit_rule || "close_slow"}
+              onChange={(e) => patchParam("long_exit_rule", e.target.value as ResonanceExitRule)}
+            >
+              <option value="fast_mid">快線下穿中線</option>
+              <option value="fast_slow">快線跌破慢線</option>
+              <option value="mid_slow">中線下穿慢線（如 10 破 20）</option>
+              <option value="close_slow">收盤跌破慢線</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>做空回補條件（平空轉空手）</label>
+            <select
+              className={inputClass}
+              value={params.short_cover_rule || "close_slow"}
+              onChange={(e) => patchParam("short_cover_rule", e.target.value as ResonanceExitRule)}
+            >
+              <option value="fast_mid">快線上穿中線</option>
+              <option value="fast_slow">快線站上慢線</option>
+              <option value="mid_slow">中線上穿慢線（如 10 穿 20）</option>
+              <option value="close_slow">收盤站上慢線</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-4 lg:grid-cols-6">
+          <div>
+            <label className={labelClass}>左側共鳴門檻 (1–12)</label>
+            <input
+              type="number"
+              min={1}
+              max={12}
+              className={inputClass}
+              value={params.left_min_score}
+              onChange={(e) => patchParam("left_min_score", Math.min(12, Math.max(1, Number(e.target.value))))}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>右側共鳴門檻 (1–12)</label>
+            <input
+              type="number"
+              min={1}
+              max={12}
+              className={inputClass}
+              value={params.right_min_score}
+              onChange={(e) => patchParam("right_min_score", Math.min(12, Math.max(1, Number(e.target.value))))}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>移動停損 % (0=關閉)</label>
             <input
               type="number"
               min={0}
+              max={90}
+              step={0.5}
               className={inputClass}
-              value={params.left_cooldown_bars}
-              onChange={(e) => patchParam("left_cooldown_bars", Math.max(0, Number(e.target.value)))}
+              value={params.trailing_stop_pct}
+              onChange={(e) => patchParam("trailing_stop_pct", Math.max(0, Number(e.target.value)))}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>ATR 停損倍數 (0=關閉)</label>
+            <input
+              type="number"
+              min={0}
+              max={20}
+              step={0.5}
+              className={inputClass}
+              value={params.atr_stop_mult}
+              onChange={(e) => patchParam("atr_stop_mult", Math.max(0, Number(e.target.value)))}
             />
           </div>
           <div className="flex items-end">
@@ -520,9 +1144,67 @@ export function ResonanceSwingPage() {
         </div>
 
         {showAdvanced && (
-          <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-4 lg:grid-cols-6">
-            <div>
-              <label className={labelClass}>快/中/慢 EMA</label>
+          <div className="mt-3 space-y-3 border-t border-white/[0.06] pt-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+              {(
+                [
+                  ["weight_ma", "MA 權重"],
+                  ["weight_rsi", "RSI 權重"],
+                  ["weight_macd", "MACD 權重"],
+                  ["weight_kdj", "KDJ 權重"],
+                  ["weight_boll", "BOLL 權重"],
+                  ["weight_divergence", "頂底背離權重"]
+                ] as const
+              ).map(([key, title]) => (
+                <div key={key}>
+                  <label className={labelClass}>{title} (0=關)</label>
+                  <select
+                    className={inputClass}
+                    value={String(params[key])}
+                    onChange={(e) => patchParam(key, Number(e.target.value))}
+                  >
+                    <option value="0">0（關閉）</option>
+                    <option value="1">1（標準）</option>
+                    <option value="2">2（加權）</option>
+                  </select>
+                </div>
+              ))}
+              <div>
+                <label className={labelClass}>背離回望根數</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={120}
+                  className={inputClass}
+                  value={params.divergence_lookback}
+                  onChange={(e) => patchParam("divergence_lookback", Math.max(5, Number(e.target.value)))}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>成交時點 / 冷卻</label>
+                <div className="grid grid-cols-2 gap-1">
+                  <select
+                    className={inputClass}
+                    value={params.execution_mode}
+                    onChange={(e) => patchParam("execution_mode", e.target.value as ResonanceExecutionMode)}
+                  >
+                    <option value="next_open">隔根開</option>
+                    <option value="same_close">當根收</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    className={inputClass}
+                    title="左側冷卻根數"
+                    value={params.left_cooldown_bars}
+                    onChange={(e) => patchParam("left_cooldown_bars", Math.max(0, Number(e.target.value)))}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+              <div>
+                <label className={labelClass}>快/中/慢 EMA</label>
               <div className="grid grid-cols-3 gap-1">
                 <input
                   type="number"
@@ -650,6 +1332,7 @@ export function ResonanceSwingPage() {
                 />
               </div>
             </div>
+            </div>
           </div>
         )}
 
@@ -722,30 +1405,159 @@ export function ResonanceSwingPage() {
                 {result.summary.signal_counts?.right_exit ?? 0} ・ 左頂 {result.summary.signal_counts?.left_sell ?? 0}
               </div>
             </CardHeader>
-            <ResonanceSignalChart bars={result.bars} signals={result.signals} showBoll={showBoll} />
+            <ResonanceSignalChart
+              bars={result.bars}
+              signals={result.signals}
+              trades={result.trades}
+              showBoll={showBoll}
+            />
           </Card>
 
-          {/* 累積報酬曲線 */}
+          {/* 累積報酬曲線（支援對數座標 Log 與多模型同圖疊加比較） */}
           <Card>
             <CardHeader className="mb-2">
-              <CardTitle className="text-sm">累積報酬曲線（策略 vs 買進持有）</CardTitle>
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-sm">
+                  累積報酬曲線（{equityScale === "log" ? "對數淨值 Log" : "線性累積報酬 %"} ・ 策略 vs 買進持有）
+                </CardTitle>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setEquityScale("linear")}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      equityScale === "linear" ? "bg-teal-500/25 text-teal-200" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    線性 %
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEquityScale("log")}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      equityScale === "log" ? "bg-teal-500/25 text-teal-200" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    對數 Log
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-md border border-sky-400/35 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-500/20"
+                  onClick={() =>
+                    handleAddCompare(
+                      `EMA${params.fast_ma}/${params.mid_ma}/${params.slow_ma}`,
+                      params
+                    )
+                  }
+                >
+                  + 固定當前曲線至疊圖
+                </button>
+                {comparisons.length > 0 && (
+                  <button
+                    type="button"
+                    className="rounded-md border border-white/10 bg-slate-900 px-2 py-1 text-[11px] text-slate-400 hover:text-slate-200"
+                    onClick={() => setComparisons([])}
+                  >
+                    清除疊圖 ({comparisons.length})
+                  </button>
+                )}
+              </div>
             </CardHeader>
-            <div className="h-60 w-full">
+
+            {comparisons.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2 text-[11px]">
+                {comparisons.map((c) => (
+                  <span
+                    key={c.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/80 px-2.5 py-0.5 text-slate-200"
+                  >
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />
+                    {c.label} ({fmtPct(c.result.summary.total_return_pct)} / DD {fmtPct(c.result.summary.max_drawdown_pct, false)})
+                    <button
+                      type="button"
+                      className="ml-1 text-slate-400 hover:text-rose-300"
+                      onClick={() => setComparisons((prev) => prev.filter((x) => x.id !== c.id))}
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <RechartsLineChart data={equityChartData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
                   <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={40} />
-                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
+                  <YAxis
+                    scale={equityScale === "log" ? "log" : "auto"}
+                    domain={equityScale === "log" ? ["auto", "auto"] : ["auto", "auto"]}
+                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                    tickFormatter={(v) => (equityScale === "log" ? `${Number(v).toFixed(2)}x` : `${v}%`)}
+                  />
                   <Tooltip
                     contentStyle={{ backgroundColor: "#0f172a", border: "1px solid rgba(255,255,255,0.1)" }}
-                    formatter={(v: number) => `${v}%`}
+                    formatter={(v: number) => (equityScale === "log" ? `${Number(v).toFixed(3)}x` : `${v}%`)}
                   />
-                  <Line type="monotone" dataKey="strategy" name="共鳴策略" stroke="#2dd4bf" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="strategy" name="目前策略" stroke="#2dd4bf" strokeWidth={2} dot={false} />
                   <Line type="monotone" dataKey="buyHold" name="買進持有" stroke="#64748b" strokeWidth={1.5} dot={false} />
+                  {comparisons.map((c) => (
+                    <Line
+                      key={c.id}
+                      type="monotone"
+                      dataKey={`cmp_${c.id}`}
+                      name={c.label}
+                      stroke={c.color}
+                      strokeWidth={1.6}
+                      dot={false}
+                    />
+                  ))}
                 </RechartsLineChart>
               </ResponsiveContainer>
             </div>
           </Card>
+
+          {/* 年度報酬與回撤拆解 */}
+          {yearlyBreakdown.length > 0 && (
+            <Card>
+              <CardHeader className="mb-2">
+                <CardTitle className="text-sm">年度報酬與回撤拆解（逐年檢視牛熊表現）</CardTitle>
+              </CardHeader>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px] text-left text-xs">
+                  <thead className="border-b border-white/10 text-slate-400">
+                    <tr>
+                      <th className="py-1.5 pr-3">年份</th>
+                      <th className="py-1.5 pr-3">策略報酬</th>
+                      <th className="py-1.5 pr-3">買進持有</th>
+                      <th className="py-1.5 pr-3">超額報酬</th>
+                      <th className="py-1.5 text-right">年度最大回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05] font-mono">
+                    {yearlyBreakdown.map((row) => (
+                      <tr key={row.year} className="hover:bg-white/[0.02]">
+                        <td className="py-1.5 pr-3 font-semibold text-slate-200">{row.year}</td>
+                        <td className={`py-1.5 pr-3 ${row.stratRet >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                          {fmtPct(row.stratRet)}
+                        </td>
+                        <td className={`py-1.5 pr-3 ${row.bhRet >= 0 ? "text-slate-300" : "text-slate-400"}`}>
+                          {fmtPct(row.bhRet)}
+                        </td>
+                        <td className={`py-1.5 pr-3 ${row.excess >= 0 ? "text-teal-300" : "text-amber-300"}`}>
+                          {fmtPct(row.excess)}
+                        </td>
+                        <td className="py-1.5 text-right text-rose-300">{fmtPct(row.maxDD, false)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
 
           {/* 交易明細 */}
           <Card>
@@ -807,6 +1619,8 @@ export function ResonanceSwingPage() {
             </div>
           </Card>
         </>
+      )}
+      </>
       )}
     </div>
   );

@@ -285,12 +285,8 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (ImportResult, 
 			return ImportResult{}, err
 		}
 		rows = normalizeYahooRowsForStorage(req, rows, s.now())
-		if len(rows) > 0 && isFullCoverageImport(existing, req) {
-			if err := s.deleteKLines(ctx, req.InstrumentID, req.DataSource, req.Symbol, req.Interval); err != nil {
-				return ImportResult{}, err
-			}
-		}
-		stored, err := s.storeKLines(ctx, req.InstrumentID, req.DataSource, req.Symbol, req.Interval, rows)
+		shouldReplace := len(rows) > 0 && isFullCoverageImport(existing, req) && (existing.Count == 0 || int64(len(rows))*10 >= existing.Count*8)
+		stored, err := s.replaceOrUpsertKLines(ctx, req.InstrumentID, req.DataSource, req.Symbol, req.Interval, rows, shouldReplace)
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -321,12 +317,8 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (ImportResult, 
 			return ImportResult{}, err
 		}
 		rows := fredObservationBars(observationRows)
-		if len(rows) > 0 && isFullCoverageImport(existing, req) {
-			if err := s.deleteKLines(ctx, req.InstrumentID, req.DataSource, req.Symbol, req.Interval); err != nil {
-				return ImportResult{}, err
-			}
-		}
-		stored, err := s.storeKLines(ctx, req.InstrumentID, req.DataSource, req.Symbol, req.Interval, rows)
+		shouldReplace := len(rows) > 0 && isFullCoverageImport(existing, req) && (existing.Count == 0 || int64(len(rows))*10 >= existing.Count*8)
+		stored, err := s.replaceOrUpsertKLines(ctx, req.InstrumentID, req.DataSource, req.Symbol, req.Interval, rows, shouldReplace)
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -427,7 +419,7 @@ func (s *Service) Summaries(ctx context.Context, symbol string, intervals []stri
 			Count       int64
 			FirstOpenMs *int64
 			LastOpenMs  *int64
-			UpdatedAt   *time.Time
+			UpdatedAt   any
 		}
 		if err := s.db.WithContext(ctx).
 			Model(&saasstore.KLine{}).
@@ -443,8 +435,8 @@ func (s *Service) Summaries(ctx context.Context, symbol string, intervals []stri
 		if summary.LastOpenMs != nil {
 			item.LastOpenMs = *summary.LastOpenMs
 		}
-		if summary.UpdatedAt != nil {
-			item.UpdatedAt = summary.UpdatedAt.UTC().Format(time.RFC3339)
+		if parsed, ok := parseAggregateTime(summary.UpdatedAt); ok {
+			item.UpdatedAt = parsed.UTC().Format(time.RFC3339)
 		}
 		s.enrichPriceAdjustment(instrument, &item, metadata[interval])
 		if interval == "1d" {
@@ -511,6 +503,67 @@ func isFullCoverageImport(existing datasetBounds, req ImportRequest) bool {
 func (s *Service) deleteKLines(ctx context.Context, instrumentID string, source string, symbol string, interval string) error {
 	_, err := s.deleteKLinesReturningRows(ctx, instrumentID, source, symbol, interval)
 	return err
+}
+
+func (s *Service) replaceOrUpsertKLines(ctx context.Context, instrumentID, source, symbol, interval string, rows []BinanceKLine, replace bool) (int64, error) {
+	if !replace {
+		return s.storeKLines(ctx, instrumentID, source, symbol, interval, rows)
+	}
+	_, stored, err := s.replaceKLinesAtomic(ctx, instrumentID, source, symbol, interval, rows)
+	return stored, err
+}
+
+func (s *Service) replaceKLinesAtomic(ctx context.Context, instrumentID, source, symbol, interval string, rows []BinanceKLine) (int64, int64, error) {
+	if s.db == nil || len(rows) == 0 {
+		return 0, 0, nil
+	}
+	var deleted, stored int64
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		delRes := tx.
+			Where("instrument_id = ? AND source = ? AND symbol = ? AND interval = ?", instrumentID, source, symbol, interval).
+			Delete(&saasstore.KLine{})
+		if delRes.Error != nil {
+			return delRes.Error
+		}
+		deleted = delRes.RowsAffected
+		if source == DataSourceFRED {
+			if err := tx.
+				Where("source = ? AND symbol = ? AND interval = ?", source, symbol, interval).
+				Delete(&saasstore.KLineObservationMetadata{}).Error; err != nil {
+				return err
+			}
+		}
+		now := s.now()
+		records := make([]saasstore.KLine, 0, len(rows))
+		for _, row := range rows {
+			records = append(records, saasstore.KLine{
+				CreatedAt:    now,
+				UpdatedAt:    now,
+				InstrumentID: instrumentID,
+				Source:       source,
+				Symbol:       symbol,
+				Interval:     interval,
+				OpenTime:     row.OpenTime,
+				Open:         row.Open,
+				High:         row.High,
+				Low:          row.Low,
+				Close:        row.Close,
+				Volume:       row.Volume,
+			})
+		}
+		insRes := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "symbol"}, {Name: "interval"}, {Name: "open_time"}},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"instrument_id", "source", "open", "high", "low", "close", "volume", "updated_at",
+			}),
+		}).CreateInBatches(records, 200)
+		if insRes.Error != nil {
+			return insRes.Error
+		}
+		stored = insRes.RowsAffected
+		return nil
+	})
+	return deleted, stored, err
 }
 
 func (s *Service) deleteKLinesReturningRows(ctx context.Context, instrumentID string, source string, symbol string, interval string) (int64, error) {
@@ -608,16 +661,178 @@ func (s *Service) loadKLines(ctx context.Context, instrument ResearchInstrument,
 	return rows, err
 }
 
+func parseAggregateTime(raw any) (time.Time, bool) {
+	if raw == nil {
+		return time.Time{}, false
+	}
+	switch v := raw.(type) {
+	case time.Time:
+		if v.IsZero() {
+			return time.Time{}, false
+		}
+		return v, true
+	case *time.Time:
+		if v == nil || v.IsZero() {
+			return time.Time{}, false
+		}
+		return *v, true
+	case []byte:
+		return parseAggregateTimeString(string(v))
+	case string:
+		return parseAggregateTimeString(v)
+	default:
+		return parseAggregateTimeString(fmt.Sprint(v))
+	}
+}
+
+func parseAggregateTimeString(s string) (time.Time, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func (s *Service) AllSummaries(ctx context.Context) ([]InstrumentSummary, error) {
 	instruments, err := s.Instruments(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if len(instruments) == 0 {
+		return []InstrumentSummary{}, nil
+	}
+	if s.db == nil {
+		out := make([]InstrumentSummary, 0, len(instruments))
+		for _, instrument := range instruments {
+			out = append(out, InstrumentSummary{Instrument: instrument, Datasets: []DatasetSummary{}})
+		}
+		return out, nil
+	}
+
+	type klineAggRow struct {
+		InstrumentID string
+		Source       string
+		Interval     string
+		Count        int64
+		FirstOpenMs  *int64
+		LastOpenMs   *int64
+		UpdatedAt    any
+	}
+	var klineRows []klineAggRow
+	if err := s.db.WithContext(ctx).
+		Model(&saasstore.KLine{}).
+		Select("instrument_id, source, interval, count(*) as count, min(open_time) as first_open_ms, max(open_time) as last_open_ms, max(updated_at) as updated_at").
+		Group("instrument_id, source, interval").
+		Scan(&klineRows).Error; err != nil {
+		return nil, err
+	}
+	type aggKey struct {
+		instrumentID string
+		source       string
+		interval     string
+	}
+	klineMap := make(map[aggKey]klineAggRow, len(klineRows))
+	for _, row := range klineRows {
+		klineMap[aggKey{
+			instrumentID: row.InstrumentID,
+			source:       row.Source,
+			interval:     normalizeInterval(row.Interval),
+		}] = row
+	}
+
+	var metaRows []saasstore.DatasetMetadata
+	if err := s.db.WithContext(ctx).Find(&metaRows).Error; err != nil {
+		return nil, err
+	}
+	metaMap := make(map[aggKey]saasstore.DatasetMetadata, len(metaRows))
+	for _, row := range metaRows {
+		metaMap[aggKey{
+			instrumentID: row.InstrumentID,
+			source:       row.DataSource,
+			interval:     normalizeInterval(row.Interval),
+		}] = row
+	}
+
+	type snapAggRow struct {
+		InstrumentID string
+		DataSource   string
+		Count        int64
+		FirstOpenMs  *int64
+		LastOpenMs   *int64
+	}
+	var snapRows []snapAggRow
+	if err := s.db.WithContext(ctx).
+		Model(&saasstore.DailyExecutionSnapshot{}).
+		Select("instrument_id, data_source, count(*) as count, min(observed_at_ms) as first_open_ms, max(observed_at_ms) as last_open_ms").
+		Where("snapshot_type = ?", ExecutionModePreclose10m).
+		Group("instrument_id, data_source").
+		Scan(&snapRows).Error; err != nil {
+		return nil, err
+	}
+	type snapKey struct {
+		instrumentID string
+		dataSource   string
+	}
+	snapMap := make(map[snapKey]snapAggRow, len(snapRows))
+	for _, row := range snapRows {
+		snapMap[snapKey{instrumentID: row.InstrumentID, dataSource: row.DataSource}] = row
+	}
+
 	out := make([]InstrumentSummary, 0, len(instruments))
 	for _, instrument := range instruments {
-		rows, err := s.Summaries(ctx, instrument.Symbol, nil)
-		if err != nil {
-			return nil, err
+		rows := make([]DatasetSummary, 0, len(instrument.SupportedIntervals))
+		for _, rawInterval := range instrument.SupportedIntervals {
+			interval := normalizeInterval(rawInterval)
+			if !instrumentSupportsInterval(instrument, interval) {
+				continue
+			}
+			key := aggKey{instrumentID: instrument.ID, source: instrument.DataSource, interval: interval}
+			agg := klineMap[key]
+			item := DatasetSummary{
+				InstrumentID: instrument.ID,
+				DataSource:   instrument.DataSource,
+				Symbol:       instrument.Symbol,
+				Market:       instrument.Market,
+				Interval:     interval,
+				Count:        agg.Count,
+			}
+			if agg.FirstOpenMs != nil {
+				item.FirstOpenMs = *agg.FirstOpenMs
+			}
+			if agg.LastOpenMs != nil {
+				item.LastOpenMs = *agg.LastOpenMs
+			}
+			if parsed, ok := parseAggregateTime(agg.UpdatedAt); ok {
+				item.UpdatedAt = parsed.UTC().Format(time.RFC3339)
+			}
+			s.enrichPriceAdjustment(instrument, &item, metaMap[key])
+			if interval == "1d" {
+				if snap, ok := snapMap[snapKey{instrumentID: instrument.ID, dataSource: instrument.DataSource}]; ok {
+					item.PrecloseSnapshotCount = snap.Count
+					if snap.FirstOpenMs != nil {
+						item.FirstPrecloseMs = *snap.FirstOpenMs
+					}
+					if snap.LastOpenMs != nil {
+						item.LastPrecloseMs = *snap.LastOpenMs
+					}
+				}
+			}
+			s.enrichFreshness(instrument, &item)
+			rows = append(rows, item)
 		}
 		out = append(out, InstrumentSummary{Instrument: instrument, Datasets: rows})
 	}
@@ -1118,11 +1333,10 @@ func (s *Service) rebuildAggregateForMaintenance(ctx context.Context, instrument
 		return MaintenanceDatasetResult{Interval: interval}, err
 	}
 	rows := aggregateRowsForInstrument(instrument, kLineRowsToBars(dailyRows), interval, s.now().UnixMilli())
-	deleted, err := s.deleteKLinesReturningRows(ctx, instrument.ID, instrument.DataSource, instrument.Symbol, interval)
-	if err != nil {
-		return MaintenanceDatasetResult{Interval: interval}, err
+	if len(rows) == 0 {
+		return MaintenanceDatasetResult{Interval: interval}, fmt.Errorf("無法從日線重建 %s（日線資料不足）", interval)
 	}
-	stored, err := s.storeKLines(ctx, instrument.ID, instrument.DataSource, instrument.Symbol, interval, rows)
+	deleted, stored, err := s.replaceKLinesAtomic(ctx, instrument.ID, instrument.DataSource, instrument.Symbol, interval, rows)
 	if err != nil {
 		return MaintenanceDatasetResult{Interval: interval}, err
 	}
@@ -1493,7 +1707,7 @@ func (s *Service) storeKLines(ctx context.Context, instrumentID string, source s
 		DoUpdates: clause.AssignmentColumns([]string{
 			"instrument_id", "source", "open", "high", "low", "close", "volume", "updated_at",
 		}),
-	}).CreateInBatches(records, 1000)
+	}).CreateInBatches(records, 200)
 	return tx.RowsAffected, tx.Error
 }
 
@@ -1535,7 +1749,7 @@ func (s *Service) storeKLineObservationMetadata(ctx context.Context, req ImportR
 			"availability_rule",
 			"updated_at",
 		}),
-	}).CreateInBatches(records, 1000).Error
+	}).CreateInBatches(records, 200).Error
 }
 
 func fredObservationBars(rows []FredObservationRow) []BinanceKLine {
@@ -1584,7 +1798,7 @@ func (s *Service) importPrecloseSnapshots(ctx context.Context, req ImportRequest
 		DoUpdates: clause.AssignmentColumns([]string{
 			"symbol", "price", "volume", "observed_at_ms", "updated_at",
 		}),
-	}).CreateInBatches(snapshots, 1000)
+	}).CreateInBatches(snapshots, 200)
 	return tx.RowsAffected, tx.Error
 }
 
@@ -1685,7 +1899,9 @@ func marketDailyCloseAt(instrumentID string, symbol string, value time.Time) tim
 func isTaiwanInstrument(instrumentID string, symbol string) bool {
 	id := strings.ToUpper(strings.TrimSpace(instrumentID))
 	sym := strings.ToUpper(strings.TrimSpace(symbol))
-	return id == "TWII" || strings.HasSuffix(id, ".TW") || strings.HasSuffix(sym, ".TW")
+	return id == "TWII" ||
+		strings.HasSuffix(id, ".TW") || strings.HasSuffix(sym, ".TW") ||
+		strings.HasSuffix(id, ".TWO") || strings.HasSuffix(sym, ".TWO")
 }
 
 func precloseSchedule(instrumentID string) (*time.Location, int, int) {

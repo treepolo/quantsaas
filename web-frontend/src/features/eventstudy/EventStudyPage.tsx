@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, ChevronRight, GitBranch, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Activity, ArrowRight, ChevronDown, ChevronRight, GitBranch, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { EventStateReportPanel } from "./EventStateReportPanel";
 import { marketSourceKey } from "../../shared/lib/marketChartSources";
 import {
   eventStudyApi,
@@ -10,6 +11,7 @@ import {
   type EventNodeSummary,
   type EventOutcomeItem,
   type EventStudyResponse,
+  type EventTriggerCondition,
   type EventTriggerKind
 } from "../../shared/services/eventStudy";
 import { marketDataApi, type MarketChartSource } from "../../shared/services/marketData";
@@ -151,6 +153,7 @@ export function EventStudyPage() {
     [sourcesQuery.data?.items]
   );
 
+  const [activeTab, setActiveTab] = useState<"report" | "custom">("report");
   const [sourceKey, setSourceKey] = useState("");
   const [triggerKind, setTriggerKind] = useState<EventTriggerKind>("drawdown_from_high");
   const [windowBars, setWindowBars] = useState(20);
@@ -238,41 +241,141 @@ export function EventStudyPage() {
     setBranches((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const handleDrillIntoCustom = (trigger: EventTriggerCondition) => {
+    setTriggerKind(trigger.kind);
+    setWindowBars(trigger.window_bars);
+    setDirection(trigger.direction);
+    setThresholdPct(trigger.threshold_pct);
+    setPath([]);
+    setActiveTab("custom");
+    if (selectedSource) {
+      eventStudyApi
+        .analyze({
+          instrument_id: selectedSource.version_id ? undefined : selectedSource.instrument.id,
+          version_id: selectedSource.version_id,
+          interval: selectedSource.interval,
+          trigger,
+          outcome: {
+            up_threshold_pct: upThresholdPct,
+            down_threshold_pct: downThresholdPct,
+            reversal_pct: reversalPct,
+            max_lookahead_bars: maxLookaheadBars
+          },
+          path: [],
+          branches
+        })
+        .then((res) => {
+          setResult(res);
+          setExpandedEventId(null);
+        })
+        .catch(() => {});
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
             <GitBranch className="h-5 w-5 text-teal-400" />
-            事件條件統計與情境分支
+            事件條件統計與當前市場狀態報告
           </h1>
           <p className="text-xs text-slate-400">
-            輸入起始事件與後續波段門檻，即時統計漲跌機率、幅度、耗時、收復速度，並可逐層往下延伸假設分支。
+            自動偵測當前市場真實位置並比對歷史相似事件產出狀態報告，亦可切換自訂條件做多層情境分支鑽探。
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {path.length > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={RotateCcw}
-              onClick={() => handleJumpPath(0)}
-              disabled={analyzeMutation.isPending}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-[240px]">
+            <select
+              className={inputClass}
+              value={sourceKey}
+              onChange={(e) => {
+                setSourceKey(e.target.value);
+                setPath([]);
+              }}
             >
-              回到起始事件
-            </Button>
+              {sources.length === 0 && <option value="">尚無已匯入行情（請先至「行情資料」匯入）</option>}
+              {sources.map((s) => (
+                <option key={marketSourceKey(s)} value={marketSourceKey(s)}>
+                  {s.instrument.display_name || s.instrument.symbol} [{s.interval}] ({s.bar_count} 根)
+                </option>
+              ))}
+            </select>
+          </div>
+          {activeTab === "custom" && (
+            <>
+              {path.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={RotateCcw}
+                  onClick={() => handleJumpPath(0)}
+                  disabled={analyzeMutation.isPending}
+                >
+                  回到起始事件
+                </Button>
+              )}
+              <Button
+                icon={Play}
+                loading={analyzeMutation.isPending}
+                onClick={() => analyzeMutation.mutate(undefined)}
+                disabled={!selectedSource}
+              >
+                即時計算
+              </Button>
+            </>
           )}
-          <Button
-            icon={Play}
-            loading={analyzeMutation.isPending}
-            onClick={() => analyzeMutation.mutate(undefined)}
-            disabled={!selectedSource}
-          >
-            即時計算
-          </Button>
         </div>
       </div>
 
+      {/* 主分頁切換 */}
+      <div className="flex flex-wrap gap-2 border-b border-white/10 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("report")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "report"
+              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Activity className="h-3.5 w-3.5" />
+          當前市場狀態報告
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("custom")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "custom"
+              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <GitBranch className="h-3.5 w-3.5" />
+          自訂條件與情境鑽探
+        </button>
+      </div>
+
+      {activeTab === "report" && (
+        <EventStateReportPanel
+          selectedSource={selectedSource}
+          sources={sources}
+          outcome={{
+            up_threshold_pct: upThresholdPct,
+            down_threshold_pct: downThresholdPct,
+            reversal_pct: reversalPct,
+            max_lookahead_bars: maxLookaheadBars
+          }}
+          onSelectSourceKey={(k) => {
+            setSourceKey(k);
+            setPath([]);
+          }}
+          onDrillIntoCustom={handleDrillIntoCustom}
+        />
+      )}
+
+      {activeTab === "custom" && (
+      <>
       {/* 條件設定區 */}
       <Card>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -626,6 +729,8 @@ export function EventStudyPage() {
             </Card>
           )}
         </>
+      )}
+      </>
       )}
     </div>
   );

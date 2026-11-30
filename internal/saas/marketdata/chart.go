@@ -163,8 +163,11 @@ func marketChartIdentity(instrumentID, source, symbol, interval string) string {
 }
 
 func (s *Service) MarketChartBars(ctx context.Context, userID uint, instrumentID string, versionID uint, interval string, startMs, endMs int64, limit int) ([]marketversion.Bar, error) {
-	if limit <= 0 || limit > 5000 {
+	if limit <= 0 {
 		limit = 5000
+	}
+	if limit > 50000 {
+		limit = 50000
 	}
 	interval = normalizeInterval(interval)
 	if startMs <= 0 || endMs < startMs || interval == "" {

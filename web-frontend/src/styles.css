@@ -99,11 +99,10 @@ button:disabled {
 }
 
 .qs-card {
-  border: 1px solid rgb(255 255 255 / 0.04);
-  background: rgb(15 23 42 / 0.22);
-  backdrop-filter: blur(18px);
+  border: 1px solid rgb(255 255 255 / 0.07);
+  background: rgb(15 23 42 / 0.78);
   border-radius: 0.5rem;
-  box-shadow: 0 18px 80px rgb(0 0 0 / 0.18);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.22);
 }
 
 .qs-focus {

@@ -2,21 +2,24 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"quantsaas/internal/resonance"
 	"quantsaas/internal/saas/marketdata"
+	resonancesvc "quantsaas/internal/saas/resonance"
 
 	"github.com/gin-gonic/gin"
 )
 
 type ResonanceHandler struct {
 	marketData *marketdata.Service
+	service    *resonancesvc.Service
 }
 
-func NewResonanceHandler(md *marketdata.Service) *ResonanceHandler {
-	return &ResonanceHandler{marketData: md}
+func NewResonanceHandler(md *marketdata.Service, svc *resonancesvc.Service) *ResonanceHandler {
+	return &ResonanceHandler{marketData: md, service: svc}
 }
 
 type resonanceBacktestAPIRequest struct {
@@ -30,6 +33,10 @@ type resonanceBacktestAPIRequest struct {
 
 func (h *ResonanceHandler) DefaultParams(c *gin.Context) {
 	c.JSON(http.StatusOK, resonance.DefaultParams())
+}
+
+func (h *ResonanceHandler) DefaultSearchConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, resonance.DefaultSearchConfig())
 }
 
 func (h *ResonanceHandler) Backtest(c *gin.Context) {
@@ -87,4 +94,214 @@ func (h *ResonanceHandler) Backtest(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) StartSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	var req resonancesvc.CreateSearchTaskRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	task, err := h.service.StartSearchTask(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func (h *ResonanceHandler) ListSearchTasks(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.service.ListSearchTasks(c.Request.Context(), currentUserID(c), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) GetSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	task, err := h.service.GetSearchTask(c.Request.Context(), currentUserID(c), uint(id))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func (h *ResonanceHandler) ContinueSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	var req resonancesvc.ContinueSearchTaskRequest
+	_ = c.ShouldBindJSON(&req)
+	task, err := h.service.ContinueSearchTask(c.Request.Context(), currentUserID(c), uint(id), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func (h *ResonanceHandler) PauseSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	if err := h.service.PauseSearchTask(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "paused"})
+}
+
+func (h *ResonanceHandler) ResumeSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	task, err := h.service.ResumeSearchTask(c.Request.Context(), currentUserID(c), uint(id))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func (h *ResonanceHandler) CancelSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	if err := h.service.CancelSearchTask(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "cancelled"})
+}
+
+func (h *ResonanceHandler) DeleteSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	if err := h.service.DeleteSearchTask(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}
+
+func (h *ResonanceHandler) ListModels(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	items, err := h.service.ListModels(c.Request.Context(), currentUserID(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) CreateModel(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "模型庫服務未初始化"})
+		return
+	}
+	var req resonancesvc.CreateSavedModelRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	item, err := h.service.CreateModel(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *ResonanceHandler) UpdateModel(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "模型庫服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的模型 ID"})
+		return
+	}
+	var req resonancesvc.UpdateSavedModelRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	item, err := h.service.UpdateModel(c.Request.Context(), currentUserID(c), uint(id), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *ResonanceHandler) DeleteModel(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "模型庫服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的模型 ID"})
+		return
+	}
+	if err := h.service.DeleteModel(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
 }

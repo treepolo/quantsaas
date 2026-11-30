@@ -22,18 +22,36 @@ if ($Restart -or $Rebuild) {
 }
 
 # 自動搜尋專案內 .tools 或常見安裝路徑中的 Go / Node
-$candidateBins = @(
-    (Join-Path $repoRoot ".tools\go\bin"),
-    (Join-Path $repoRoot ".tools\node"),
-    "C:\Program Files\Go\bin",
-    "C:\Program Files\nodejs"
-)
+$candidateBins = New-Object System.Collections.Generic.List[string]
+$candidateBins.Add((Join-Path $repoRoot ".tools\go\bin"))
+$toolsDir = Join-Path $repoRoot ".tools"
+if (Test-Path $toolsDir) {
+    Get-ChildItem -Path $toolsDir -Directory -Filter "go*" -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object {
+            $candidateBins.Add((Join-Path $_.FullName "go\bin"))
+            $candidateBins.Add((Join-Path $_.FullName "bin"))
+        }
+}
+$candidateBins.Add((Join-Path $repoRoot ".tools\node"))
+$candidateBins.Add("C:\Program Files\Go\bin")
+$candidateBins.Add("C:\Program Files\nodejs")
+
 foreach ($dir in $candidateBins) {
     if (Test-Path $dir) {
         if ($env:PATH -notlike "*$dir*") {
             $env:PATH = "$dir;$env:PATH"
         }
     }
+}
+
+$localGoCache = Join-Path $repoRoot ".tools\gocache"
+if (-not $env:GOCACHE -and (Test-Path $localGoCache)) {
+    $env:GOCACHE = $localGoCache
+}
+$localGoModCache = Join-Path $repoRoot ".tools\gomodcache"
+if (-not $env:GOMODCACHE -and (Test-Path $localGoModCache)) {
+    $env:GOMODCACHE = $localGoModCache
 }
 
 # 自動沿用根目錄 .env 中的 FRED_API_KEY（若存在）
@@ -66,7 +84,12 @@ if (-not $env:JWT_SECRET) {
         $env:JWT_SECRET = (Get-Content -Raw $secretFile).Trim()
     } else {
         $bytes = New-Object byte[] 32
-        [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try {
+            $rng.GetBytes($bytes)
+        } finally {
+            $rng.Dispose()
+        }
         $generated = [System.Convert]::ToBase64String($bytes)
         Set-Content -Path $secretFile -Value $generated -NoNewline
         $env:JWT_SECRET = $generated

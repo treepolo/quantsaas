@@ -124,10 +124,148 @@ export type EventStudyResponse = {
   unmatched?: EventNodeSummary;
 };
 
+export type WindowStateMetric = {
+  window_bars: number;
+  window_return_pct: number;
+  drawdown_from_high_pct: number;
+  rebound_from_low_pct: number;
+  window_high: number;
+  window_low: number;
+  bars_since_high: number;
+  bars_since_low: number;
+  range_position_pct: number;
+};
+
+export type ActiveStateScenario = {
+  id: string;
+  title: string;
+  current_value_pct: number;
+  trigger: EventTriggerCondition;
+  summary: EventNodeSummary;
+  branches: EventBranchResult[];
+  recent_events: EventOutcomeItem[];
+  total_events: number;
+  is_primary: boolean;
+};
+
+export type PrimaryDiagnosis = {
+  has_match: boolean;
+  regime_tag: string;
+  headline: string;
+  detail: string;
+  scenario_id?: string;
+  sample_count: number;
+  up_probability: number;
+  down_probability: number;
+  median_max_drop_pct: number;
+  median_trough_bars: number;
+  median_recover_trigger_bars: number;
+};
+
+export type EventStateReportResponse = {
+  bar_count: number;
+  as_of_index: number;
+  as_of_time_ms: number;
+  as_of_open: number;
+  as_of_high: number;
+  as_of_low: number;
+  as_of_close: number;
+  consecutive_bars: number;
+  consecutive_move_pct: number;
+  outcome: EventOutcomeConfig;
+  metrics: WindowStateMetric[];
+  active_scenarios: ActiveStateScenario[];
+  diagnosis: PrimaryDiagnosis;
+};
+
+export type EventStateScanTarget = {
+  instrument_id?: string;
+  version_id?: number;
+  symbol_label: string;
+  interval: string;
+};
+
+export type EventStateScanItem = {
+  instrument_id: string;
+  version_id: number;
+  symbol_label: string;
+  interval: string;
+  as_of_time_ms: number;
+  as_of_close: number;
+  consecutive_bars: number;
+  consecutive_move_pct: number;
+  diagnosis: PrimaryDiagnosis;
+  metrics: WindowStateMetric[];
+  error?: string;
+};
+
+export type EventStateSnapshot = {
+  id: number;
+  created_at: string;
+  name: string;
+  notes: string;
+  instrument_id: string;
+  version_id: number;
+  symbol_label: string;
+  interval: string;
+  as_of_time_ms: number;
+  as_of_close: number;
+  diagnosis: string;
+  report?: EventStateReportResponse;
+};
+
 export const eventStudyApi = {
   analyze: (payload: EventStudyRequest) =>
     apiFetch<EventStudyResponse>("/lab/event-study/analyze", {
       method: "POST",
       body: JSON.stringify(payload)
-    })
+    }),
+
+  stateReport: (payload: {
+    instrument_id?: string;
+    version_id?: number;
+    interval: string;
+    as_of_time_ms?: number;
+    windows?: number[];
+    outcome: EventOutcomeConfig;
+    min_move_pct?: number;
+    next_step_bars?: number;
+    next_step_pct?: number;
+  }) =>
+    apiFetch<EventStateReportResponse>("/lab/event-study/state-report", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  stateScan: (payload: {
+    targets: EventStateScanTarget[];
+    windows?: number[];
+    outcome: EventOutcomeConfig;
+    min_move_pct?: number;
+    next_step_bars?: number;
+    next_step_pct?: number;
+  }) =>
+    apiFetch<{ items: EventStateScanItem[] }>("/lab/event-study/state-scan", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  listSnapshots: () => apiFetch<{ items: EventStateSnapshot[] }>("/lab/event-study/snapshots"),
+
+  createSnapshot: (payload: {
+    name: string;
+    notes?: string;
+    instrument_id?: string;
+    version_id?: number;
+    symbol_label: string;
+    interval: string;
+    report: EventStateReportResponse;
+  }) =>
+    apiFetch<EventStateSnapshot>("/lab/event-study/snapshots", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteSnapshot: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/event-study/snapshots/${id}`, { method: "DELETE" })
 };

@@ -90,7 +90,7 @@ export function MarketPriceExplorer({ selectedInstrumentId, selectedSourceKey }:
   const selectedSources = selectedKeys.map((key) => sources.find((source) => marketSourceKey(source) === key)).filter((source): source is MarketChartSource => Boolean(source));
   const requests = useQueries({ queries: selectedSources.map((source) => ({
     queryKey: ["market-chart-bars", marketSourceKey(source), startDate, endDate],
-    queryFn: () => marketDataApi.chartBars({ instrumentId: source.version_id ? undefined : source.instrument.id, versionId: source.version_id, interval: source.interval, startTimeMs: dayStart(startDate), endTimeMs: dayEnd(endDate), limit: 5000 }),
+    queryFn: () => marketDataApi.chartBars({ instrumentId: source.version_id ? undefined : source.instrument.id, versionId: source.version_id, interval: source.interval, startTimeMs: dayStart(startDate), endTimeMs: dayEnd(endDate), limit: 20000 }),
     enabled: Boolean(startDate && endDate && dayEnd(endDate) >= dayStart(startDate))
   })) });
   const series = selectedSources.map((source, index) => ({ source, color: colors[index % colors.length], bars: requests[index]?.data?.rows ?? [] }));

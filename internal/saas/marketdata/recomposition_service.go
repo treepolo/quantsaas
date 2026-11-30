@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	compute "quantsaas/internal/compute"
 	"quantsaas/internal/marketversion"
@@ -225,7 +224,7 @@ func (s *Service) datasetFingerprint(ctx context.Context, instrument ResearchIns
 		Count       int64
 		FirstOpenMs int64
 		LastOpenMs  int64
-		UpdatedAt   *time.Time
+		UpdatedAt   any
 	}
 	err := s.db.WithContext(ctx).Model(&saasstore.KLine{}).
 		Select("COUNT(*) AS count, COALESCE(MIN(open_time), 0) AS first_open_ms, COALESCE(MAX(open_time), 0) AS last_open_ms, MAX(updated_at) AS updated_at").
@@ -241,8 +240,8 @@ func (s *Service) datasetFingerprint(ctx context.Context, instrument ResearchIns
 		InstrumentID: instrument.ID, DataSource: instrument.DataSource, Symbol: instrument.Symbol, Interval: interval,
 		Count: aggregate.Count, FirstOpenMs: aggregate.FirstOpenMs, LastOpenMs: aggregate.LastOpenMs,
 	}
-	if aggregate.UpdatedAt != nil {
-		fingerprint.UpdatedAtMs = aggregate.UpdatedAt.UTC().UnixMilli()
+	if parsed, ok := parseAggregateTime(aggregate.UpdatedAt); ok {
+		fingerprint.UpdatedAtMs = parsed.UTC().UnixMilli()
 	}
 	return fingerprint, nil
 }

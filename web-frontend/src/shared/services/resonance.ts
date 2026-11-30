@@ -1,7 +1,18 @@
 import { apiFetch } from "./client";
 
 export type ResonanceTradeMode = "right_only" | "left_only" | "combined";
+export type ResonanceSlopeFilter = "none" | "fast" | "mid" | "slow" | "fast_slow";
+export type ResonanceExitRule = "fast_mid" | "fast_slow" | "mid_slow" | "close_slow";
 export type ResonanceExecutionMode = "next_open" | "same_close";
+export type ResonanceSearchMethod = "ga" | "random" | "grid";
+export type ResonanceObjective =
+  | "calmar"
+  | "total_return"
+  | "annualized_return"
+  | "profit_factor"
+  | "excess_return"
+  | "win_rate"
+  | "win_rate_trades_dd";
 
 export type ResonanceParams = {
   fast_ma: number;
@@ -22,10 +33,28 @@ export type ResonanceParams = {
   left_min_score: number;
   right_min_score: number;
   left_cooldown_bars: number;
+  weight_ma: number;
+  weight_rsi: number;
+  weight_macd: number;
+  weight_kdj: number;
+  weight_boll: number;
+  weight_divergence: number;
+  divergence_lookback: number;
   trade_mode: ResonanceTradeMode;
   allow_short: boolean;
+  regime_filter?: boolean;
+  exit_confirm_bars?: number;
+  slope_filter?: ResonanceSlopeFilter;
+  slope_lookback?: number;
+  long_exit_rule?: ResonanceExitRule;
+  short_cover_rule?: ResonanceExitRule;
+  long_leverage: number;
+  short_leverage: number;
   execution_mode: ResonanceExecutionMode;
   stop_loss_pct: number;
+  trailing_stop_pct: number;
+  atr_period: number;
+  atr_stop_mult: number;
   take_profit_pct: number;
   fee_rate: number;
   slippage_rate: number;
@@ -34,7 +63,7 @@ export type ResonanceParams = {
 export type ResonanceSignalMarker = {
   index: number;
   time_ms: number;
-  type: "left_buy" | "left_sell" | "right_entry" | "right_exit";
+  type: "left_buy" | "left_sell" | "right_entry" | "right_exit" | "long_exit" | "short_cover";
   price: number;
   score: number;
   reasons: string[];
@@ -89,6 +118,7 @@ export type ResonanceSummary = {
   buy_hold_return_pct: number;
   excess_return_pct: number;
   max_drawdown_pct: number;
+  calmar_ratio: number;
   buy_hold_max_drawdown_pct: number;
   trade_count: number;
   win_rate: number;
@@ -111,6 +141,166 @@ export type ResonanceBacktestResponse = {
   trades: ResonanceTradeRecord[];
 };
 
+export type IntRange = {
+  min: number;
+  max: number;
+  step?: number;
+};
+
+export type FloatRange = {
+  min: number;
+  max: number;
+  step?: number;
+  allow_zero?: boolean;
+};
+
+export type ResonanceSearchRanges = {
+  fast_ma?: IntRange;
+  mid_ma?: IntRange;
+  slow_ma?: IntRange;
+  left_min_score?: IntRange;
+  right_min_score?: IntRange;
+  left_cooldown_bars?: IntRange;
+  rsi_period?: IntRange;
+  rsi_oversold?: FloatRange;
+  rsi_overbought?: FloatRange;
+  macd_fast?: IntRange;
+  macd_slow?: IntRange;
+  macd_signal?: IntRange;
+  kdj_period?: IntRange;
+  kdj_low?: FloatRange;
+  kdj_high?: FloatRange;
+  boll_period?: IntRange;
+  boll_std_dev?: FloatRange;
+  bias_threshold_pct?: FloatRange;
+  divergence_lookback?: IntRange;
+  stop_loss_pct?: FloatRange;
+  trailing_stop_pct?: FloatRange;
+  atr_period?: IntRange;
+  atr_stop_mult?: FloatRange;
+  take_profit_pct?: FloatRange;
+  slope_lookback?: IntRange;
+  exit_confirm_bars?: IntRange;
+};
+
+export type ResonanceSearchSpace = {
+  ranges?: ResonanceSearchRanges;
+  trade_modes?: ResonanceTradeMode[];
+  allow_shorts?: boolean[];
+  regime_filters?: boolean[];
+  slope_filters?: ResonanceSlopeFilter[];
+  long_exit_rules?: ResonanceExitRule[];
+  short_cover_rules?: ResonanceExitRule[];
+  left_min_scores?: number[];
+  right_min_scores?: number[];
+  left_cooldown_bars?: number[];
+  fast_mas?: number[];
+  mid_mas?: number[];
+  slow_mas?: number[];
+  rsi_periods?: number[];
+  rsi_oversolds?: number[];
+  rsi_overboughts?: number[];
+  macd_fasts?: number[];
+  macd_slows?: number[];
+  macd_signals?: number[];
+  kdj_periods?: number[];
+  kdj_lows?: number[];
+  kdj_highs?: number[];
+  boll_periods?: number[];
+  boll_std_devs?: number[];
+  bias_threshold_pcts?: number[];
+  weight_mas?: number[];
+  weight_rsis?: number[];
+  weight_macds?: number[];
+  weight_kdjs?: number[];
+  weight_bolls?: number[];
+  weight_divergences?: number[];
+  divergence_lookbacks?: number[];
+  stop_loss_pcts?: number[];
+  trailing_stop_pcts?: number[];
+  atr_periods?: number[];
+  atr_stop_mults?: number[];
+  take_profit_pcts?: number[];
+  long_leverages?: number[];
+  short_leverages?: number[];
+};
+
+export type ResonanceSearchConfig = {
+  base_params: ResonanceParams;
+  space: ResonanceSearchSpace;
+  method: ResonanceSearchMethod;
+  max_samples: number;
+  seed: number;
+  train_ratio: number;
+  min_trades: number;
+  max_drawdown_limit_pct?: number;
+  objective: ResonanceObjective;
+  top_k: number;
+};
+
+export type ResonanceCandidateResult = {
+  rank: number;
+  params: ResonanceParams;
+  score: number;
+  qualified: boolean;
+  train: ResonanceSummary;
+  test?: ResonanceSummary;
+  full: ResonanceSummary;
+};
+
+export type ResonanceSearchTask = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  name: string;
+  instrument_id: string;
+  version_id: number;
+  symbol_label: string;
+  interval: string;
+  start_time_ms: number;
+  end_time_ms: number;
+  bar_count: number;
+  split_index: number;
+  split_time_ms: number;
+  status: "queued" | "running" | "paused" | "completed" | "cancelled" | "failed";
+  generation: number;
+  objective: ResonanceObjective;
+  method: ResonanceSearchMethod;
+  train_ratio: number;
+  min_trades: number;
+  total_candidates: number;
+  completed_candidates: number;
+  qualified_candidates: number;
+  progress_pct: number;
+  best_score: number;
+  elapsed_ms: number;
+  error_message?: string;
+  started_at?: string;
+  completed_at?: string;
+  search_spec?: ResonanceSearchConfig;
+  top_results?: ResonanceCandidateResult[];
+};
+
+export type ResonanceSavedModel = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  name: string;
+  notes: string;
+  tags: string;
+  source_task_id?: number;
+  instrument_id: string;
+  version_id: number;
+  symbol_label: string;
+  interval: string;
+  params: ResonanceParams;
+  summary: ResonanceSummary;
+  calmar_ratio: number;
+  total_return_pct: number;
+  max_drawdown_pct: number;
+  trade_count: number;
+};
+
 export const defaultResonanceParams: ResonanceParams = {
   fast_ma: 10,
   mid_ma: 20,
@@ -130,13 +320,58 @@ export const defaultResonanceParams: ResonanceParams = {
   left_min_score: 3,
   right_min_score: 3,
   left_cooldown_bars: 5,
+  weight_ma: 1,
+  weight_rsi: 1,
+  weight_macd: 1,
+  weight_kdj: 1,
+  weight_boll: 1,
+  weight_divergence: 1,
+  divergence_lookback: 20,
   trade_mode: "combined",
-  allow_short: true,
+  allow_short: false,
+  regime_filter: true,
+  exit_confirm_bars: 2,
+  slope_filter: "none",
+  slope_lookback: 3,
+  long_exit_rule: "close_slow",
+  short_cover_rule: "close_slow",
+  long_leverage: 1,
+  short_leverage: 1,
   execution_mode: "next_open",
   stop_loss_pct: 0,
+  trailing_stop_pct: 0,
+  atr_period: 14,
+  atr_stop_mult: 0,
   take_profit_pct: 0,
   fee_rate: 0.001,
   slippage_rate: 0.0005
+};
+
+export const defaultResonanceSearchSpace: ResonanceSearchSpace = {
+  trade_modes: ["combined", "right_only", "left_only"],
+  allow_shorts: [true, false],
+  left_min_scores: [2, 3, 4],
+  right_min_scores: [2, 3, 4],
+  left_cooldown_bars: [3, 5, 8],
+  fast_mas: [5, 8, 10, 13],
+  mid_mas: [15, 20, 30],
+  slow_mas: [50, 60, 90, 120],
+  rsi_periods: [10, 14, 21],
+  rsi_oversolds: [25, 30, 35],
+  rsi_overboughts: [65, 70, 75],
+  boll_std_devs: [1.8, 2.0, 2.2],
+  bias_threshold_pcts: [3, 5, 8],
+  weight_mas: [0, 1, 2],
+  weight_rsis: [0, 1, 2],
+  weight_macds: [0, 1, 2],
+  weight_kdjs: [0, 1, 2],
+  weight_bolls: [0, 1, 2],
+  weight_divergences: [0, 1, 2],
+  divergence_lookbacks: [14, 20, 30],
+  stop_loss_pcts: [0, 5, 8, 12],
+  trailing_stop_pcts: [0, 6, 10, 15],
+  atr_stop_mults: [0, 2.0, 3.0, 4.0],
+  take_profit_pcts: [0, 15, 25, 40]
 };
 
 export const resonanceApi = {
@@ -151,5 +386,71 @@ export const resonanceApi = {
     apiFetch<ResonanceBacktestResponse>("/lab/resonance/backtest", {
       method: "POST",
       body: JSON.stringify(payload)
-    })
+    }),
+
+  startSearchTask: (payload: {
+    name?: string;
+    instrument_id?: string;
+    version_id?: number;
+    symbol_label?: string;
+    interval: string;
+    start_time_ms?: number;
+    end_time_ms?: number;
+    search: ResonanceSearchConfig;
+  }) =>
+    apiFetch<ResonanceSearchTask>("/lab/resonance/search/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  listSearchTasks: (limit = 30) =>
+    apiFetch<{ items: ResonanceSearchTask[] }>(`/lab/resonance/search/tasks?limit=${limit}`),
+
+  getSearchTask: (id: number) => apiFetch<ResonanceSearchTask>(`/lab/resonance/search/tasks/${id}`),
+
+  continueSearchTask: (id: number, payload: { mode: "refine" | "expand"; extra_samples: number }) =>
+    apiFetch<ResonanceSearchTask>(`/lab/resonance/search/tasks/${id}/continue`, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  pauseSearchTask: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/resonance/search/tasks/${id}/pause`, { method: "POST" }),
+
+  resumeSearchTask: (id: number) =>
+    apiFetch<ResonanceSearchTask>(`/lab/resonance/search/tasks/${id}/resume`, { method: "POST" }),
+
+  cancelSearchTask: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/resonance/search/tasks/${id}/cancel`, { method: "POST" }),
+
+  deleteSearchTask: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/resonance/search/tasks/${id}`, { method: "DELETE" }),
+
+  listModels: () => apiFetch<{ items: ResonanceSavedModel[] }>("/lab/resonance/models"),
+
+  createModel: (payload: {
+    name: string;
+    notes?: string;
+    tags?: string;
+    source_task_id?: number;
+    instrument_id?: string;
+    version_id?: number;
+    symbol_label?: string;
+    interval: string;
+    params: ResonanceParams;
+    summary: ResonanceSummary;
+  }) =>
+    apiFetch<ResonanceSavedModel>("/lab/resonance/models", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  updateModel: (id: number, payload: { name?: string; notes?: string; tags?: string }) =>
+    apiFetch<ResonanceSavedModel>(`/lab/resonance/models/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteModel: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/resonance/models/${id}`, { method: "DELETE" })
 };

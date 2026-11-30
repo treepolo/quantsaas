@@ -2186,3 +2186,85 @@ type TWDispositionEvent struct {
 func (TWDispositionEvent) TableName() string {
 	return "tw_disposition_events"
 }
+
+type ResonanceSearchTask struct {
+	ID                  uint `gorm:"primaryKey"`
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	OwnerUserID         uint       `gorm:"not null;index"`
+	Name                string     `gorm:"size:128;not null"`
+	InstrumentID        string     `gorm:"size:64;not null;index"`
+	VersionID           uint       `gorm:"not null;default:0"`
+	SymbolLabel         string     `gorm:"size:128;not null"`
+	Interval            string     `gorm:"size:16;not null"`
+	StartTimeMs         int64      `gorm:"not null;default:0"`
+	EndTimeMs           int64      `gorm:"not null;default:0"`
+	BarCount            int        `gorm:"not null;default:0"`
+	SplitIndex          int        `gorm:"not null;default:0"`
+	SplitTimeMs         int64      `gorm:"not null;default:0"`
+	Status              string     `gorm:"size:24;not null;index"` // queued | running | completed | cancelled | failed
+	Generation          int        `gorm:"not null;default:1"`
+	Objective           string     `gorm:"size:32;not null"`
+	Method              string     `gorm:"size:24;not null"`
+	TrainRatio          float64    `gorm:"not null;default:0.7"`
+	MinTrades           int        `gorm:"not null;default:8"`
+	TotalCandidates     int        `gorm:"not null;default:0"`
+	CompletedCandidates int        `gorm:"not null;default:0"`
+	QualifiedCandidates int        `gorm:"not null;default:0"`
+	ProgressPct         float64    `gorm:"not null;default:0"`
+	BestScore           float64    `gorm:"not null;default:0"`
+	SearchSpecJSON      string     `gorm:"type:text;not null"`
+	TopResultsJSON      string     `gorm:"type:text;not null"`
+	ErrorMessage        string     `gorm:"type:text"`
+	StartedAt           *time.Time `gorm:"index"`
+	CompletedAt         *time.Time `gorm:"index"`
+}
+
+func (ResonanceSearchTask) TableName() string {
+	return "resonance_search_tasks"
+}
+
+type ResonanceSavedModel struct {
+	ID             uint `gorm:"primaryKey"`
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	OwnerUserID    uint    `gorm:"not null;index"`
+	Name           string  `gorm:"size:128;not null"`
+	Notes          string  `gorm:"type:text"`
+	Tags           string  `gorm:"size:256"`
+	SourceTaskID   *uint   `gorm:"index"`
+	InstrumentID   string  `gorm:"size:64;not null;index"`
+	VersionID      uint    `gorm:"not null;default:0"`
+	SymbolLabel    string  `gorm:"size:128;not null"`
+	Interval       string  `gorm:"size:16;not null"`
+	ParamsJSON     string  `gorm:"type:text;not null"`
+	SummaryJSON    string  `gorm:"type:text;not null"`
+	CalmarRatio    float64 `gorm:"not null;default:0"`
+	TotalReturnPct float64 `gorm:"not null;default:0"`
+	MaxDrawdownPct float64 `gorm:"not null;default:0"`
+	TradeCount     int     `gorm:"not null;default:0"`
+}
+
+func (ResonanceSavedModel) TableName() string {
+	return "resonance_saved_models"
+}
+
+type EventStateSnapshot struct {
+	ID           uint `gorm:"primaryKey"`
+	CreatedAt    time.Time
+	OwnerUserID  uint    `gorm:"not null;index"`
+	Name         string  `gorm:"size:128;not null"`
+	Notes        string  `gorm:"type:text"`
+	InstrumentID string  `gorm:"size:64;not null;index"`
+	VersionID    uint    `gorm:"not null;default:0"`
+	SymbolLabel  string  `gorm:"size:128;not null"`
+	Interval     string  `gorm:"size:16;not null"`
+	AsOfTimeMs   int64   `gorm:"not null;index"`
+	AsOfClose    float64 `gorm:"not null;default:0"`
+	Diagnosis    string  `gorm:"type:text"`
+	ReportJSON   string  `gorm:"type:text;not null"`
+}
+
+func (EventStateSnapshot) TableName() string {
+	return "event_state_snapshots"
+}
