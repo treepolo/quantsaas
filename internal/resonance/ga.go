@@ -230,6 +230,9 @@ func GenerateSobolCandidates(cfg SearchConfig, count int, seed int64, seen map[s
 		p.ATRPeriod = sampleIntOpt(rng, getIntRange(r, func(sr *SearchRanges) *IntRange { return sr.ATRPeriod }), atrPeriods)
 		p.ATRStopMult = sampleFloatOpt(rng, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.ATRStopMult }), atrMults)
 		p.TakeProfitPct = sampleFloatOpt(rng, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.TakeProfitPct }), takeProfits)
+		p.IBSThreshold = sampleFloatOpt(rng, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.IBSThreshold }), []float64{b.IBSThreshold})
+		p.VolPeriod = sampleIntOpt(rng, getIntRange(r, func(sr *SearchRanges) *IntRange { return sr.VolPeriod }), []int{b.VolPeriod})
+		p.CalmVolCapPct = sampleFloatOpt(rng, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.CalmVolCapPct }), []float64{b.CalmVolCapPct})
 		p.LongLeverage = longLevs[rng.Intn(len(longLevs))]
 		p.ShortLeverage = shortLevs[rng.Intn(len(shortLevs))]
 		p = enforceSpaceConstraints(p, sp)
@@ -512,6 +515,15 @@ func crossoverParams(rng *rand.Rand, a, b Params) Params {
 	if rng.Intn(2) == 1 {
 		c.TakeProfitPct = b.TakeProfitPct
 	}
+	if rng.Intn(2) == 1 {
+		c.IBSThreshold = b.IBSThreshold
+	}
+	if rng.Intn(2) == 1 {
+		c.VolPeriod = b.VolPeriod
+	}
+	if rng.Intn(2) == 1 {
+		c.CalmVolCapPct = b.CalmVolCapPct
+	}
 	return c
 }
 
@@ -664,5 +676,8 @@ func mutateParams(rng *rand.Rand, p Params, cfg SearchConfig, mutRate float64) P
 	p.ATRPeriod = mutInt(p.ATRPeriod, getIntRange(r, func(sr *SearchRanges) *IntRange { return sr.ATRPeriod }), sp.ATRPeriods, 5, 35)
 	p.ATRStopMult = mutFloat(p.ATRStopMult, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.ATRStopMult }), sp.ATRStopMults, 0.5)
 	p.TakeProfitPct = mutFloat(p.TakeProfitPct, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.TakeProfitPct }), sp.TakeProfitPcts, 5)
+	p.IBSThreshold = mutFloat(p.IBSThreshold, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.IBSThreshold }), nil, 0.05)
+	p.VolPeriod = mutInt(p.VolPeriod, getIntRange(r, func(sr *SearchRanges) *IntRange { return sr.VolPeriod }), nil, 5, 30)
+	p.CalmVolCapPct = mutFloat(p.CalmVolCapPct, getFloatRange(r, func(sr *SearchRanges) *FloatRange { return sr.CalmVolCapPct }), nil, 1.0)
 	return p
 }

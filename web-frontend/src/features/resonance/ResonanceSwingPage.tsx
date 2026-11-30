@@ -911,6 +911,99 @@ export function ResonanceSwingPage() {
       <>
       {/* 核心條件列 */}
       <Card>
+        {params.trade_mode === "adaptive_swing" && (
+          <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-200">
+              <span>
+                <strong>波動自適應短波段雙引擎</strong>：低波牛市（快線&gt;中線 &amp; HV&lt;上限）持趨勢波段；高波震盪自動切換 IBS 低點買進、收盤突破前日高點止盈；收盤連續確認跌破慢線平倉避熊。
+              </span>
+              <button
+                type="button"
+                className="rounded border border-teal-400/40 bg-teal-500/20 px-2 py-0.5 text-[11px] text-teal-100 hover:bg-teal-500/30"
+                onClick={() =>
+                  setParams((prev) => ({
+                    ...prev,
+                    trade_mode: "adaptive_swing",
+                    fast_ma: 5,
+                    mid_ma: 10,
+                    slow_ma: 100,
+                    regime_filter: true,
+                    exit_confirm_bars: 3,
+                    ibs_threshold: 0.3,
+                    vol_period: 10,
+                    calm_vol_cap_pct: 20,
+                    allow_short: false,
+                    stop_loss_pct: 0,
+                    trailing_stop_pct: 0,
+                    atr_stop_mult: 0,
+                    take_profit_pct: 0
+                  }))
+                }
+              >
+                重設研究基準 (5/10/100, IBS&lt;0.30, HV10&lt;20%)
+              </button>
+            </div>
+            <div>
+              <label className={labelClass}>IBS 低點門檻 (0.05~0.50)</label>
+              <input
+                type="number"
+                min={0.05}
+                max={0.55}
+                step={0.05}
+                className={inputClass}
+                value={params.ibs_threshold ?? 0.3}
+                onChange={(e) => patchParam("ibs_threshold", Math.max(0.05, Math.min(0.55, Number(e.target.value) || 0.3)))}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>波動率窗口 (日)</label>
+              <input
+                type="number"
+                min={5}
+                max={60}
+                step={1}
+                className={inputClass}
+                value={params.vol_period ?? 10}
+                onChange={(e) => patchParam("vol_period", Math.max(5, Math.min(60, Number(e.target.value) || 10)))}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>低波趨勢上限 (%)</label>
+              <input
+                type="number"
+                min={8}
+                max={60}
+                step={1}
+                className={inputClass}
+                value={params.calm_vol_cap_pct ?? 20}
+                onChange={(e) => patchParam("calm_vol_cap_pct", Math.max(8, Math.min(60, Number(e.target.value) || 20)))}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>跌破慢線確認根數 (1~5)</label>
+              <input
+                type="number"
+                min={1}
+                max={5}
+                step={1}
+                className={inputClass}
+                value={params.exit_confirm_bars ?? 3}
+                onChange={(e) => patchParam("exit_confirm_bars", Math.max(1, Math.min(5, Number(e.target.value) || 3)))}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>慢線牛熊濾網</label>
+              <select
+                className={inputClass}
+                value={params.regime_filter !== false ? "on" : "off"}
+                onChange={(e) => patchParam("regime_filter", e.target.value === "on")}
+              >
+                <option value="on">開啟 (Close &gt; 慢線)</option>
+                <option value="off">關閉</option>
+              </select>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <div className="sm:col-span-2">
             <label className={labelClass}>標的與週期</label>
@@ -933,6 +1026,7 @@ export function ResonanceSwingPage() {
               <option value="combined">左右側合一</option>
               <option value="right_only">純右側順勢</option>
               <option value="left_only">純左側博弈</option>
+              <option value="adaptive_swing">波動自適應短波段 (IBS+波動風控)</option>
             </select>
           </div>
           <div>

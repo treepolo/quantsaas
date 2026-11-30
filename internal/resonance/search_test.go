@@ -374,3 +374,59 @@ func TestDebFeasibilityRanksLowViolationOverHighDrawdownReturn(t *testing.T) {
 		t.Fatalf("expected lowest-violation infeasible model (-32%% DD) ranked #2 over -80%% DD, got %.1f%%", ranked[1].Train.MaxDrawdownPct)
 	}
 }
+
+func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
+	bars := makeSyntheticBars(420)
+	p := DefaultParams()
+	p.TradeMode = ModeAdaptiveSwing
+	p.FastMA = 5
+	p.MidMA = 10
+	p.SlowMA = 60
+	p.RegimeFilter = true
+	p.ExitConfirmBars = 3
+	p.IBSThreshold = 0.30
+	p.VolPeriod = 10
+	p.CalmVolCapPct = 20.0
+
+	res, err := RunBacktest(bars, p)
+	if err != nil {
+		t.Fatalf("RunBacktest adaptive_swing failed: %v", err)
+	}
+	if res.Summary.TradeCount == 0 {
+		t.Fatalf("expected adaptive_swing to generate trades on synthetic bars")
+	}
+	if len(res.Signals) == 0 {
+		t.Fatalf("expected adaptive_swing to emit visual signal markers")
+	}
+
+	cfg := DefaultSearchConfig()
+	cfg.BaseParams = p
+	cfg.Space.TradeModes = []string{ModeAdaptiveSwing}
+	cfg.Space.Ranges.FastMA = &IntRange{Min: 3, Max: 10, Step: 1}
+	cfg.Space.Ranges.MidMA = &IntRange{Min: 8, Max: 25, Step: 1}
+	cfg.Space.Ranges.SlowMA = &IntRange{Min: 50, Max: 150, Step: 10}
+	cfg.Space.Ranges.IBSThreshold = &FloatRange{Min: 0.20, Max: 0.40, Step: 0.05}
+	cfg.Space.Ranges.VolPeriod = &IntRange{Min: 5, Max: 20, Step: 5}
+	cfg.Space.Ranges.CalmVolCapPct = &FloatRange{Min: 15, Max: 30, Step: 2}
+	cfg.Space.Ranges.ExitConfirmBars = &IntRange{Min: 1, Max: 4, Step: 1}
+
+	cands := GenerateSobolCandidates(cfg, 30, 7777, nil)
+	if len(cands) < 20 {
+		t.Fatalf("expected at least 20 adaptive_swing Sobol candidates, got %d", len(cands))
+	}
+	ibsSeen := map[float64]bool{}
+	volSeen := map[float64]bool{}
+	for _, c := range cands {
+		if c.TradeMode != ModeAdaptiveSwing {
+			t.Fatalf("expected adaptive_swing mode, got %s", c.TradeMode)
+		}
+		if c.IBSThreshold < 0.20 || c.IBSThreshold > 0.40 {
+			t.Fatalf("IBSThreshold out of range: %.2f", c.IBSThreshold)
+		}
+		ibsSeen[c.IBSThreshold] = true
+		volSeen[c.CalmVolCapPct] = true
+	}
+	if len(ibsSeen) < 3 || len(volSeen) < 3 {
+		t.Fatalf("expected diverse IBS (%d) and CalmVolCapPct (%d) exploration", len(ibsSeen), len(volSeen))
+	}
+}

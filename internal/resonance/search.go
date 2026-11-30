@@ -63,6 +63,9 @@ type SearchRanges struct {
 	TakeProfitPct      *FloatRange `json:"take_profit_pct,omitempty"`
 	SlopeLookback      *IntRange   `json:"slope_lookback,omitempty"`
 	ExitConfirmBars    *IntRange   `json:"exit_confirm_bars,omitempty"`
+	IBSThreshold       *FloatRange `json:"ibs_threshold,omitempty"`
+	VolPeriod          *IntRange   `json:"vol_period,omitempty"`
+	CalmVolCapPct      *FloatRange `json:"calm_vol_cap_pct,omitempty"`
 }
 
 type SearchSpace struct {
@@ -817,7 +820,7 @@ func MergeAndRankCandidates(prev []CandidateResult, next []CandidateResult, topK
 }
 
 func paramKey(p Params) string {
-	return fmt.Sprintf("%s|%v|%v|%d|%s|%d|%s|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%s|%.5f|%.5f",
+	return fmt.Sprintf("%s|%v|%v|%d|%s|%d|%s|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%.2f|%d|%.1f|%s|%.5f|%.5f",
 		p.TradeMode, p.AllowShort, p.RegimeFilter, p.ExitConfirmBars, p.SlopeFilter, p.SlopeLookback, p.LongExitRule, p.ShortCoverRule,
 		p.LongLeverage, p.ShortLeverage, p.LeftMinScore, p.RightMinScore, p.LeftCooldownBars,
 		p.FastMA, p.MidMA, p.SlowMA, p.RSIPeriod, p.RSIOversold, p.RSIOverbought,
@@ -825,6 +828,7 @@ func paramKey(p Params) string {
 		p.BOLLPeriod, p.BOLLStdDev, p.BiasThresholdPct,
 		p.WeightMA, p.WeightRSI, p.WeightMACD, p.WeightKDJ, p.WeightBOLL, p.WeightDivergence, p.DivergenceLookback,
 		p.StopLossPct, p.TrailingStopPct, p.ATRPeriod, p.ATRStopMult, p.TakeProfitPct,
+		p.IBSThreshold, p.VolPeriod, p.CalmVolCapPct,
 		p.ExecutionMode, p.FeeRate, p.SlippageRate,
 	)
 }
@@ -1037,6 +1041,38 @@ func enforceSpaceConstraints(p Params, sp SearchSpace) Params {
 	if p.TradeMode == ModeRightOnly {
 		p.LeftMinScore = def.LeftMinScore
 		p.LeftCooldownBars = def.LeftCooldownBars
+	}
+	if p.TradeMode == ModeAdaptiveSwing {
+		// Adaptive swing only uses FastMA/MidMA/SlowMA + IBSThreshold + VolPeriod + CalmVolCapPct + ExitConfirmBars + RegimeFilter + stops.
+		// Freeze unrelated oscillator/weight dimensions so search converges cleanly without duplicate candidates.
+		p.AllowShort = false
+		p.WeightMA = 1
+		p.WeightRSI = 0
+		p.WeightMACD = 0
+		p.WeightKDJ = 0
+		p.WeightBOLL = 0
+		p.WeightDivergence = 0
+		p.RSIPeriod = def.RSIPeriod
+		p.RSIOversold = def.RSIOversold
+		p.RSIOverbought = def.RSIOverbought
+		p.MACDFast = def.MACDFast
+		p.MACDSlow = def.MACDSlow
+		p.MACDSignal = def.MACDSignal
+		p.KDJPeriod = def.KDJPeriod
+		p.KDJLow = def.KDJLow
+		p.KDJHigh = def.KDJHigh
+		p.BOLLPeriod = def.BOLLPeriod
+		p.BOLLStdDev = def.BOLLStdDev
+		p.BiasThresholdPct = def.BiasThresholdPct
+		p.DivergenceLookback = def.DivergenceLookback
+		p.SlopeFilter = SlopeNone
+		p.SlopeLookback = def.SlopeLookback
+		p.LongExitRule = ExitRuleCloseSlow
+		p.ShortCoverRule = ExitRuleCloseSlow
+		p.LeftMinScore = 1
+		p.RightMinScore = 1
+		p.LeftCooldownBars = 0
+		return p
 	}
 	if p.TradeMode == ModeLeftOnly {
 		p.RightMinScore = def.RightMinScore

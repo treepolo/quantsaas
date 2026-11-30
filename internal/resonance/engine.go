@@ -6,9 +6,10 @@ import (
 )
 
 const (
-	ModeRightOnly = "right_only"
-	ModeLeftOnly  = "left_only"
-	ModeCombined  = "combined"
+	ModeRightOnly     = "right_only"
+	ModeLeftOnly      = "left_only"
+	ModeCombined      = "combined"
+	ModeAdaptiveSwing = "adaptive_swing"
 
 	ExecNextOpen  = "next_open"
 	ExecSameClose = "same_close"
@@ -78,6 +79,11 @@ type Params struct {
 	WeightBOLL         int     `json:"weight_boll"`
 	WeightDivergence   int     `json:"weight_divergence"`
 	DivergenceLookback int     `json:"divergence_lookback"`
+
+	// Adaptive Swing (Volatility-Regime + IBS short-term swing)
+	IBSThreshold  float64 `json:"ibs_threshold,omitempty"`    // IBS dip threshold (0.05..0.50, default 0.30)
+	VolPeriod     int     `json:"vol_period,omitempty"`       // realized volatility lookback days (5..30, default 10)
+	CalmVolCapPct float64 `json:"calm_vol_cap_pct,omitempty"` // annualized vol % cap for calm trend hold (10..40, default 20)
 
 	// Trading & risk rules (no position sizing; full +1 / 0 / -1)
 	TradeMode       string  `json:"trade_mode"`
@@ -267,9 +273,38 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
+	}
+	if p.TradeMode == ModeAdaptiveSwing {
+		if p.IBSThreshold <= 0 {
+			p.IBSThreshold = 0.30
+		}
+		if p.IBSThreshold < 0.05 {
+			p.IBSThreshold = 0.05
+		}
+		if p.IBSThreshold > 0.55 {
+			p.IBSThreshold = 0.55
+		}
+		if p.VolPeriod <= 0 {
+			p.VolPeriod = 10
+		}
+		if p.VolPeriod < 5 {
+			p.VolPeriod = 5
+		}
+		if p.VolPeriod > 60 {
+			p.VolPeriod = 60
+		}
+		if p.CalmVolCapPct <= 0 {
+			p.CalmVolCapPct = 20.0
+		}
+		if p.CalmVolCapPct < 8.0 {
+			p.CalmVolCapPct = 8.0
+		}
+		if p.CalmVolCapPct > 60.0 {
+			p.CalmVolCapPct = 60.0
+		}
 	}
 	switch p.SlopeFilter {
 	case "", SlopeNone:
@@ -417,9 +452,11 @@ type indicatorSeries struct {
 	kdjJ      []float64
 	bollMid   []float64
 	bollUpper []float64
-	bollLower []float64
-	atr       []float64
-	readyAt   int
+	bollLower   []float64
+	atr         []float64
+	ibs         []float64
+	realizedVol []float64
+	readyAt     int
 }
 
 // RunBacktest computes all five indicators in single-pass O(N), detects
@@ -597,7 +634,62 @@ func computeIndicators(bars []Bar, p Params) indicatorSeries {
 	}
 
 	ind.readyAt = maxInt(p.SlowMA, maxInt(p.BOLLPeriod, maxInt(p.MACDSlow+p.MACDSignal, maxInt(p.RSIPeriod+1, p.KDJPeriod))))
+	if p.TradeMode == ModeAdaptiveSwing {
+		ind.ibs = computeIBS(bars)
+		ind.realizedVol = computeRealizedVol(bars, p.VolPeriod)
+		ind.readyAt = maxInt(p.SlowMA, p.VolPeriod+2)
+	}
 	return ind
+}
+
+func computeIBS(bars []Bar) []float64 {
+	n := len(bars)
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		rng := bars[i].High - bars[i].Low
+		if rng > 0 {
+			out[i] = (bars[i].Close - bars[i].Low) / rng
+		} else {
+			out[i] = 0.5
+		}
+	}
+	return out
+}
+
+func computeRealizedVol(bars []Bar, period int) []float64 {
+	n := len(bars)
+	out := make([]float64, n)
+	if n == 0 || period <= 1 {
+		return out
+	}
+	rets := make([]float64, n)
+	for i := 1; i < n; i++ {
+		if bars[i-1].Close > 0 && bars[i].Close > 0 {
+			rets[i] = math.Log(bars[i].Close / bars[i-1].Close)
+		}
+	}
+	sum := 0.0
+	sumSq := 0.0
+	scale := math.Sqrt(252.0) * 100.0
+	for i := 1; i < n; i++ {
+		r := rets[i]
+		sum += r
+		sumSq += r * r
+		if i > period {
+			old := rets[i-period]
+			sum -= old
+			sumSq -= old * old
+		}
+		if i >= period {
+			mean := sum / float64(period)
+			variance := sumSq/float64(period) - mean*mean
+			if variance < 0 {
+				variance = 0
+			}
+			out[i] = math.Sqrt(variance) * scale
+		}
+	}
+	return out
 }
 
 func computeATR(bars []Bar, period int) []float64 {
@@ -701,6 +793,9 @@ type barSignalFlags struct {
 }
 
 func detectResonanceSignals(bars []Bar, ind indicatorSeries, p Params) ([]SignalMarker, []barSignalFlags) {
+	if p.TradeMode == ModeAdaptiveSwing {
+		return detectAdaptiveSwingSignals(bars, ind, p)
+	}
 	n := len(bars)
 	markers := make([]SignalMarker, 0, 64)
 	flags := make([]barSignalFlags, n)
@@ -1270,6 +1365,98 @@ func detectBearishDivergence(bars []Bar, ind indicatorSeries, i int, lookback in
 	return "", false
 }
 
+func detectAdaptiveSwingSignals(bars []Bar, ind indicatorSeries, p Params) ([]SignalMarker, []barSignalFlags) {
+	n := len(bars)
+	markers := make([]SignalMarker, 0, 128)
+	flags := make([]barSignalFlags, n)
+
+	confirmN := p.ExitConfirmBars
+	if confirmN < 1 {
+		confirmN = 1
+	}
+	belowStreak := 0
+	inLongLeg := false
+
+	for i := ind.readyAt; i < n; i++ {
+		if i < 2 {
+			continue
+		}
+		b := bars[i]
+		prev := bars[i-1]
+		if b.Close <= 0 || prev.Close <= 0 || ind.slowMA[i] <= 0 {
+			continue
+		}
+		aboveSlow := !p.RegimeFilter || b.Close > ind.slowMA[i]
+		if p.RegimeFilter && b.Close <= ind.slowMA[i] {
+			belowStreak++
+		} else {
+			belowStreak = 0
+		}
+		calmTrend := aboveSlow && ind.fastMA[i] > ind.midMA[i] && ind.realizedVol[i] < p.CalmVolCapPct
+		ibsDip := aboveSlow && ind.ibs[i] < p.IBSThreshold
+
+		// Stateless per-bar flags for simulator (ensures stop-loss re-entry works cleanly)
+		if calmTrend {
+			flags[i].rightEntry = true
+		} else if ibsDip {
+			flags[i].leftBuy = true
+		}
+		if p.RegimeFilter && belowStreak >= confirmN {
+			flags[i].longExit = true
+		} else if !calmTrend && b.Close > prev.High {
+			flags[i].leftSell = true
+		}
+
+		// Visual markers emitted only on clean state transitions
+		if !inLongLeg {
+			if calmTrend {
+				inLongLeg = true
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalRightEntry,
+					Price:   b.Low,
+					Score:   2,
+					Reasons: []string{fmt.Sprintf("低波趨勢進場 (快線>中線 & HV%d=%.1f%%<%.0f%%)", p.VolPeriod, ind.realizedVol[i], p.CalmVolCapPct)},
+				})
+			} else if ibsDip {
+				inLongLeg = true
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalLeftBuy,
+					Price:   b.Low,
+					Score:   2,
+					Reasons: []string{fmt.Sprintf("短波段低點買進 (IBS=%.2f<%.2f)", ind.ibs[i], p.IBSThreshold)},
+				})
+			}
+		} else {
+			if flags[i].longExit {
+				inLongLeg = false
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalLongExit,
+					Price:   b.High,
+					Score:   2,
+					Reasons: []string{fmt.Sprintf("收盤連續%d日跌破慢線平倉", confirmN)},
+				})
+			} else if flags[i].leftSell {
+				inLongLeg = false
+				markers = append(markers, SignalMarker{
+					Index:   i,
+					TimeMs:  b.TimeMs,
+					Type:    SignalLeftSell,
+					Price:   b.High,
+					Score:   2,
+					Reasons: []string{"短波段高點止盈 (收盤突破前日高點)"},
+				})
+			}
+		}
+	}
+	return markers, flags
+}
+
 // nextPositionFromFlags implements the 4-action position state machine:
 // Open Long (0 -> +1), Close Long (+1 -> 0), Open Short (0 -> -1), Cover Short (-1 -> 0).
 // Long exit and short cover transition cleanly to flat (0) without forcing a reversal.
@@ -1334,6 +1521,27 @@ func nextPositionFromFlags(pos int, f barSignalFlags, p Params) (hasAction bool,
 			return true, 1, "右側多進"
 		}
 		return false, -1, ""
+
+	case ModeAdaptiveSwing:
+		if pos == 0 {
+			if f.rightEntry {
+				return true, 1, "低波趨勢進場"
+			}
+			if f.leftBuy {
+				return true, 1, "短波段低點買進"
+			}
+			return false, 0, ""
+		}
+		if pos == 1 {
+			if f.longExit {
+				return true, 0, "跌破慢線平倉"
+			}
+			if f.leftSell {
+				return true, 0, "短波段高點止盈"
+			}
+			return false, 1, ""
+		}
+		return false, 0, ""
 
 	default: // ModeCombined
 		if pos == 0 {

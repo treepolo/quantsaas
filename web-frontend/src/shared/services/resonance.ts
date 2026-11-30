@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 
-export type ResonanceTradeMode = "right_only" | "left_only" | "combined";
+export type ResonanceTradeMode = "right_only" | "left_only" | "combined" | "adaptive_swing";
 export type ResonanceSlopeFilter = "none" | "fast" | "mid" | "slow" | "fast_slow";
 export type ResonanceExitRule = "fast_mid" | "fast_slow" | "mid_slow" | "close_slow";
 export type ResonanceExecutionMode = "next_open" | "same_close";
@@ -40,6 +40,9 @@ export type ResonanceParams = {
   weight_boll: number;
   weight_divergence: number;
   divergence_lookback: number;
+  ibs_threshold?: number;
+  vol_period?: number;
+  calm_vol_cap_pct?: number;
   trade_mode: ResonanceTradeMode;
   allow_short: boolean;
   regime_filter?: boolean;
@@ -181,6 +184,9 @@ export type ResonanceSearchRanges = {
   take_profit_pct?: FloatRange;
   slope_lookback?: IntRange;
   exit_confirm_bars?: IntRange;
+  ibs_threshold?: FloatRange;
+  vol_period?: IntRange;
+  calm_vol_cap_pct?: FloatRange;
 };
 
 export type ResonanceSearchSpace = {

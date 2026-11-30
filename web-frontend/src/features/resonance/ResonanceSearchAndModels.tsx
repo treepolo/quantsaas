@@ -78,7 +78,8 @@ const objectiveLabels: Record<ResonanceObjective, string> = {
 const tradeModeLabels: Record<ResonanceTradeMode, string> = {
   combined: "左右合一",
   right_only: "純右側",
-  left_only: "純左側"
+  left_only: "純左側",
+  adaptive_swing: "波動自適應"
 };
 
 const slopeFilterLabels: Record<ResonanceSlopeFilter, string> = {
@@ -171,7 +172,10 @@ const DEFAULT_RANGES: Required<ResonanceSearchRanges> = {
   atr_stop_mult: { min: 1.5, max: 5, step: 0.5, allow_zero: false },
   take_profit_pct: { min: 10, max: 80, step: 5, allow_zero: false },
   slope_lookback: { min: 1, max: 10, step: 1 },
-  exit_confirm_bars: { min: 1, max: 3, step: 1 }
+  exit_confirm_bars: { min: 1, max: 3, step: 1 },
+  ibs_threshold: { min: 0.2, max: 0.35, step: 0.05 },
+  vol_period: { min: 5, max: 20, step: 5 },
+  calm_vol_cap_pct: { min: 16, max: 26, step: 2 }
 };
 
 function IntRangeField({
@@ -849,7 +853,37 @@ export function ResonanceSearchPanel({
     setAllowShorts((prev) => (prev.includes(v) ? prev.filter((x) => x !== v) : [...prev, v]));
   };
 
-  const applyPreset = (preset: "full" | "fast_swing" | "swing" | "trend_verified" | "pure_indicator" | "lev3x") => {
+  const applyPreset = (
+    preset: "adaptive_swing" | "full" | "fast_swing" | "swing" | "trend_verified" | "pure_indicator" | "lev3x"
+  ) => {
+    if (preset === "adaptive_swing") {
+      setTradeModes(["adaptive_swing"]);
+      setAllowShorts([false]);
+      setRegimeFilters([true]);
+      setLongLeverage(1);
+      setShortLeverage(1);
+      setObjective("calmar");
+      setMinTrades(40);
+      setMaxDDLimitPct(0);
+      setRanges({
+        ...DEFAULT_RANGES,
+        fast_ma: { min: 3, max: 10, step: 1 },
+        mid_ma: { min: 8, max: 25, step: 1 },
+        slow_ma: { min: 50, max: 150, step: 10 },
+        exit_confirm_bars: { min: 1, max: 4, step: 1 },
+        ibs_threshold: { min: 0.2, max: 0.35, step: 0.05 },
+        vol_period: { min: 5, max: 20, step: 5 },
+        calm_vol_cap_pct: { min: 16, max: 26, step: 2 }
+      });
+      setEnableStopLoss(false);
+      setEnableTrailingStop(false);
+      setEnableATRStop(false);
+      setEnableTakeProfit(false);
+      setNotice(
+        "已套用預設：「波動自適應短波段 (IBS+5/10均線)」，採 1x 尋優避免槓桿回撤門檻誤殺短波段，跑完後可於回測頁直接切換 2x/3x 驗證。"
+      );
+      return;
+    }
     if (preset === "trend_verified") {
       setTradeModes(["right_only"]);
       setAllowShorts([false]);
@@ -1072,6 +1106,13 @@ export function ResonanceSearchPanel({
             <span className="text-slate-400">快速預設：</span>
             <button
               type="button"
+              onClick={() => applyPreset("adaptive_swing")}
+              className="rounded-md border border-cyan-400/50 bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-100 hover:border-cyan-300"
+            >
+              波動自適應短波段 (IBS+5/10)
+            </button>
+            <button
+              type="button"
               onClick={() => applyPreset("trend_verified")}
               className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-200 hover:border-emerald-400/70"
             >
@@ -1114,7 +1155,7 @@ export function ResonanceSearchPanel({
             </button>
 
             <span className="ml-2 text-slate-400">模式：</span>
-            {(["combined", "right_only", "left_only"] as ResonanceTradeMode[]).map((m) => (
+            {(["adaptive_swing", "combined", "right_only", "left_only"] as ResonanceTradeMode[]).map((m) => (
               <label key={m} className="inline-flex cursor-pointer items-center gap-1">
                 <input
                   type="checkbox"
@@ -1158,7 +1199,9 @@ export function ResonanceSearchPanel({
               />
               不限
             </label>
-            <span className="ml-2 text-slate-400">合成每日槓桿ETF：</span>
+            <span className="ml-2 text-slate-400" title="建議先用 1x 尋優找出真實高卡瑪訊號，再到回測切換 2x/3x，可避免 3x 長期歷史回撤門檻誤殺短波段策略">
+              合成每日槓桿ETF <span className="text-[10px] text-slate-500">(建議1x尋優)</span>：
+            </span>
             <label className="inline-flex items-center gap-1">
               <span>做多</span>
               <input
@@ -1201,6 +1244,37 @@ export function ResonanceSearchPanel({
 
         {showSpace && (
           <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
+            {tradeModes.includes("adaptive_swing") && (
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold text-cyan-300">
+                  0. 波動自適應短波段參數（IBS 低點買進 + 低波趨勢上限）
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                  <FloatRangeField
+                    label="IBS 低點門檻 (0.05~0.50)"
+                    step={0.05}
+                    value={ranges.ibs_threshold}
+                    onChange={(v) => updateRange("ibs_threshold", v)}
+                  />
+                  <IntRangeField
+                    label="波動率窗口 (日)"
+                    value={ranges.vol_period}
+                    onChange={(v) => updateRange("vol_period", v)}
+                  />
+                  <FloatRangeField
+                    label="低波趨勢上限 (%)"
+                    step={1}
+                    value={ranges.calm_vol_cap_pct}
+                    onChange={(v) => updateRange("calm_vol_cap_pct", v)}
+                  />
+                  <IntRangeField
+                    label="跌破慢線確認根數"
+                    value={ranges.exit_confirm_bars}
+                    onChange={(v) => updateRange("exit_confirm_bars", v)}
+                  />
+                </div>
+              </div>
+            )}
             {/* 群組 A：6 項指標開關與權重 */}
             <div>
               <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
