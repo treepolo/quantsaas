@@ -932,7 +932,7 @@ export function ResonanceSwingPage() {
                     exit_confirm_bars: 3,
                     ibs_threshold: 0.15,
                     vol_period: 20,
-                    calm_vol_cap_pct: 24,
+                    calm_vol_cap_pct: 28,
                     bear_rebound_rsi2: 6,
                     allow_short: false,
                     stop_loss_pct: 0,
@@ -942,7 +942,7 @@ export function ResonanceSwingPage() {
                   }))
                 }
               >
-                套用四市場冠軍 (5/20/100, IBS&lt;0.15, HV20&lt;24%, 熊RSI2&lt;6)
+                套用四市場冠軍 (5/20/100, IBS&lt;0.15, 下行波動&lt;28%, 熊RSI2&lt;6)
               </button>
             </div>
             <div>
@@ -1079,6 +1079,37 @@ export function ResonanceSwingPage() {
                 value={params.short_leverage}
                 disabled={!params.allow_short}
                 onChange={(e) => patchParam("short_leverage", Math.max(1, Number(e.target.value) || 1))}
+              />
+            </div>
+          </div>
+          <div>
+            <label
+              className={labelClass}
+              title="0=固定100%滿倉；填例如 28 或 35 會依前日 HV20 算出隔日開盤應有 ETF 倉位比例 w=目標波動/(槓桿×HV20)，剩餘留現金"
+            >
+              動態倉位目標波動% / 緩衝帶%
+            </label>
+            <div className="grid grid-cols-2 gap-1">
+              <input
+                type="number"
+                min={0}
+                max={120}
+                step={1}
+                className={inputClass}
+                title="目標組合年化波動率%（0=關閉、固定100%滿倉；建議 28~35）"
+                value={params.target_vol_pct ?? 0}
+                onChange={(e) => patchParam("target_vol_pct", Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+              />
+              <input
+                type="number"
+                min={0}
+                max={50}
+                step={1}
+                className={inputClass}
+                title="換倉緩衝帶%（差異大於此值才於隔日開盤調倉，建議 15%）"
+                value={params.rebalance_deadband_pct ?? 15}
+                disabled={!(params.target_vol_pct && params.target_vol_pct > 0)}
+                onChange={(e) => patchParam("rebalance_deadband_pct", Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
               />
             </div>
           </div>

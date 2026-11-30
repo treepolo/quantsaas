@@ -2239,6 +2239,7 @@ type ResonanceSavedModel struct {
 	Interval       string  `gorm:"size:16;not null"`
 	ParamsJSON     string  `gorm:"type:text;not null"`
 	SummaryJSON    string  `gorm:"type:text;not null"`
+	MarketsJSON    string  `gorm:"type:text"`
 	CalmarRatio    float64 `gorm:"not null;default:0"`
 	TotalReturnPct float64 `gorm:"not null;default:0"`
 	MaxDrawdownPct float64 `gorm:"not null;default:0"`

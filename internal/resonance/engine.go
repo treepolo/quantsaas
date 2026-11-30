@@ -95,9 +95,11 @@ type Params struct {
 	SlopeLookback   int     `json:"slope_lookback"`    // bars to measure MA slope (default 3)
 	LongExitRule    string  `json:"long_exit_rule"`    // "fast_mid" | "fast_slow" | "mid_slow" | "close_slow"
 	ShortCoverRule  string  `json:"short_cover_rule"`  // "fast_mid" | "fast_slow" | "mid_slow" | "close_slow"
-	LongLeverage    float64 `json:"long_leverage"`    // 1.0 = spot/underlying, e.g. 2.0 / 3.0 = synthetic daily +Lx ETF
-	ShortLeverage   float64 `json:"short_leverage"`   // 1.0 = short underlying, e.g. 2.0 / 3.0 = synthetic daily -Sx inverse ETF
-	ExecutionMode   string  `json:"execution_mode"`
+	LongLeverage         float64 `json:"long_leverage"`                    // 1.0 = spot/underlying, e.g. 2.0 / 3.0 = synthetic daily +Lx ETF
+	ShortLeverage        float64 `json:"short_leverage"`                   // 1.0 = short underlying, e.g. 2.0 / 3.0 = synthetic daily -Sx inverse ETF
+	TargetVolPct         float64 `json:"target_vol_pct,omitempty"`         // 0 = fixed 100% allocation; >0 (e.g. 28, 35) = dynamic ETF+Cash weight = clamp(TargetVol/(L*HV20), 0, 1) rebalanced at next open
+	RebalanceDeadbandPct float64 `json:"rebalance_deadband_pct,omitempty"` // min weight change % to trigger next-open rebalance (default 15 when TargetVolPct > 0)
+	ExecutionMode        string  `json:"execution_mode"`
 	StopLossPct     float64 `json:"stop_loss_pct"`
 	TrailingStopPct float64 `json:"trailing_stop_pct"`
 	ATRPeriod       int     `json:"atr_period"`
@@ -262,6 +264,22 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	if p.ShortLeverage > 10 {
 		p.ShortLeverage = 10
 	}
+	if p.TargetVolPct < 0 || math.IsNaN(p.TargetVolPct) || math.IsInf(p.TargetVolPct, 0) {
+		p.TargetVolPct = 0
+	}
+	if p.TargetVolPct > 120 {
+		p.TargetVolPct = 120
+	}
+	if p.TargetVolPct > 0 {
+		if p.RebalanceDeadbandPct <= 0 {
+			p.RebalanceDeadbandPct = 15.0
+		}
+		if p.RebalanceDeadbandPct > 50 {
+			p.RebalanceDeadbandPct = 50
+		}
+	} else if p.RebalanceDeadbandPct < 0 {
+		p.RebalanceDeadbandPct = 0
+	}
 	if p.LeftMinScore < 1 || p.LeftMinScore > 12 {
 		return p, fmt.Errorf("左側共鳴門檻須介於 1 到 12")
 	}
@@ -388,11 +406,12 @@ type ChartBar struct {
 }
 
 type EquityPoint struct {
-	TimeMs           int64   `json:"time_ms"`
-	Equity           float64 `json:"equity"`
-	BuyHoldEquity    float64 `json:"buy_hold_equity"`
-	Position         int     `json:"position"`
-	DrawdownPct      float64 `json:"drawdown_pct"`
+	TimeMs        int64   `json:"time_ms"`
+	Equity        float64 `json:"equity"`
+	BuyHoldEquity float64 `json:"buy_hold_equity"`
+	Position      int     `json:"position"`
+	DrawdownPct   float64 `json:"drawdown_pct"`
+	WeightPct     float64 `json:"weight_pct,omitempty"`
 }
 
 type TradeRecord struct {
@@ -644,7 +663,9 @@ func computeIndicators(bars []Bar, p Params) indicatorSeries {
 	ind.readyAt = maxInt(p.SlowMA, maxInt(p.BOLLPeriod, maxInt(p.MACDSlow+p.MACDSignal, maxInt(p.RSIPeriod+1, p.KDJPeriod))))
 	if p.TradeMode == ModeAdaptiveSwing {
 		ind.ibs = computeIBS(bars)
-		ind.realizedVol = computeRealizedVol(bars, p.VolPeriod)
+		// Use downside semi-volatility for calmTrend gating so upside rocket rallies
+		// (like strong semiconductor breakouts) are never falsely blocked as "high volatility".
+		ind.realizedVol = computeDownsideVol(bars, p.VolPeriod)
 		ind.rsi2 = computeRSI(bars, 2)
 		ind.readyAt = maxInt(p.SlowMA, p.VolPeriod+2)
 	}
@@ -660,6 +681,38 @@ func computeIBS(bars []Bar) []float64 {
 			out[i] = (bars[i].Close - bars[i].Low) / rng
 		} else {
 			out[i] = 0.5
+		}
+	}
+	return out
+}
+
+// computeDownsideVol computes annualized downside semi-volatility (only negative daily returns r < 0),
+// scaled by sqrt(2) so a symmetric normal return series has DownsideVol == TotalVol.
+// Upside surges do not inflate DownsideVol, preventing missed bull breakouts.
+func computeDownsideVol(bars []Bar, period int) []float64 {
+	n := len(bars)
+	out := make([]float64, n)
+	if n == 0 || period <= 1 {
+		return out
+	}
+	negSq := make([]float64, n)
+	for i := 1; i < n; i++ {
+		if bars[i-1].Close > 0 && bars[i].Close > 0 {
+			r := math.Log(bars[i].Close / bars[i-1].Close)
+			if r < 0 {
+				negSq[i] = r * r
+			}
+		}
+	}
+	sumSq := 0.0
+	scale := math.Sqrt(2.0*252.0) * 100.0
+	for i := 1; i < n; i++ {
+		sumSq += negSq[i]
+		if i > period {
+			sumSq -= negSq[i-period]
+		}
+		if i >= period {
+			out[i] = math.Sqrt(sumSq/float64(period)) * scale
 		}
 	}
 	return out
@@ -1675,7 +1728,324 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64) []Bar {
 	return out
 }
 
+// simulateTradesDynamicSizing simulates realistic leveraged ETF + Cash allocation (w in [0%, 100%]).
+// Target weight is computed strictly from bar i close (using causal HV20) and executed at bar i+1 OPEN,
+// charging real transaction costs (FeeRate + SlippageRate) on every dollar rebalanced,
+// with a RebalanceDeadbandPct buffer to prevent needless daily micro-rebalancing.
+func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (Summary, []EquityPoint, []TradeRecord) {
+	n := len(bars)
+	equityCurve := make([]EquityPoint, n)
+	trades := make([]TradeRecord, 0, 64)
+	if n == 0 {
+		return Summary{}, equityCurve, trades
+	}
+
+	hv20 := computeRealizedVol(bars, 20)
+	longBars := bars
+	if math.Abs(p.LongLeverage-1.0) > 1e-6 {
+		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage)
+	}
+	shortBars := bars
+	if p.AllowShort && math.Abs(p.ShortLeverage-1.0) > 1e-6 {
+		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage)
+	}
+	etfBarFor := func(i, side int) Bar {
+		if side == 1 {
+			return longBars[i]
+		}
+		if side == -1 {
+			return shortBars[i]
+		}
+		return bars[i]
+	}
+
+	costRate := p.FeeRate + p.SlippageRate
+	deadband := p.RebalanceDeadbandPct / 100.0
+	if deadband < 0 {
+		deadband = 0
+	}
+
+	cash := 1.0
+	shares := 0.0
+	pos := 0
+	entryEq := 1.0
+	entryPrice := 0.0
+	entryIdx := 0
+	entryTimeMs := int64(0)
+	entryReason := ""
+	tradeID := 0
+
+	pendingPos := 0
+	pendingW := 0.0
+	pendingReason := ""
+	hasPending := false
+
+	firstClose := bars[0].Close
+	if firstClose <= 0 {
+		firstClose = 1
+	}
+	peakEq := 1.0
+	maxDD := 0.0
+	bhPeak := 1.0
+	bhMaxDD := 0.0
+
+	for i := 0; i < n; i++ {
+		// 1) Execute pending open/close/rebalance at bar i OPEN
+		if i > 0 && hasPending {
+			curExec := etfBarFor(i, pos)
+			curVal := 0.0
+			if pos != 0 {
+				curVal = shares * curExec.Open
+			}
+			totalOpen := math.Max(1e-9, cash+curVal)
+			curW := curVal / totalOpen
+
+			if pendingPos != pos {
+				// Close existing position if any
+				if pos != 0 {
+					closeCost := curVal * costRate
+					cash = math.Max(1e-9, cash+curVal-closeCost)
+					shares = 0
+					retPct := (cash/entryEq - 1) * 100
+					sideLabel := "long"
+					if pos == -1 {
+						sideLabel = "short"
+					}
+					tradeID++
+					trades = append(trades, TradeRecord{
+						TradeID:     tradeID,
+						Side:        sideLabel,
+						EntryIndex:  entryIdx,
+						EntryTimeMs: entryTimeMs,
+						EntryPrice:  round4(entryPrice),
+						EntryReason: entryReason,
+						ExitIndex:   i,
+						ExitTimeMs:  bars[i].TimeMs,
+						ExitPrice:   round4(curExec.Open),
+						ExitReason:  pendingReason,
+						HoldBars:    i - entryIdx,
+						ReturnPct:   round2(retPct),
+					})
+					pos = 0
+				}
+				// Open new position if pendingPos != 0
+				if pendingPos != 0 && pendingW > 0 {
+					newExec := etfBarFor(i, pendingPos)
+					if newExec.Open > 0 {
+						entryEq = cash
+						desiredVal := cash * pendingW
+						openCost := desiredVal * costRate
+						totalAfter := math.Max(1e-9, cash-openCost)
+						desiredVal = totalAfter * pendingW
+						shares = desiredVal / newExec.Open
+						cash = totalAfter - desiredVal
+						pos = pendingPos
+						entryPrice = newExec.Open
+						entryIdx = i
+						entryTimeMs = bars[i].TimeMs
+						entryReason = pendingReason
+					}
+				}
+			} else if pos != 0 && math.Abs(pendingW-curW) >= deadband {
+				// Same-side dynamic weight rebalance at bar i OPEN
+				if curExec.Open > 0 {
+					desiredVal := totalOpen * pendingW
+					rebalCost := math.Abs(desiredVal-curVal) * costRate
+					totalAfter := math.Max(1e-9, totalOpen-rebalCost)
+					desiredVal = totalAfter * pendingW
+					shares = desiredVal / curExec.Open
+					cash = totalAfter - desiredVal
+				}
+			}
+			hasPending = false
+		}
+
+		// 2) Mark-to-market at bar i CLOSE
+		mtm := cash
+		weightPct := 0.0
+		if pos != 0 {
+			closeExec := etfBarFor(i, pos)
+			posVal := shares * closeExec.Close
+			mtm = math.Max(1e-9, cash+posVal)
+			weightPct = round2(posVal / mtm * 100.0)
+		}
+		if mtm > peakEq {
+			peakEq = mtm
+		}
+		dd := 0.0
+		if peakEq > 0 {
+			dd = (mtm - peakEq) / peakEq * 100
+		}
+		if dd < maxDD {
+			maxDD = dd
+		}
+		bhEq := bars[i].Close / firstClose
+		if bhEq > bhPeak {
+			bhPeak = bhEq
+		}
+		if bhPeak > 0 {
+			if bdd := (bhEq - bhPeak) / bhPeak * 100; bdd < bhMaxDD {
+				bhMaxDD = bdd
+			}
+		}
+		equityCurve[i] = EquityPoint{
+			TimeMs:        bars[i].TimeMs,
+			Equity:        round4(mtm),
+			BuyHoldEquity: round4(bhEq),
+			Position:      pos,
+			DrawdownPct:   round2(dd),
+			WeightPct:     weightPct,
+		}
+
+		// 3) Compute bar i close signal & next-day target weight
+		if i < n-1 {
+			nextPos := pos
+			nextReason := ""
+			if hasAction, tgtPos, reason := nextPositionFromFlags(pos, flags[i], p); hasAction {
+				nextPos = tgtPos
+				nextReason = reason
+			}
+			tgtW := 0.0
+			if nextPos != 0 {
+				v := hv20[i]
+				if v < 8.0 {
+					v = 8.0
+				}
+				lev := p.LongLeverage
+				if nextPos == -1 {
+					lev = p.ShortLeverage
+				}
+				if lev <= 0 {
+					lev = 1.0
+				}
+				tgtW = p.TargetVolPct / (lev * v)
+				if tgtW > 1.0 {
+					tgtW = 1.0
+				}
+				if tgtW < 0.05 {
+					tgtW = 0.05
+				}
+			}
+			pendingPos = nextPos
+			pendingW = tgtW
+			pendingReason = nextReason
+			hasPending = true
+		}
+	}
+
+	// Close remaining open position at final close
+	if pos != 0 && n > 0 {
+		lastExec := etfBarFor(n-1, pos)
+		posVal := shares * lastExec.Close
+		cash = math.Max(1e-9, cash+posVal-posVal*costRate)
+		retPct := (cash/entryEq - 1) * 100
+		sideLabel := "long"
+		if pos == -1 {
+			sideLabel = "short"
+		}
+		tradeID++
+		trades = append(trades, TradeRecord{
+			TradeID:     tradeID,
+			Side:        sideLabel,
+			EntryIndex:  entryIdx,
+			EntryTimeMs: entryTimeMs,
+			EntryPrice:  round4(entryPrice),
+			EntryReason: entryReason,
+			ExitIndex:   n - 1,
+			ExitTimeMs:  bars[n-1].TimeMs,
+			ExitPrice:   round4(lastExec.Close),
+			ExitReason:  "期末平倉",
+			HoldBars:    (n - 1) - entryIdx,
+			ReturnPct:   round2(retPct),
+		})
+		equityCurve[n-1].Equity = round4(cash)
+		equityCurve[n-1].Position = 0
+		equityCurve[n-1].WeightPct = 0
+	}
+
+	finalEquity := equityCurve[n-1].Equity
+	totalReturnPct := (finalEquity - 1) * 100
+	bhReturnPct := (bars[n-1].Close/firstClose - 1) * 100
+	annReturnPct := 0.0
+	years := float64(bars[n-1].TimeMs-bars[0].TimeMs) / (365.25 * 24 * 3600 * 1000)
+	if years > 0.05 && finalEquity > 0 {
+		annReturnPct = (math.Pow(finalEquity, 1/years) - 1) * 100
+	}
+	calmarRatio := 0.0
+	if absDD := math.Abs(maxDD); absDD >= 0.01 {
+		calmarRatio = annReturnPct / absDD
+	} else if annReturnPct > 0 {
+		calmarRatio = 99.99
+	}
+
+	summary := Summary{
+		TotalReturnPct:      round2(totalReturnPct),
+		AnnualizedReturnPct: round2(annReturnPct),
+		BuyHoldReturnPct:    round2(bhReturnPct),
+		ExcessReturnPct:     round2(totalReturnPct - bhReturnPct),
+		MaxDrawdownPct:      round2(maxDD),
+		CalmarRatio:         round2(calmarRatio),
+		BuyHoldMaxDDPct:     round2(bhMaxDD),
+		TradeCount:          len(trades),
+	}
+	if len(trades) > 0 {
+		wins, longWins, shortWins, longCnt, shortCnt, sumHold := 0, 0, 0, 0, 0, 0
+		grossWin, grossLoss, sumRet, longSum, shortSum := 0.0, 0.0, 0.0, 0.0, 0.0
+		for _, tr := range trades {
+			sumRet += tr.ReturnPct
+			sumHold += tr.HoldBars
+			if tr.ReturnPct > 0 {
+				wins++
+				grossWin += tr.ReturnPct
+			} else if tr.ReturnPct < 0 {
+				grossLoss -= tr.ReturnPct
+			}
+			if tr.Side == "long" {
+				longCnt++
+				longSum += tr.ReturnPct
+				if tr.ReturnPct > 0 {
+					longWins++
+				}
+			} else {
+				shortCnt++
+				shortSum += tr.ReturnPct
+				if tr.ReturnPct > 0 {
+					shortWins++
+				}
+			}
+		}
+		summary.WinRate = round4(float64(wins) / float64(len(trades)))
+		summary.AvgReturnPct = round2(sumRet / float64(len(trades)))
+		summary.AvgHoldBars = round2(float64(sumHold) / float64(len(trades)))
+		if grossLoss > 0 {
+			summary.ProfitFactor = round2(grossWin / grossLoss)
+		} else if grossWin > 0 {
+			summary.ProfitFactor = 99.99
+		}
+		if longCnt > 0 {
+			summary.Long = SideStats{
+				Trades:       longCnt,
+				WinRate:      round4(float64(longWins) / float64(longCnt)),
+				AvgReturnPct: round2(longSum / float64(longCnt)),
+				TotalContrib: round2(longSum),
+			}
+		}
+		if shortCnt > 0 {
+			summary.Short = SideStats{
+				Trades:       shortCnt,
+				WinRate:      round4(float64(shortWins) / float64(shortCnt)),
+				AvgReturnPct: round2(shortSum / float64(shortCnt)),
+				TotalContrib: round2(shortSum),
+			}
+		}
+	}
+	return summary, equityCurve, trades
+}
+
 func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params) (Summary, []EquityPoint, []TradeRecord) {
+	if p.TargetVolPct > 0 {
+		return simulateTradesDynamicSizing(bars, flags, p)
+	}
 	n := len(bars)
 	equityCurve := make([]EquityPoint, n)
 	trades := make([]TradeRecord, 0, 64)

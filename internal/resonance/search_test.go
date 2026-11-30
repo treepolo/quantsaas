@@ -443,4 +443,29 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 	if len(multiRes.Markets) != 2 {
 		t.Fatalf("expected 2 per-market breakdown entries, got %d", len(multiRes.Markets))
 	}
+
+	// Verify causal next-open dynamic position sizing (TargetVolPct + RebalanceDeadbandPct)
+	pDyn := p
+	pDyn.LongLeverage = 3.0
+	pDyn.TargetVolPct = 30.0
+	pDyn.RebalanceDeadbandPct = 15.0
+	dynRes, err := RunBacktest(bars, pDyn)
+	if err != nil {
+		t.Fatalf("RunBacktest dynamic sizing failed: %v", err)
+	}
+	if dynRes.Summary.TradeCount == 0 {
+		t.Fatalf("expected dynamic sizing to execute trades")
+	}
+	hasPartialWeight := false
+	for _, eq := range dynRes.Equity {
+		if eq.WeightPct < 0 || eq.WeightPct > 100.01 {
+			t.Fatalf("invalid WeightPct: %.2f", eq.WeightPct)
+		}
+		if eq.WeightPct > 0 && eq.WeightPct < 99.9 {
+			hasPartialWeight = true
+		}
+	}
+	if !hasPartialWeight {
+		t.Fatalf("expected dynamic sizing to produce partial ETF allocation weights (<100%%)")
+	}
 }

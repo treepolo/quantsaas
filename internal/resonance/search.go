@@ -951,9 +951,9 @@ func MergeAndRankCandidates(prev []CandidateResult, next []CandidateResult, topK
 }
 
 func paramKey(p Params) string {
-	return fmt.Sprintf("%s|%v|%v|%d|%s|%d|%s|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%.2f|%d|%.1f|%.1f|%s|%.5f|%.5f",
+	return fmt.Sprintf("%s|%v|%v|%d|%s|%d|%s|%s|%.2f|%.2f|%.1f|%.1f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%d|%d|%d|%d|%d|%d|%d|%.2f|%.2f|%d|%.2f|%.2f|%.2f|%d|%.1f|%.1f|%s|%.5f|%.5f",
 		p.TradeMode, p.AllowShort, p.RegimeFilter, p.ExitConfirmBars, p.SlopeFilter, p.SlopeLookback, p.LongExitRule, p.ShortCoverRule,
-		p.LongLeverage, p.ShortLeverage, p.LeftMinScore, p.RightMinScore, p.LeftCooldownBars,
+		p.LongLeverage, p.ShortLeverage, p.TargetVolPct, p.RebalanceDeadbandPct, p.LeftMinScore, p.RightMinScore, p.LeftCooldownBars,
 		p.FastMA, p.MidMA, p.SlowMA, p.RSIPeriod, p.RSIOversold, p.RSIOverbought,
 		p.MACDFast, p.MACDSlow, p.MACDSignal, p.KDJPeriod, p.KDJLow, p.KDJHigh,
 		p.BOLLPeriod, p.BOLLStdDev, p.BiasThresholdPct,

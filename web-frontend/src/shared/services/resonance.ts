@@ -54,6 +54,8 @@ export type ResonanceParams = {
   short_cover_rule?: ResonanceExitRule;
   long_leverage: number;
   short_leverage: number;
+  target_vol_pct?: number;
+  rebalance_deadband_pct?: number;
   execution_mode: ResonanceExecutionMode;
   stop_loss_pct: number;
   trailing_stop_pct: number;
@@ -92,6 +94,7 @@ export type ResonanceEquityPoint = {
   buy_hold_equity: number;
   position: number;
   drawdown_pct: number;
+  weight_pct?: number;
 };
 
 export type ResonanceTradeRecord = {
@@ -321,6 +324,7 @@ export type ResonanceSavedModel = {
   interval: string;
   params: ResonanceParams;
   summary: ResonanceSummary;
+  markets?: ResonanceMarketEvalSummary[];
   calmar_ratio: number;
   total_return_pct: number;
   max_drawdown_pct: number;
@@ -465,6 +469,7 @@ export const resonanceApi = {
     interval: string;
     params: ResonanceParams;
     summary: ResonanceSummary;
+    markets?: ResonanceMarketEvalSummary[];
   }) =>
     apiFetch<ResonanceSavedModel>("/lab/resonance/models", {
       method: "POST",

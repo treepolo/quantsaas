@@ -870,7 +870,8 @@ export function ResonanceSearchPanel({
         symbol_label: activeTask.symbol_label,
         interval: activeTask.interval,
         params: cand.params,
-        summary: cand.full
+        summary: cand.full,
+        markets: cand.markets
       });
     },
     onSuccess: (saved) => {
@@ -2214,15 +2215,19 @@ export function ResonanceModelLibraryPanel({
 
               {m.notes && <p className="mt-2 text-xs text-slate-300">{m.notes}</p>}
 
-              <div className="mt-3 grid grid-cols-4 gap-2 rounded-lg bg-slate-900/80 p-2.5 text-center text-xs">
+              <div className="mt-3 grid grid-cols-5 gap-2 rounded-lg bg-slate-900/80 p-2.5 text-center text-xs">
                 <div>
                   <div className="text-[11px] text-slate-400">Calmar</div>
                   <div className="font-mono font-semibold text-teal-300">{fmtNum(m.calmar_ratio)}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-400">總報酬</div>
-                  <div className={`font-mono font-semibold ${m.total_return_pct >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
-                    {fmtPct(m.total_return_pct)}
+                  <div className="text-[11px] text-slate-400">年化報酬</div>
+                  <div
+                    className={`font-mono font-semibold ${
+                      (m.summary?.annualized_return_pct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"
+                    }`}
+                  >
+                    {fmtPct(m.summary?.annualized_return_pct ?? 0)}
                   </div>
                 </div>
                 <div>
@@ -2230,15 +2235,73 @@ export function ResonanceModelLibraryPanel({
                   <div className="font-mono font-semibold text-rose-300">{fmtPct(m.max_drawdown_pct, false)}</div>
                 </div>
                 <div>
+                  <div className="text-[11px] text-slate-400">勝率</div>
+                  <div className="font-mono font-semibold text-amber-200">
+                    {((m.summary?.win_rate ?? 0) > 1 ? m.summary.win_rate : (m.summary?.win_rate ?? 0) * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div>
                   <div className="text-[11px] text-slate-400">交易筆數</div>
                   <div className="font-mono font-semibold text-slate-200">{m.trade_count}</div>
                 </div>
               </div>
 
+              {m.markets && m.markets.length > 1 && (
+                <div className="mt-2.5 overflow-x-auto rounded-lg border border-cyan-500/20 bg-slate-900/70 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-cyan-300">
+                    跨標的表現明細（{m.markets.length} 市場，70% 訓練 / 30% 盲測）
+                  </div>
+                  <table className="w-full text-left font-mono text-[11px]">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-1 pr-2">標的</th>
+                        <th className="py-1 pr-2">訓練 Cal</th>
+                        <th className="py-1 pr-2">盲測 Cal</th>
+                        <th className="py-1 pr-2">盲測年化</th>
+                        <th className="py-1 pr-2">盲測回撤</th>
+                        <th className="py-1 pr-2">勝率</th>
+                        <th className="py-1 text-right">筆數</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {m.markets.map((mk) => {
+                        const s = mk.test ?? mk.train;
+                        const wr = s.win_rate > 1 ? s.win_rate : s.win_rate * 100;
+                        return (
+                          <tr key={mk.label} className="border-b border-white/5 last:border-0">
+                            <td className="py-1 pr-2 font-semibold text-cyan-200">{mk.label}</td>
+                            <td className="py-1 pr-2 text-slate-300">{fmtNum(mk.train.calmar_ratio)}</td>
+                            <td className={`py-1 pr-2 font-semibold ${s.calmar_ratio >= 0.5 ? "text-emerald-300" : "text-amber-300"}`}>
+                              {fmtNum(s.calmar_ratio)}
+                            </td>
+                            <td className={`py-1 pr-2 ${s.annualized_return_pct >= 0 ? "text-emerald-300" : "text-rose-300"}`}>
+                              {fmtPct(s.annualized_return_pct)}
+                            </td>
+                            <td className="py-1 pr-2 text-rose-300">{fmtPct(s.max_drawdown_pct, false)}</td>
+                            <td className="py-1 pr-2 text-slate-200">{wr.toFixed(1)}%</td>
+                            <td className="py-1 text-right text-slate-300">{s.trade_count}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               <div className="mt-2 font-mono text-[11px] text-slate-400">
-                {tradeModeLabels[m.params.trade_mode]} ・ {m.params.allow_short ? "多空" : "純多"} ・ 左
-                {m.params.left_min_score}/右{m.params.right_min_score} ・ EMA {m.params.fast_ma}/{m.params.mid_ma}/
-                {m.params.slow_ma} ・ SL {m.params.stop_loss_pct}% / TP {m.params.take_profit_pct}%
+                {m.params.trade_mode === "adaptive_swing" ? (
+                  <>
+                    波動自適應 ・ {m.params.long_leverage}x多 ・ EMA {m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma} ・ IBS&lt;
+                    {m.params.ibs_threshold ?? 0.15} ・ HV{m.params.vol_period ?? 20}&lt;{m.params.calm_vol_cap_pct ?? 24}% ・ 熊RSI2&lt;
+                    {m.params.bear_rebound_rsi2 ?? 0}
+                  </>
+                ) : (
+                  <>
+                    {tradeModeLabels[m.params.trade_mode]} ・ {m.params.allow_short ? "多空" : "純多"} ・ 左
+                    {m.params.left_min_score}/右{m.params.right_min_score} ・ EMA {m.params.fast_ma}/{m.params.mid_ma}/
+                    {m.params.slow_ma}
+                  </>
+                )}
               </div>
 
               <div className="mt-3 flex flex-wrap gap-2">

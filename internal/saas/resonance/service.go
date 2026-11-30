@@ -111,9 +111,10 @@ type SavedModelDTO struct {
 	VersionID      uint              `json:"version_id"`
 	SymbolLabel    string            `json:"symbol_label"`
 	Interval       string            `json:"interval"`
-	Params         resengine.Params  `json:"params"`
-	Summary        resengine.Summary `json:"summary"`
-	CalmarRatio    float64           `json:"calmar_ratio"`
+	Params         resengine.Params              `json:"params"`
+	Summary        resengine.Summary             `json:"summary"`
+	Markets        []resengine.MarketEvalSummary `json:"markets,omitempty"`
+	CalmarRatio    float64                       `json:"calmar_ratio"`
 	TotalReturnPct float64           `json:"total_return_pct"`
 	MaxDrawdownPct float64           `json:"max_drawdown_pct"`
 	TradeCount     int               `json:"trade_count"`
@@ -128,8 +129,9 @@ type CreateSavedModelRequest struct {
 	VersionID    uint              `json:"version_id"`
 	SymbolLabel  string            `json:"symbol_label"`
 	Interval     string            `json:"interval"`
-	Params       resengine.Params  `json:"params"`
-	Summary      resengine.Summary `json:"summary"`
+	Params       resengine.Params              `json:"params"`
+	Summary      resengine.Summary             `json:"summary"`
+	Markets      []resengine.MarketEvalSummary `json:"markets,omitempty"`
 }
 
 type UpdateSavedModelRequest struct {
@@ -805,7 +807,7 @@ func (s *Service) ListSearchTasks(ctx context.Context, userID uint, limit int) (
 	var rows []saasstore.ResonanceSearchTask
 	if err := s.db.WithContext(ctx).
 		Where("owner_user_id = ?", userID).
-		Order("created_at DESC").
+		Order("id DESC").
 		Limit(limit).
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -971,7 +973,7 @@ func (s *Service) ListModels(ctx context.Context, userID uint) ([]SavedModelDTO,
 	var rows []saasstore.ResonanceSavedModel
 	if err := s.db.WithContext(ctx).
 		Where("owner_user_id = ?", userID).
-		Order("created_at DESC").
+		Order("id DESC").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -993,6 +995,12 @@ func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedM
 	}
 	paramsBytes, _ := json.Marshal(normParams)
 	summaryBytes, _ := json.Marshal(req.Summary)
+	marketsJSON := ""
+	if len(req.Markets) > 0 {
+		if b, err := json.Marshal(req.Markets); err == nil {
+			marketsJSON = string(b)
+		}
+	}
 
 	row := saasstore.ResonanceSavedModel{
 		OwnerUserID:    userID,
@@ -1006,6 +1014,7 @@ func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedM
 		Interval:       strings.TrimSpace(req.Interval),
 		ParamsJSON:     string(paramsBytes),
 		SummaryJSON:    string(summaryBytes),
+		MarketsJSON:    marketsJSON,
 		CalmarRatio:    req.Summary.CalmarRatio,
 		TotalReturnPct: req.Summary.TotalReturnPct,
 		MaxDrawdownPct: req.Summary.MaxDrawdownPct,
@@ -1061,6 +1070,10 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 	_ = json.Unmarshal([]byte(r.ParamsJSON), &p)
 	var sum resengine.Summary
 	_ = json.Unmarshal([]byte(r.SummaryJSON), &sum)
+	var markets []resengine.MarketEvalSummary
+	if strings.TrimSpace(r.MarketsJSON) != "" {
+		_ = json.Unmarshal([]byte(r.MarketsJSON), &markets)
+	}
 	return SavedModelDTO{
 		ID:             r.ID,
 		CreatedAt:      r.CreatedAt,
@@ -1075,6 +1088,7 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 		Interval:       r.Interval,
 		Params:         p,
 		Summary:        sum,
+		Markets:        markets,
 		CalmarRatio:    r.CalmarRatio,
 		TotalReturnPct: r.TotalReturnPct,
 		MaxDrawdownPct: r.MaxDrawdownPct,
