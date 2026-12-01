@@ -69,12 +69,14 @@ function ResonanceSignalChart({
   bars,
   signals,
   trades,
-  showBoll
+  showBoll,
+  preferFullRange = false
 }: {
   bars: ResonanceChartBar[];
   signals: ResonanceSignalMarker[];
   trades: ResonanceTradeRecord[];
   showBoll: boolean;
+  preferFullRange?: boolean;
 }) {
   const [range, setRange] = useState<ChartRange | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -85,9 +87,9 @@ function ResonanceSignalChart({
       setRange(null);
       return;
     }
-    const defaultWindow = Math.min(bars.length, 320);
+    const defaultWindow = preferFullRange && bars.length <= 1500 ? bars.length : Math.min(bars.length, 320);
     setRange({ start: Math.max(0, bars.length - defaultWindow), end: bars.length - 1 });
-  }, [bars]);
+  }, [bars, preferFullRange]);
 
   const start = range?.start ?? 0;
   const end = range?.end ?? Math.max(0, bars.length - 1);
@@ -861,36 +863,36 @@ export function ResonanceSwingPage() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
-            onClick={() => {
-              setStartDate("");
-              setEndDate("");
-            }}
-          >
-            全區間
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
-            onClick={() => {
-              setStartDate("2021-10-01");
-              setEndDate("2023-12-31");
-            }}
-          >
-            2022 熊市複盤
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
-            onClick={() => {
-              setStartDate("2007-08-01");
-              setEndDate("2010-06-30");
-            }}
-          >
-            2008 金融危機
-          </button>
+          {[
+            { label: "全區間", start: "", end: "" },
+            { label: "2000 網路泡沫", start: "2000-03-01", end: "2003-06-30" },
+            { label: "2008 金融危機", start: "2007-08-01", end: "2010-06-30" },
+            { label: "2011 歐債危機", start: "2011-04-01", end: "2012-12-31" },
+            { label: "2015 股災震盪", start: "2015-05-01", end: "2016-12-31" },
+            { label: "2020 疫情崩盤", start: "2020-01-01", end: "2021-06-30" },
+            { label: "2022 升息熊市", start: "2021-10-01", end: "2023-12-31" },
+            { label: "訓練集 (<2016)", start: "1980-01-01", end: "2015-12-31" },
+            { label: "十年盲測 (2016~今)", start: "2016-01-01", end: "" }
+          ].map((preset) => {
+            const active = startDate === preset.start && endDate === preset.end;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                className={`rounded-md border px-2 py-1 text-[11px] transition ${
+                  active
+                    ? "border-teal-400/60 bg-teal-500/20 text-teal-200 font-medium"
+                    : "border-white/10 bg-slate-900/70 text-slate-300 hover:border-teal-400/50"
+                }`}
+                onClick={() => {
+                  setStartDate(preset.start);
+                  setEndDate(preset.end);
+                }}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
           <button
             type="button"
             className="rounded-md border border-white/10 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:border-teal-400/50"
@@ -1580,6 +1582,32 @@ export function ResonanceSwingPage() {
       {/* 回測結果 */}
       {result && (
         <>
+          {/* 實際有效資料區間與暖機狀態提示 */}
+          {result.bars.length > 0 && (() => {
+            const firstMs = result.bars[0].time_ms;
+            const lastMs = result.bars[result.bars.length - 1].time_ms;
+            const firstStr = fmtDate(firstMs);
+            const lastStr = fmtDate(lastMs);
+            const truncatedStart = Boolean(startTimeMs && firstMs > startTimeMs + 7 * 86400 * 1000);
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3.5 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-slate-300">
+                  <span className="text-slate-400">實際有效回測區間：</span>
+                  <span className="font-mono font-medium text-teal-300">
+                    {firstStr} ~ {lastStr}
+                  </span>
+                  <span className="text-slate-500">（共 {result.bars.length} 根 K 棒）</span>
+                </div>
+                {truncatedStart && (
+                  <div className="rounded-md border border-amber-500/35 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200">
+                    ⚠️ 本標的資料庫最早僅自 <span className="font-mono">{firstStr}</span> 起（晚於設定起點{" "}
+                    <span className="font-mono">{startDate}</span>），無更早歷史 K 棒可做前置暖機，前段均線須從開頭重新累積。
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* KPI 條 */}
           {(() => {
             const lev = result.params?.long_leverage ?? params.long_leverage ?? 1;
@@ -1693,6 +1721,7 @@ export function ResonanceSwingPage() {
               signals={result.signals}
               trades={result.trades}
               showBoll={showBoll}
+              preferFullRange={Boolean(startDate || endDate)}
             />
           </Card>
 
