@@ -1,6 +1,13 @@
 import { apiFetch } from "./client";
 
-export type ResonanceTradeMode = "right_only" | "left_only" | "combined" | "adaptive_swing" | "dual_engine" | "universal_shield";
+export type ResonanceTradeMode =
+  | "right_only"
+  | "left_only"
+  | "combined"
+  | "adaptive_swing"
+  | "dual_engine"
+  | "dual_engine_shield"
+  | "universal_shield";
 export type ResonanceSlopeFilter = "none" | "fast" | "mid" | "slow" | "fast_slow";
 export type ResonanceExitRule = "fast_mid" | "fast_slow" | "mid_slow" | "close_slow";
 export type ResonanceExecutionMode = "next_open" | "same_close";

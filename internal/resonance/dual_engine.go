@@ -65,12 +65,23 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 	if deadband <= 0 {
 		deadband = 0.15
 	}
-	// Overlay weight: 0.35 for TV>=90 (S3), 0.40 for TV<90 (S5, also uses fastVol=max(HV10,HV20))
+	isShield := p.TradeMode == ModeDualEngineShield
+	// Overlay weight: 0.35 for TV>=90 (S3) or Shield (H), 0.40 for S5 (TV<90 in ModeDualEngine)
 	w3 := 0.35
-	useFastVol := false
-	if p.TargetVolPct > 0 && p.TargetVolPct < 90.0 {
+	useFastVol := isShield
+	if !isShield && p.TargetVolPct > 0 && p.TargetVolPct < 90.0 {
 		w3 = 0.40
 		useFastVol = true
+	}
+	entryConfirm := 1
+	bearMRCap := 1.0
+	maxLongW := 1.0
+	if isShield {
+		entryConfirm = 2
+		bearMRCap = 0.50
+		if p.LongLeverage >= 2.5 {
+			maxLongW = 0.67
+		}
 	}
 
 	firstClose := bars[0].Close
@@ -96,10 +107,13 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 	entryEq := 1.0
 	entryReason := ""
 
-	e1Trend, e1MR, e1Below := false, false, 0
-	e2Trend, e2MR, e2Below := false, false, 0
+	e1Trend, e1MR, e1Below, e1Above := false, false, 0, 0
+	e2Trend, e2MR, e2Below, e2Above := false, false, 0, 0
 	e3Long, e3Short := false, false
 	warmup := maxInt(205, p.SlowMA+5)
+	if isShield {
+		warmup = maxInt(225, p.SlowMA+5)
+	}
 	if warmup >= n {
 		warmup = maxInt(p.SlowMA+5, 25)
 	}
@@ -295,14 +309,16 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 		// --- Core 1 (50%): Volatility-Adaptive Swing ---
 		if c < sSlow[i] {
 			e1Below++
+			e1Above = 0
 		} else {
 			e1Below = 0
+			e1Above++
 		}
 		calm1 := dnVol[i] < p.CalmVolCapPct
 		if e1Trend && (e1Below >= p.ExitConfirmBars || (ind.fastMA[i] < ind.midMA[i] && c < ind.midMA[i]) || !calm1) {
 			e1Trend = false
 		}
-		if !e1Trend && c > sSlow[i] && ind.fastMA[i] > ind.midMA[i] && calm1 {
+		if !e1Trend && e1Above >= entryConfirm && c > sSlow[i] && ind.fastMA[i] > ind.midMA[i] && calm1 {
 			e1Trend = true
 		}
 		if e1MR && c > bars[i-1].High {
@@ -315,8 +331,14 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			}
 		}
 		s1 := 0.0
-		if e1Trend || e1MR {
+		if e1Trend {
 			s1 = 1.0
+		} else if e1MR {
+			if c <= sSlow[i] {
+				s1 = bearMRCap
+			} else {
+				s1 = 1.0
+			}
 		}
 
 		// --- Core 2 (50%): Scale-Free Macro-RelVol 200 ---
@@ -326,14 +348,16 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 		}
 		if c < macroLine {
 			e2Below++
+			e2Above = 0
 		} else {
 			e2Below = 0
+			e2Above++
 		}
 		relHighVol := hv120[i] > 1e-6 && (hv10[i]/hv120[i]) > 1.25
 		if e2Trend && (e2Below >= p.ExitConfirmBars || (relHighVol && c < ind.midMA[i])) {
 			e2Trend = false
 		}
-		if !e2Trend && c > macroLine && (!relHighVol || c > ind.midMA[i]) {
+		if !e2Trend && e2Above >= entryConfirm && c > macroLine && (!relHighVol || c > ind.midMA[i]) {
 			e2Trend = true
 		}
 		if e2MR && c > bars[i-1].High {
@@ -346,15 +370,21 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			}
 		}
 		s2 := 0.0
-		if e2Trend || e2MR {
+		if e2Trend {
 			s2 = 1.0
+		} else if e2MR {
+			if c <= macroLine {
+				s2 = bearMRCap
+			} else {
+				s2 = 1.0
+			}
 		}
 
 		// --- Overlay 3 (+35%/+40% non-destructive): Universal IBS Long + Bear Extreme Short ---
 		if e3Long && c > bars[i-1].High {
 			e3Long = false
 		}
-		if !e3Long && !e3Short && ibs < 0.20 {
+		if !e3Long && !e3Short && ibs < 0.20 && (!isShield || c > macroLine) {
 			e3Long = true
 		}
 		if e3Short && (c < bars[i-1].Low || c > macroLine) {
@@ -378,10 +408,18 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			rawW = -1.0
 		}
 
+		effTV := p.TargetVolPct
+		if isShield && effTV > 0 {
+			mlRising := i >= 20 && s200[i-20] > 0 && s200[i] > s200[i-20]
+			if c <= macroLine || relHighVol || !mlRising {
+				effTV = effTV * (30.0 / 70.0)
+			}
+		}
+
 		prevTarget := targetW
 		if rawW > 0 {
 			nextW := rawW
-			if p.TargetVolPct > 0 {
+			if effTV > 0 {
 				v := hv20[i]
 				if useFastVol && hv10[i] > v {
 					v = hv10[i]
@@ -389,10 +427,13 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 				if v < 8.0 {
 					v = 8.0
 				}
-				volCap := p.TargetVolPct / (p.LongLeverage * v)
+				volCap := effTV / (p.LongLeverage * v)
 				if volCap < nextW {
 					nextW = volCap
 				}
+			}
+			if nextW > maxLongW {
+				nextW = maxLongW
 			}
 			if nextW < 0 {
 				nextW = 0
@@ -400,7 +441,7 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			targetW = nextW
 		} else if rawW < 0 && p.AllowShort {
 			nextW := rawW
-			if p.TargetVolPct > 0 {
+			if effTV > 0 {
 				v := hv20[i]
 				if useFastVol && hv10[i] > v {
 					v = hv10[i]
@@ -408,7 +449,7 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 				if v < 8.0 {
 					v = 8.0
 				}
-				volCap := p.TargetVolPct / (shortLev * v)
+				volCap := effTV / (shortLev * v)
 				if -volCap > nextW {
 					nextW = -volCap
 				}

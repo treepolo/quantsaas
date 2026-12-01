@@ -501,6 +501,18 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 		t.Fatalf("expected dual_engine equity len %d, got %d", len(bars), len(dualRes.Equity))
 	}
 
+	// Verify ModeDualEngineShield (Regime-Shield 50%-DD Dual Engine)
+	pShield := pDual
+	pShield.TradeMode = ModeDualEngineShield
+	pShield.TargetVolPct = 70.0
+	shieldRes, err := RunBacktest(bars, pShield)
+	if err != nil {
+		t.Fatalf("RunBacktest dual_engine_shield failed: %v", err)
+	}
+	if len(shieldRes.Equity) != len(bars) {
+		t.Fatalf("expected dual_engine_shield equity len %d, got %d", len(bars), len(shieldRes.Equity))
+	}
+
 	// Verify ModeUniversalShield (9-market scale-invariant high-vol bear shield + causal VR-IBS)
 	pUni := DefaultParams()
 	pUni.TradeMode = ModeUniversalShield

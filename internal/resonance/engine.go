@@ -10,8 +10,9 @@ const (
 	ModeLeftOnly      = "left_only"
 	ModeCombined      = "combined"
 	ModeAdaptiveSwing   = "adaptive_swing"
-	ModeDualEngine      = "dual_engine"
-	ModeUniversalShield = "universal_shield"
+	ModeDualEngine       = "dual_engine"
+	ModeDualEngineShield = "dual_engine_shield"
+	ModeUniversalShield  = "universal_shield"
 
 	ExecNextOpen  = "next_open"
 	ExecSameClose = "same_close"
@@ -308,11 +309,11 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeUniversalShield:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineShield, ModeUniversalShield:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
 	}
-	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeUniversalShield {
+	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield {
 		if p.IBSThreshold <= 0 {
 			p.IBSThreshold = 0.30
 		}
@@ -526,7 +527,7 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 		equity  []EquityPoint
 		trades  []TradeRecord
 	)
-	if params.TradeMode == ModeDualEngine {
+	if params.TradeMode == ModeDualEngine || params.TradeMode == ModeDualEngineShield {
 		summary, equity, trades, signals = simulateDualEngine(bars, ind, params)
 	} else if params.TradeMode == ModeUniversalShield {
 		summary, equity, trades, signals = simulateUniversalShield(bars, params)
