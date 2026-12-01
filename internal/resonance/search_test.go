@@ -141,10 +141,14 @@ func TestLeveragedETFExecutionAndMaxDDLimit(t *testing.T) {
 		t.Fatalf("RunBacktest 3x failed: %v", err)
 	}
 
-	// Buy & Hold benchmark must remain the underlying asset in both cases
+	// Buy & Hold 1x benchmark must remain the underlying asset in both cases, while 3x LevBuyHold > 1x B&H
 	if res1x.Summary.BuyHoldReturnPct != res3x.Summary.BuyHoldReturnPct {
-		t.Fatalf("expected same underlying B&H benchmark, got 1x=%v 3x=%v",
+		t.Fatalf("expected same 1x underlying B&H benchmark, got 1x=%v 3x=%v",
 			res1x.Summary.BuyHoldReturnPct, res3x.Summary.BuyHoldReturnPct)
+	}
+	if res3x.Summary.LevBuyHoldReturnPct <= res1x.Summary.BuyHoldReturnPct {
+		t.Fatalf("expected 3x LevBuyHoldReturnPct > 1x B&H on uptrend, got 1x=%v 3xLev=%v",
+			res1x.Summary.BuyHoldReturnPct, res3x.Summary.LevBuyHoldReturnPct)
 	}
 	if res1x.Summary.TotalReturnPct == res3x.Summary.TotalReturnPct {
 		t.Fatalf("expected 3x leveraged ETF execution return to differ from 1x")
@@ -467,5 +471,22 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 	}
 	if !hasPartialWeight {
 		t.Fatalf("expected dynamic sizing to produce partial ETF allocation weights (<100%%)")
+	}
+
+	// Verify multi-asset portfolio backtest with quarterly rebalancing
+	portCfg := PortfolioConfig{
+		Legs: []PortfolioLegSpec{
+			{SymbolLabel: "ASSET_A", WeightPct: 50, Params: pDyn},
+			{SymbolLabel: "ASSET_B", WeightPct: 50, Params: p},
+		},
+		RebalanceMode:    RebalanceQuarterly,
+		RebalanceFeeRate: 0.0007,
+	}
+	portRes, err := RunPortfolioBacktest([][]Bar{bars, barsB}, portCfg)
+	if err != nil {
+		t.Fatalf("RunPortfolioBacktest failed: %v", err)
+	}
+	if len(portRes.Equity) < 50 || len(portRes.Legs) != 2 || portRes.Summary.RebalanceCount == 0 {
+		t.Fatalf("unexpected portfolio result: eq=%d legs=%d rebal=%d", len(portRes.Equity), len(portRes.Legs), portRes.Summary.RebalanceCount)
 	}
 }

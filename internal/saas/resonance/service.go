@@ -1095,3 +1095,202 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 		TradeCount:     r.TradeCount,
 	}
 }
+
+type PortfolioBacktestRequest struct {
+	StartTimeMs int64                     `json:"start_time_ms"`
+	EndTimeMs   int64                     `json:"end_time_ms"`
+	Config      resengine.PortfolioConfig `json:"config"`
+}
+
+type PortfolioStrategyDTO struct {
+	ID                  uint                           `json:"id"`
+	CreatedAt           time.Time                      `json:"created_at"`
+	UpdatedAt           time.Time                      `json:"updated_at"`
+	Name                string                         `json:"name"`
+	Notes               string                         `json:"notes"`
+	Tags                string                         `json:"tags"`
+	Config              resengine.PortfolioConfig      `json:"config"`
+	Summary             resengine.PortfolioSummary     `json:"summary"`
+	Legs                []resengine.PortfolioLegResult `json:"legs,omitempty"`
+	CalmarRatio         float64                        `json:"calmar_ratio"`
+	TotalReturnPct      float64                        `json:"total_return_pct"`
+	AnnualizedReturnPct float64                        `json:"annualized_return_pct"`
+	MaxDrawdownPct      float64                        `json:"max_drawdown_pct"`
+	LegCount            int                            `json:"leg_count"`
+	RebalanceMode       string                         `json:"rebalance_mode"`
+}
+
+type CreatePortfolioStrategyRequest struct {
+	Name    string                         `json:"name"`
+	Notes   string                         `json:"notes"`
+	Tags    string                         `json:"tags"`
+	Config  resengine.PortfolioConfig      `json:"config"`
+	Summary resengine.PortfolioSummary     `json:"summary"`
+	Legs    []resengine.PortfolioLegResult `json:"legs,omitempty"`
+}
+
+func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req PortfolioBacktestRequest) (*resengine.PortfolioBacktestResult, error) {
+	if len(req.Config.Legs) == 0 {
+		return nil, fmt.Errorf("請至少加入一個組合標的")
+	}
+	const warmupDurationMs int64 = 400 * 24 * 3600 * 1000 // ~270 trading days for MA/HV/126d momentum warmup
+	startMs := req.StartTimeMs
+	endMs := req.EndTimeMs
+	fetchStartMs := startMs
+	if startMs > 0 {
+		req.Config.EvalStartMs = startMs
+		fetchStartMs = startMs - warmupDurationMs
+		if fetchStartMs < 1 {
+			fetchStartMs = 1
+		}
+	} else {
+		fetchStartMs = 1
+	}
+	if endMs <= 0 {
+		endMs = time.Now().AddDate(5, 0, 0).UnixMilli()
+	}
+
+	legBars := make([][]resengine.Bar, len(req.Config.Legs))
+	for i, leg := range req.Config.Legs {
+		if strings.TrimSpace(leg.InstrumentID) == "" && leg.VersionID == 0 {
+			return nil, fmt.Errorf("第 %d 檔標的未指定行情來源", i+1)
+		}
+		interval := strings.TrimSpace(leg.Interval)
+		if interval == "" {
+			interval = "1d"
+			req.Config.Legs[i].Interval = interval
+		}
+		rawBars, err := s.marketData.MarketChartBars(
+			ctx,
+			userID,
+			strings.TrimSpace(leg.InstrumentID),
+			leg.VersionID,
+			interval,
+			fetchStartMs,
+			endMs,
+			50000,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("讀取標的 %s 行情失敗: %w", leg.SymbolLabel, err)
+		}
+		if len(rawBars) < 30 {
+			return nil, fmt.Errorf("標的 %s K 線不足（僅 %d 根）", leg.SymbolLabel, len(rawBars))
+		}
+		bars := make([]resengine.Bar, len(rawBars))
+		for j, b := range rawBars {
+			bars[j] = resengine.Bar{
+				TimeMs: b.OpenTime,
+				Open:   b.Open,
+				High:   b.High,
+				Low:    b.Low,
+				Close:  b.Close,
+				Volume: b.Volume,
+			}
+		}
+		legBars[i] = bars
+	}
+
+	res, err := resengine.RunPortfolioBacktest(legBars, req.Config)
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (s *Service) ListPortfolioStrategies(ctx context.Context, userID uint) ([]PortfolioStrategyDTO, error) {
+	var rows []saasstore.ResonancePortfolioStrategy
+	if err := s.db.WithContext(ctx).
+		Where("owner_user_id = ?", userID).
+		Order("id DESC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]PortfolioStrategyDTO, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toPortfolioStrategyDTO(r))
+	}
+	return out, nil
+}
+
+func (s *Service) CreatePortfolioStrategy(ctx context.Context, userID uint, req CreatePortfolioStrategyRequest) (*PortfolioStrategyDTO, error) {
+	if len(req.Config.Legs) == 0 {
+		return nil, fmt.Errorf("組合策略至少需包含一個標的")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = fmt.Sprintf("%d 檔多標的組合策略", len(req.Config.Legs))
+	}
+	mode := strings.TrimSpace(req.Config.RebalanceMode)
+	if mode == "" {
+		mode = resengine.RebalanceQuarterly
+		req.Config.RebalanceMode = mode
+	}
+	cfgBytes, _ := json.Marshal(req.Config)
+	sumBytes, _ := json.Marshal(req.Summary)
+	legsJSON := ""
+	if len(req.Legs) > 0 {
+		if b, err := json.Marshal(req.Legs); err == nil {
+			legsJSON = string(b)
+		}
+	}
+
+	row := saasstore.ResonancePortfolioStrategy{
+		OwnerUserID:         userID,
+		Name:                name,
+		Notes:               strings.TrimSpace(req.Notes),
+		Tags:                strings.TrimSpace(req.Tags),
+		ConfigJSON:          string(cfgBytes),
+		SummaryJSON:         string(sumBytes),
+		LegsJSON:            legsJSON,
+		CalmarRatio:         req.Summary.CalmarRatio,
+		TotalReturnPct:      req.Summary.TotalReturnPct,
+		AnnualizedReturnPct: req.Summary.AnnualizedReturnPct,
+		MaxDrawdownPct:      req.Summary.MaxDrawdownPct,
+		LegCount:            len(req.Config.Legs),
+		RebalanceMode:       mode,
+	}
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return nil, err
+	}
+	dto := toPortfolioStrategyDTO(row)
+	return &dto, nil
+}
+
+func (s *Service) DeletePortfolioStrategy(ctx context.Context, userID uint, id uint) error {
+	res := s.db.WithContext(ctx).Where("id = ? AND owner_user_id = ?", id, userID).Delete(&saasstore.ResonancePortfolioStrategy{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("找不到指定的組合策略")
+	}
+	return nil
+}
+
+func toPortfolioStrategyDTO(r saasstore.ResonancePortfolioStrategy) PortfolioStrategyDTO {
+	var cfg resengine.PortfolioConfig
+	_ = json.Unmarshal([]byte(r.ConfigJSON), &cfg)
+	var sum resengine.PortfolioSummary
+	_ = json.Unmarshal([]byte(r.SummaryJSON), &sum)
+	var legs []resengine.PortfolioLegResult
+	if strings.TrimSpace(r.LegsJSON) != "" {
+		_ = json.Unmarshal([]byte(r.LegsJSON), &legs)
+	}
+	return PortfolioStrategyDTO{
+		ID:                  r.ID,
+		CreatedAt:           r.CreatedAt,
+		UpdatedAt:           r.UpdatedAt,
+		Name:                r.Name,
+		Notes:               r.Notes,
+		Tags:                r.Tags,
+		Config:              cfg,
+		Summary:             sum,
+		Legs:                legs,
+		CalmarRatio:         r.CalmarRatio,
+		TotalReturnPct:      r.TotalReturnPct,
+		AnnualizedReturnPct: r.AnnualizedReturnPct,
+		MaxDrawdownPct:      r.MaxDrawdownPct,
+		LegCount:            r.LegCount,
+		RebalanceMode:       r.RebalanceMode,
+	}
+}

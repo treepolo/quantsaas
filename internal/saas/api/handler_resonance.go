@@ -53,9 +53,16 @@ func (h *ResonanceHandler) Backtest(c *gin.Context) {
 		req.Interval = "1d"
 	}
 
+	const warmupDurationMs int64 = 400 * 24 * 3600 * 1000
+	evalStartMs := req.StartTimeMs
 	startMs := req.StartTimeMs
 	endMs := req.EndTimeMs
-	if startMs <= 0 {
+	if startMs > 0 {
+		startMs -= warmupDurationMs
+		if startMs < 1 {
+			startMs = 1
+		}
+	} else {
 		startMs = 1
 	}
 	if endMs <= 0 {
@@ -92,6 +99,9 @@ func (h *ResonanceHandler) Backtest(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if evalStartMs > 0 {
+		res = resonance.SliceBacktestResult(res, evalStartMs)
 	}
 	c.JSON(http.StatusOK, res)
 }
@@ -300,6 +310,72 @@ func (h *ResonanceHandler) DeleteModel(c *gin.Context) {
 		return
 	}
 	if err := h.service.DeleteModel(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}
+
+func (h *ResonanceHandler) PortfolioBacktest(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "組合回測服務未初始化"})
+		return
+	}
+	var req resonancesvc.PortfolioBacktestRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.RunPortfolioBacktest(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) ListPortfolioStrategies(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	items, err := h.service.ListPortfolioStrategies(c.Request.Context(), currentUserID(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) CreatePortfolioStrategy(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "組合策略庫服務未初始化"})
+		return
+	}
+	var req resonancesvc.CreatePortfolioStrategyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	item, err := h.service.CreatePortfolioStrategy(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *ResonanceHandler) DeletePortfolioStrategy(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "組合策略庫服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的策略 ID"})
+		return
+	}
+	if err := h.service.DeletePortfolioStrategy(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

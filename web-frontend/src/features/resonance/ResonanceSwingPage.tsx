@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, ChevronDown, ChevronUp, Database, Play, Radar, Search } from "lucide-react";
+import { BookmarkPlus, ChevronDown, ChevronUp, Database, Layers, Play, Radar, Search } from "lucide-react";
 import { ResonanceModelLibraryPanel, ResonanceSearchPanel } from "./ResonanceSearchAndModels";
+import { ResonancePortfolioPanel } from "./ResonancePortfolioPanel";
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
   Line,
   LineChart as RechartsLineChart,
@@ -461,7 +464,7 @@ export function ResonanceSwingPage() {
     [sourcesQuery.data?.items]
   );
 
-  const [activeTab, setActiveTab] = useState<"search" | "models" | "backtest">("search");
+  const [activeTab, setActiveTab] = useState<"search" | "models" | "portfolio" | "backtest">("search");
   const [sourceKey, setSourceKey] = useState(() => {
     try {
       return window.localStorage.getItem("quantsaas:resonance-source-key:v1") || "";
@@ -659,8 +662,15 @@ export function ResonanceSwingPage() {
     return eq
       .filter((_, i) => i % step === 0 || i === eq.length - 1)
       .map((pt) => {
+        const wPct =
+          pt.weight_pct !== undefined && pt.weight_pct > 0
+            ? pt.weight_pct
+            : pt.position !== 0
+              ? 100
+              : 0;
         const row: Record<string, string | number> = {
           date: fmtDate(pt.time_ms),
+          weight: Number(wPct.toFixed(1)),
           strategy:
             equityScale === "log"
               ? Number(Math.max(0.01, pt.equity).toFixed(4))
@@ -668,7 +678,11 @@ export function ResonanceSwingPage() {
           buyHold:
             equityScale === "log"
               ? Number(Math.max(0.01, pt.buy_hold_equity).toFixed(4))
-              : Number(((pt.buy_hold_equity - 1) * 100).toFixed(2))
+              : Number(((pt.buy_hold_equity - 1) * 100).toFixed(2)),
+          levBuyHold:
+            equityScale === "log"
+              ? Number(Math.max(0.01, pt.lev_buy_hold_equity ?? pt.buy_hold_equity).toFixed(4))
+              : Number((((pt.lev_buy_hold_equity ?? pt.buy_hold_equity) - 1) * 100).toFixed(2))
         };
         comparisons.forEach((c, idx) => {
           const val = compMaps[idx].get(pt.time_ms);
@@ -803,6 +817,18 @@ export function ResonanceSwingPage() {
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab("portfolio")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "portfolio"
+              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          組合策略與策略庫
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab("backtest")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
             activeTab === "backtest"
@@ -905,6 +931,15 @@ export function ResonanceSwingPage() {
         <ResonanceModelLibraryPanel
           selectedSource={selectedSource ?? null}
           onInspectBacktest={handleInspectBacktest}
+        />
+      )}
+
+      {activeTab === "portfolio" && (
+        <ResonancePortfolioPanel
+          availableSources={sources}
+          baseParams={params}
+          startTimeMs={startTimeMs}
+          endTimeMs={endTimeMs}
         />
       )}
 
@@ -1502,6 +1537,19 @@ export function ResonanceSwingPage() {
                   value={params.annual_drag_pct ?? 0}
                   onChange={(e) => patchParam("annual_drag_pct", Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
                 />
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  step={0.2}
+                  className={inputClass}
+                  title="還原年化股息率%（價格指數用，如台股≈4.2%、標普≈2.0%、那指≈0.8%；槓桿ETF自動享 L×股息）"
+                  placeholder="股息%"
+                  value={params.dividend_yield_pct ?? 0}
+                  onChange={(e) =>
+                    patchParam("dividend_yield_pct", Math.max(0, Math.min(20, Number(e.target.value) || 0)))
+                  }
+                />
               </div>
             </div>
             </div>
@@ -1675,7 +1723,18 @@ export function ResonanceSwingPage() {
                     formatter={(v: number) => (equityScale === "log" ? `${Number(v).toFixed(3)}x` : `${v}%`)}
                   />
                   <Line type="monotone" dataKey="strategy" name="目前策略" stroke="#2dd4bf" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="buyHold" name="買進持有" stroke="#64748b" strokeWidth={1.5} dot={false} />
+                  <Line type="monotone" dataKey="buyHold" name="1x 原型買進持有" stroke="#64748b" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                  {(result.params.long_leverage ?? 1) > 1.01 && (
+                    <Line
+                      type="monotone"
+                      dataKey="levBuyHold"
+                      name={`${result.params.long_leverage}x 槓桿買進持有`}
+                      stroke="#a855f7"
+                      strokeWidth={1.5}
+                      strokeDasharray="3 3"
+                      dot={false}
+                    />
+                  )}
                   {comparisons.map((c) => (
                     <Line
                       key={c.id}
@@ -1689,6 +1748,54 @@ export function ResonanceSwingPage() {
                   ))}
                 </RechartsLineChart>
               </ResponsiveContainer>
+            </div>
+
+            <div className="mt-3 space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  每日實際持股倉位 %（{params.target_vol_pct && params.target_vol_pct > 0
+                    ? `動態波動控倉：目標波動 ${params.target_vol_pct}%・緩衝帶 ${params.rebalance_deadband_pct ?? 15}%`
+                    : "固定滿倉模式：0% 空手 / 100% 滿倉"}
+                  ）
+                </span>
+                <span className="font-mono text-amber-300">
+                  平均持股水位：
+                  {(
+                    result.equity.reduce(
+                      (acc, pt) => acc + (pt.weight_pct && pt.weight_pct > 0 ? pt.weight_pct : pt.position !== 0 ? 100 : 0),
+                      0
+                    ) / Math.max(1, result.equity.length)
+                  ).toFixed(1)}
+                  %
+                </span>
+              </div>
+              <div className="h-28 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={equityChartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.10)" />
+                    <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={40} />
+                    <YAxis
+                      domain={[0, 100]}
+                      ticks={[0, 25, 50, 75, 100]}
+                      tick={{ fill: "#94a3b8", fontSize: 10 }}
+                      tickFormatter={(v) => `${v}%`}
+                      width={40}
+                    />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: "#0f172a", border: "1px solid rgba(255,255,255,0.1)", fontSize: "12px" }}
+                      formatter={(v: number) => [`${Number(v).toFixed(1)}%`, "持股倉位"]}
+                    />
+                    <Area
+                      type="stepAfter"
+                      dataKey="weight"
+                      name="持股倉位"
+                      stroke="#f59e0b"
+                      fill="rgba(245,158,11,0.22)"
+                      strokeWidth={1.5}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
             </div>
           </Card>
 

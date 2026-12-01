@@ -2250,6 +2250,29 @@ func (ResonanceSavedModel) TableName() string {
 	return "resonance_saved_models"
 }
 
+type ResonancePortfolioStrategy struct {
+	ID                  uint `gorm:"primaryKey"`
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	OwnerUserID         uint    `gorm:"not null;index"`
+	Name                string  `gorm:"size:128;not null"`
+	Notes               string  `gorm:"type:text"`
+	Tags                string  `gorm:"size:256"`
+	ConfigJSON          string  `gorm:"type:text;not null"`
+	SummaryJSON         string  `gorm:"type:text;not null"`
+	LegsJSON            string  `gorm:"type:text"`
+	CalmarRatio         float64 `gorm:"not null;default:0"`
+	TotalReturnPct      float64 `gorm:"not null;default:0"`
+	AnnualizedReturnPct float64 `gorm:"not null;default:0"`
+	MaxDrawdownPct      float64 `gorm:"not null;default:0"`
+	LegCount            int     `gorm:"not null;default:0"`
+	RebalanceMode       string  `gorm:"size:24;not null;default:quarterly"`
+}
+
+func (ResonancePortfolioStrategy) TableName() string {
+	return "resonance_portfolio_strategies"
+}
+
 type EventStateSnapshot struct {
 	ID           uint `gorm:"primaryKey"`
 	CreatedAt    time.Time

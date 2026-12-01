@@ -100,6 +100,7 @@ type Params struct {
 	TargetVolPct         float64 `json:"target_vol_pct,omitempty"`         // 0 = fixed 100% allocation; >0 (e.g. 28, 35) = dynamic ETF+Cash weight = clamp(TargetVol/(L*HV20), 0, 1) rebalanced at next open
 	RebalanceDeadbandPct float64 `json:"rebalance_deadband_pct,omitempty"` // min weight change % to trigger next-open rebalance (default 15 when TargetVolPct > 0)
 	AnnualDragPct        float64 `json:"annual_drag_pct,omitempty"`        // annualized ETF expense ratio + financing drag % (deducted daily from leveraged ETF NAV; e.g. 2x≈3%, 3x≈5.5%)
+	DividendYieldPct     float64 `json:"dividend_yield_pct,omitempty"`     // annualized underlying dividend yield % restored on price-only indices (e.g. ^TWII≈4.2%, ^GSPC≈2.0%, ^NDX≈0.8%; leveraged ETF receives L*div - drag)
 	ExecutionMode        string  `json:"execution_mode"`
 	StopLossPct     float64 `json:"stop_loss_pct"`
 	TrailingStopPct float64 `json:"trailing_stop_pct"`
@@ -287,6 +288,12 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	if p.AnnualDragPct > 30 {
 		p.AnnualDragPct = 30
 	}
+	if p.DividendYieldPct < 0 || math.IsNaN(p.DividendYieldPct) || math.IsInf(p.DividendYieldPct, 0) {
+		p.DividendYieldPct = 0
+	}
+	if p.DividendYieldPct > 20 {
+		p.DividendYieldPct = 20
+	}
 	if p.LeftMinScore < 1 || p.LeftMinScore > 12 {
 		return p, fmt.Errorf("左側共鳴門檻須介於 1 到 12")
 	}
@@ -413,12 +420,13 @@ type ChartBar struct {
 }
 
 type EquityPoint struct {
-	TimeMs        int64   `json:"time_ms"`
-	Equity        float64 `json:"equity"`
-	BuyHoldEquity float64 `json:"buy_hold_equity"`
-	Position      int     `json:"position"`
-	DrawdownPct   float64 `json:"drawdown_pct"`
-	WeightPct     float64 `json:"weight_pct,omitempty"`
+	TimeMs           int64   `json:"time_ms"`
+	Equity           float64 `json:"equity"`
+	BuyHoldEquity    float64 `json:"buy_hold_equity"`
+	LevBuyHoldEquity float64 `json:"lev_buy_hold_equity,omitempty"`
+	Position         int     `json:"position"`
+	DrawdownPct      float64 `json:"drawdown_pct"`
+	WeightPct        float64 `json:"weight_pct,omitempty"`
 }
 
 type TradeRecord struct {
@@ -447,10 +455,12 @@ type Summary struct {
 	TotalReturnPct      float64   `json:"total_return_pct"`
 	AnnualizedReturnPct float64   `json:"annualized_return_pct"`
 	BuyHoldReturnPct    float64   `json:"buy_hold_return_pct"`
+	LevBuyHoldReturnPct float64   `json:"lev_buy_hold_return_pct,omitempty"`
 	ExcessReturnPct     float64   `json:"excess_return_pct"`
 	MaxDrawdownPct      float64   `json:"max_drawdown_pct"`
 	CalmarRatio         float64   `json:"calmar_ratio"`
 	BuyHoldMaxDDPct     float64   `json:"buy_hold_max_drawdown_pct"`
+	LevBuyHoldMaxDDPct  float64   `json:"lev_buy_hold_max_drawdown_pct,omitempty"`
 	TradeCount          int       `json:"trade_count"`
 	WinRate             float64   `json:"win_rate"`
 	ProfitFactor        float64   `json:"profit_factor"`
@@ -1679,9 +1689,10 @@ func nextPositionFromFlags(pos int, f barSignalFlags, p Params) (hasAction bool,
 
 // synthesizeDailyLeveragedBars generates a synthetic daily-reset leveraged ETF bar series
 // from underlying bars using the exact same daily return compounding rule as marketdata.buildDailyLeveragedRows,
-// with optional daily NAV deduction for ETF expense ratio + swap financing drag (annualDragPct / 252).
+// with optional daily dividend restoration (multiplier * dividendYieldPct / 252) and daily NAV deduction
+// for ETF expense ratio + swap financing drag (annualDragPct / 252).
 // Positive multiplier (e.g. +3.0) produces a daily leveraged long ETF; negative multiplier (e.g. -3.0) produces a daily inverse ETF.
-func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct float64) []Bar {
+func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct float64, dividendYieldPct float64) []Bar {
 	n := len(src)
 	out := make([]Bar, n)
 	if n == 0 {
@@ -1692,6 +1703,11 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct f
 	if annualDragPct > 0 {
 		dailyDrag = (annualDragPct / 100.0) / 252.0
 	}
+	dailyDiv := 0.0
+	if dividendYieldPct > 0 {
+		dailyDiv = (dividendYieldPct / 100.0) / 252.0
+	}
+	netDailyCarry := multiplier*dailyDiv - dailyDrag
 	clamp := func(v float64) float64 {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < floorPrice {
 			return floorPrice
@@ -1710,9 +1726,9 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct f
 			}
 			cOpen = prevChildClose
 			if base > 0 {
-				cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/base-1) - dailyDrag))
-				pH := clamp(prevChildClose * (1 + multiplier*(row.High/base-1) - dailyDrag))
-				pL := clamp(prevChildClose * (1 + multiplier*(row.Low/base-1) - dailyDrag))
+				cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/base-1) + netDailyCarry))
+				pH := clamp(prevChildClose * (1 + multiplier*(row.High/base-1) + netDailyCarry))
+				pL := clamp(prevChildClose * (1 + multiplier*(row.Low/base-1) + netDailyCarry))
 				cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
 				cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
 			} else {
@@ -1720,9 +1736,9 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct f
 			}
 		} else {
 			cOpen = clamp(prevChildClose * (1 + multiplier*(row.Open/prevSrcClose-1)))
-			cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/prevSrcClose-1) - dailyDrag))
-			pH := clamp(prevChildClose * (1 + multiplier*(row.High/prevSrcClose-1) - dailyDrag))
-			pL := clamp(prevChildClose * (1 + multiplier*(row.Low/prevSrcClose-1) - dailyDrag))
+			cClose = clamp(prevChildClose * (1 + multiplier*(row.Close/prevSrcClose-1) + netDailyCarry))
+			pH := clamp(prevChildClose * (1 + multiplier*(row.High/prevSrcClose-1) + netDailyCarry))
+			pL := clamp(prevChildClose * (1 + multiplier*(row.Low/prevSrcClose-1) + netDailyCarry))
 			cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
 			cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
 		}
@@ -1754,12 +1770,12 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 
 	hv20 := computeRealizedVol(bars, 20)
 	longBars := bars
-	if math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 {
-		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage, p.AnnualDragPct)
+	if math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 || p.DividendYieldPct > 0 {
+		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage, p.AnnualDragPct, p.DividendYieldPct)
 	}
 	shortBars := bars
-	if p.AllowShort && (math.Abs(p.ShortLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0) {
-		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage, p.AnnualDragPct)
+	if p.AllowShort && (math.Abs(p.ShortLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 || p.DividendYieldPct > 0) {
+		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage, p.AnnualDragPct, p.DividendYieldPct)
 	}
 	etfBarFor := func(i, side int) Bar {
 		if side == 1 {
@@ -1891,7 +1907,7 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 		if dd < maxDD {
 			maxDD = dd
 		}
-		bhEq := bars[i].Close / firstClose
+		bhEq := (bars[i].Close / firstClose) * math.Pow(1.0+(p.DividendYieldPct/100.0)/252.0, float64(i))
 		if bhEq > bhPeak {
 			bhPeak = bhEq
 		}
@@ -1900,13 +1916,18 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 				bhMaxDD = bdd
 			}
 		}
+		levBhEq := bhEq
+		if longBars[0].Close > 0 {
+			levBhEq = longBars[i].Close / longBars[0].Close
+		}
 		equityCurve[i] = EquityPoint{
-			TimeMs:        bars[i].TimeMs,
-			Equity:        round4(mtm),
-			BuyHoldEquity: round4(bhEq),
-			Position:      pos,
-			DrawdownPct:   round2(dd),
-			WeightPct:     weightPct,
+			TimeMs:           bars[i].TimeMs,
+			Equity:           round4(mtm),
+			BuyHoldEquity:    round4(bhEq),
+			LevBuyHoldEquity: round4(levBhEq),
+			Position:         pos,
+			DrawdownPct:      round2(dd),
+			WeightPct:        weightPct,
 		}
 
 		// 3) Compute bar i close signal & next-day target weight
@@ -1977,7 +1998,8 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 
 	finalEquity := equityCurve[n-1].Equity
 	totalReturnPct := (finalEquity - 1) * 100
-	bhReturnPct := (bars[n-1].Close/firstClose - 1) * 100
+	bhReturnPct := (equityCurve[n-1].BuyHoldEquity - 1) * 100
+	levBhRetPct, levBhMaxDD := computeLevBHStats(equityCurve)
 	annReturnPct := 0.0
 	years := float64(bars[n-1].TimeMs-bars[0].TimeMs) / (365.25 * 24 * 3600 * 1000)
 	if years > 0.05 && finalEquity > 0 {
@@ -1994,10 +2016,12 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 		TotalReturnPct:      round2(totalReturnPct),
 		AnnualizedReturnPct: round2(annReturnPct),
 		BuyHoldReturnPct:    round2(bhReturnPct),
+		LevBuyHoldReturnPct: round2(levBhRetPct),
 		ExcessReturnPct:     round2(totalReturnPct - bhReturnPct),
 		MaxDrawdownPct:      round2(maxDD),
 		CalmarRatio:         round2(calmarRatio),
 		BuyHoldMaxDDPct:     round2(bhMaxDD),
+		LevBuyHoldMaxDDPct:  round2(levBhMaxDD),
 		TradeCount:          len(trades),
 	}
 	if len(trades) > 0 {
@@ -2062,18 +2086,18 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 	equityCurve := make([]EquityPoint, n)
 	trades := make([]TradeRecord, 0, 64)
 
-	useLongETF := math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0
-	useShortETF := math.Abs(p.ShortLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0
+	useLongETF := math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 || p.DividendYieldPct > 0
+	useShortETF := math.Abs(p.ShortLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 || p.DividendYieldPct > 0
 	longBars := bars
 	longATR := atr
 	if useLongETF {
-		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage, p.AnnualDragPct)
+		longBars = synthesizeDailyLeveragedBars(bars, p.LongLeverage, p.AnnualDragPct, p.DividendYieldPct)
 		longATR = computeATR(longBars, p.ATRPeriod)
 	}
 	shortBars := bars
 	shortATR := atr
 	if useShortETF {
-		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage, p.AnnualDragPct)
+		shortBars = synthesizeDailyLeveragedBars(bars, -p.ShortLeverage, p.AnnualDragPct, p.DividendYieldPct)
 		shortATR = computeATR(shortBars, p.ATRPeriod)
 	}
 
@@ -2400,7 +2424,7 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 			maxDD = dd
 		}
 
-		bh := b.Close / firstClose
+		bh := (b.Close / firstClose) * math.Pow(1.0+(p.DividendYieldPct/100.0)/252.0, float64(i))
 		if bh > bhPeak {
 			bhPeak = bh
 		}
@@ -2410,13 +2434,18 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 				bhMaxDD = bhDD
 			}
 		}
+		levBh := bh
+		if longBars[0].Close > 0 {
+			levBh = longBars[i].Close / longBars[0].Close
+		}
 
 		equityCurve[i] = EquityPoint{
-			TimeMs:        b.TimeMs,
-			Equity:        round4(mtm),
-			BuyHoldEquity: round4(bh),
-			Position:      pos,
-			DrawdownPct:   round2(dd),
+			TimeMs:           b.TimeMs,
+			Equity:           round4(mtm),
+			BuyHoldEquity:    round4(bh),
+			LevBuyHoldEquity: round4(levBh),
+			Position:         pos,
+			DrawdownPct:      round2(dd),
 		}
 	}
 
@@ -2433,7 +2462,8 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 		finalEquity = equityCurve[n-1].Equity
 	}
 	totalReturnPct := (finalEquity - 1) * 100
-	bhReturnPct := (bars[n-1].Close/firstClose - 1) * 100
+	bhReturnPct := (equityCurve[n-1].BuyHoldEquity - 1) * 100
+	levBhRetPct, levBhMaxDD := computeLevBHStats(equityCurve)
 
 	annReturnPct := 0.0
 	years := float64(bars[n-1].TimeMs-bars[0].TimeMs) / (365.25 * 24 * 3600 * 1000)
@@ -2453,10 +2483,12 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 		TotalReturnPct:      round2(totalReturnPct),
 		AnnualizedReturnPct: round2(annReturnPct),
 		BuyHoldReturnPct:    round2(bhReturnPct),
+		LevBuyHoldReturnPct: round2(levBhRetPct),
 		ExcessReturnPct:     round2(totalReturnPct - bhReturnPct),
 		MaxDrawdownPct:      round2(maxDD),
 		CalmarRatio:         round2(calmarRatio),
 		BuyHoldMaxDDPct:     round2(bhMaxDD),
+		LevBuyHoldMaxDDPct:  round2(levBhMaxDD),
 		TradeCount:          len(trades),
 		StopLossCount:       stopLossCount,
 		TakeProfitCount:     takeProfitCount,
@@ -2533,4 +2565,245 @@ func round2(v float64) float64 {
 
 func round4(v float64) float64 {
 	return math.Round(v*10000) / 10000
+}
+
+func computeLevBHStats(curve []EquityPoint) (retPct, maxDD float64) {
+	if len(curve) == 0 {
+		return 0, 0
+	}
+	peak := 1.0
+	for _, pt := range curve {
+		v := pt.LevBuyHoldEquity
+		if v <= 0 {
+			v = pt.BuyHoldEquity
+		}
+		if v > peak {
+			peak = v
+		}
+		if peak > 0 {
+			if dd := (v - peak) / peak * 100.0; dd < maxDD {
+				maxDD = dd
+			}
+		}
+	}
+	last := curve[len(curve)-1].LevBuyHoldEquity
+	if last <= 0 {
+		last = curve[len(curve)-1].BuyHoldEquity
+	}
+	return (last - 1.0) * 100.0, maxDD
+}
+
+// SliceBacktestResult slices a backtest result that was run with pre-loaded warmup bars
+// strictly to TimeMs >= evalStartMs, re-bases Equity and BuyHoldEquity to 1.0 at the
+// evaluation start bar, adjusts bar/signal/trade indices, and recomputes Summary KPIs.
+func SliceBacktestResult(res BacktestResult, evalStartMs int64) BacktestResult {
+	if evalStartMs <= 0 || len(res.Equity) < 2 {
+		return res
+	}
+	cutIdx := -1
+	for i, pt := range res.Equity {
+		if pt.TimeMs >= evalStartMs {
+			cutIdx = i
+			break
+		}
+	}
+	if cutIdx <= 0 || cutIdx >= len(res.Equity)-1 {
+		return res
+	}
+
+	baseEq := res.Equity[cutIdx].Equity
+	baseBH := res.Equity[cutIdx].BuyHoldEquity
+	baseLevBH := res.Equity[cutIdx].LevBuyHoldEquity
+	if baseEq <= 0 {
+		baseEq = 1.0
+	}
+	if baseBH <= 0 {
+		baseBH = 1.0
+	}
+	if baseLevBH <= 0 {
+		baseLevBH = baseBH
+	}
+
+	n := len(res.Equity) - cutIdx
+	slicedEq := make([]EquityPoint, n)
+	peak, maxDD := 1.0, 0.0
+	bhPeak, bhMaxDD := 1.0, 0.0
+	levBhPeak, levBhMaxDD := 1.0, 0.0
+	for j := 0; j < n; j++ {
+		src := res.Equity[cutIdx+j]
+		eq := src.Equity / baseEq
+		bh := src.BuyHoldEquity / baseBH
+		lbh := bh
+		if src.LevBuyHoldEquity > 0 {
+			lbh = src.LevBuyHoldEquity / baseLevBH
+		}
+		if eq > peak {
+			peak = eq
+		}
+		dd := 0.0
+		if peak > 0 {
+			dd = (eq - peak) / peak * 100.0
+		}
+		if dd < maxDD {
+			maxDD = dd
+		}
+		if bh > bhPeak {
+			bhPeak = bh
+		}
+		if bhPeak > 0 {
+			if bdd := (bh - bhPeak) / bhPeak * 100.0; bdd < bhMaxDD {
+				bhMaxDD = bdd
+			}
+		}
+		if lbh > levBhPeak {
+			levBhPeak = lbh
+		}
+		if levBhPeak > 0 {
+			if lbdd := (lbh - levBhPeak) / levBhPeak * 100.0; lbdd < levBhMaxDD {
+				levBhMaxDD = lbdd
+			}
+		}
+		src.Equity = round4(eq)
+		src.BuyHoldEquity = round4(bh)
+		src.LevBuyHoldEquity = round4(lbh)
+		src.DrawdownPct = round2(dd)
+		slicedEq[j] = src
+	}
+
+	var slicedBars []ChartBar
+	if len(res.Bars) == len(res.Equity) {
+		slicedBars = res.Bars[cutIdx:]
+	} else {
+		slicedBars = res.Bars
+	}
+
+	sigCounts := map[string]int{
+		SignalLeftBuy:    0,
+		SignalLeftSell:   0,
+		SignalRightEntry: 0,
+		SignalRightExit:  0,
+		SignalLongExit:   0,
+		SignalShortCover: 0,
+	}
+	slicedSignals := make([]SignalMarker, 0, len(res.Signals))
+	for _, s := range res.Signals {
+		if s.Index >= cutIdx {
+			s.Index -= cutIdx
+			slicedSignals = append(slicedSignals, s)
+			sigCounts[s.Type]++
+		}
+	}
+
+	slicedTrades := make([]TradeRecord, 0, len(res.Trades))
+	wins, longCnt, longWins, shortCnt, shortWins := 0, 0, 0, 0, 0
+	sumRet, sumHold, grossWin, grossLoss, longSum, shortSum := 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+	stopCnt, tpCnt := 0, 0
+	for _, tr := range res.Trades {
+		if tr.ExitTimeMs < evalStartMs {
+			continue
+		}
+		tr.TradeID = len(slicedTrades) + 1
+		if tr.EntryIndex >= cutIdx {
+			tr.EntryIndex -= cutIdx
+		} else {
+			tr.EntryIndex = 0
+		}
+		if tr.ExitIndex >= cutIdx {
+			tr.ExitIndex -= cutIdx
+		} else {
+			tr.ExitIndex = 0
+		}
+		slicedTrades = append(slicedTrades, tr)
+		sumRet += tr.ReturnPct
+		sumHold += float64(tr.HoldBars)
+		if tr.ReturnPct > 0 {
+			wins++
+			grossWin += tr.ReturnPct
+		} else {
+			grossLoss += -tr.ReturnPct
+		}
+		if tr.Side == "long" {
+			longCnt++
+			longSum += tr.ReturnPct
+			if tr.ReturnPct > 0 {
+				longWins++
+			}
+		} else {
+			shortCnt++
+			shortSum += tr.ReturnPct
+			if tr.ReturnPct > 0 {
+				shortWins++
+			}
+		}
+		if tr.ExitReason == "止盈" {
+			tpCnt++
+		} else if tr.ExitReason == "固定止損" || tr.ExitReason == "移動止損" || tr.ExitReason == "ATR止損" {
+			stopCnt++
+		}
+	}
+
+	finalEq := slicedEq[n-1].Equity
+	finalBH := slicedEq[n-1].BuyHoldEquity
+	finalLevBH := slicedEq[n-1].LevBuyHoldEquity
+	totalRetPct := (finalEq - 1.0) * 100.0
+	bhRetPct := (finalBH - 1.0) * 100.0
+	levBhRetPct := (finalLevBH - 1.0) * 100.0
+	years := float64(slicedEq[n-1].TimeMs-slicedEq[0].TimeMs) / (365.25 * 24 * 3600 * 1000)
+	annPct := 0.0
+	if years > 0.05 && finalEq > 0 {
+		annPct = (math.Pow(finalEq, 1.0/years) - 1.0) * 100.0
+	}
+	calmar := 0.0
+	if absDD := math.Abs(maxDD); absDD >= 0.01 {
+		calmar = annPct / absDD
+	}
+
+	sum := Summary{
+		TotalReturnPct:      round2(totalRetPct),
+		AnnualizedReturnPct: round2(annPct),
+		BuyHoldReturnPct:    round2(bhRetPct),
+		LevBuyHoldReturnPct: round2(levBhRetPct),
+		ExcessReturnPct:     round2(totalRetPct - bhRetPct),
+		MaxDrawdownPct:      round2(maxDD),
+		CalmarRatio:         round2(calmar),
+		BuyHoldMaxDDPct:     round2(bhMaxDD),
+		LevBuyHoldMaxDDPct:  round2(levBhMaxDD),
+		TradeCount:          len(slicedTrades),
+		StopLossCount:       stopCnt,
+		TakeProfitCount:     tpCnt,
+		SignalCounts:        sigCounts,
+	}
+	if len(slicedTrades) > 0 {
+		sum.WinRate = round4(float64(wins) / float64(len(slicedTrades)))
+		sum.AvgReturnPct = round2(sumRet / float64(len(slicedTrades)))
+		sum.AvgHoldBars = round2(sumHold / float64(len(slicedTrades)))
+		if grossLoss > 0 {
+			sum.ProfitFactor = round2(grossWin / grossLoss)
+		} else if grossWin > 0 {
+			sum.ProfitFactor = 99.99
+		}
+		if longCnt > 0 {
+			sum.Long = SideStats{
+				Trades:       longCnt,
+				WinRate:      round4(float64(longWins) / float64(longCnt)),
+				AvgReturnPct: round2(longSum / float64(longCnt)),
+				TotalContrib: round2(longSum),
+			}
+		}
+		if shortCnt > 0 {
+			sum.Short = SideStats{
+				Trades:       shortCnt,
+				WinRate:      round4(float64(shortWins) / float64(shortCnt)),
+				AvgReturnPct: round2(shortSum / float64(shortCnt)),
+				TotalContrib: round2(shortSum),
+			}
+		}
+	}
+
+	res.Summary = sum
+	res.Bars = slicedBars
+	res.Signals = slicedSignals
+	res.Equity = slicedEq
+	res.Trades = slicedTrades
+	return res
 }

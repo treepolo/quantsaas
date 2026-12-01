@@ -2291,7 +2291,15 @@ export function ResonanceModelLibraryPanel({
               <div className="mt-2 font-mono text-[11px] text-slate-400">
                 {m.params.trade_mode === "adaptive_swing" ? (
                   <>
-                    波動自適應 ・ {m.params.long_leverage}x多 ・ EMA {m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma} ・ IBS&lt;
+                    波動自適應 ・ {m.params.long_leverage}x多 ・{" "}
+                    {m.params.target_vol_pct && m.params.target_vol_pct > 0 ? (
+                      <span className="text-amber-300">
+                        動態控倉(目標波動{m.params.target_vol_pct}%/緩衝{m.params.rebalance_deadband_pct ?? 15}%)
+                      </span>
+                    ) : (
+                      "100%滿倉"
+                    )}{" "}
+                    ・ EMA {m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma} ・ IBS&lt;
                     {m.params.ibs_threshold ?? 0.15} ・ HV{m.params.vol_period ?? 20}&lt;{m.params.calm_vol_cap_pct ?? 24}% ・ 熊RSI2&lt;
                     {m.params.bear_rebound_rsi2 ?? 0}
                   </>

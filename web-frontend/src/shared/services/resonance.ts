@@ -57,6 +57,7 @@ export type ResonanceParams = {
   target_vol_pct?: number;
   rebalance_deadband_pct?: number;
   annual_drag_pct?: number;
+  dividend_yield_pct?: number;
   execution_mode: ResonanceExecutionMode;
   stop_loss_pct: number;
   trailing_stop_pct: number;
@@ -93,6 +94,7 @@ export type ResonanceEquityPoint = {
   time_ms: number;
   equity: number;
   buy_hold_equity: number;
+  lev_buy_hold_equity?: number;
   position: number;
   drawdown_pct: number;
   weight_pct?: number;
@@ -124,10 +126,12 @@ export type ResonanceSummary = {
   total_return_pct: number;
   annualized_return_pct: number;
   buy_hold_return_pct: number;
+  lev_buy_hold_return_pct?: number;
   excess_return_pct: number;
   max_drawdown_pct: number;
   calmar_ratio: number;
   buy_hold_max_drawdown_pct: number;
+  lev_buy_hold_max_drawdown_pct?: number;
   trade_count: number;
   win_rate: number;
   profit_factor: number;
@@ -484,5 +488,122 @@ export const resonanceApi = {
     }),
 
   deleteModel: (id: number) =>
-    apiFetch<{ status: string }>(`/lab/resonance/models/${id}`, { method: "DELETE" })
+    apiFetch<{ status: string }>(`/lab/resonance/models/${id}`, { method: "DELETE" }),
+
+  portfolioBacktest: (payload: {
+    start_time_ms?: number;
+    end_time_ms?: number;
+    config: ResonancePortfolioConfig;
+  }) =>
+    apiFetch<ResonancePortfolioBacktestResponse>("/lab/resonance/portfolio/backtest", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  listPortfolioStrategies: () =>
+    apiFetch<{ items: ResonancePortfolioStrategy[] }>("/lab/resonance/portfolio/strategies"),
+
+  createPortfolioStrategy: (payload: {
+    name: string;
+    notes?: string;
+    tags?: string;
+    config: ResonancePortfolioConfig;
+    summary: ResonancePortfolioSummary;
+    legs?: ResonancePortfolioLegResult[];
+  }) =>
+    apiFetch<ResonancePortfolioStrategy>("/lab/resonance/portfolio/strategies", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  deletePortfolioStrategy: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/resonance/portfolio/strategies/${id}`, { method: "DELETE" })
+};
+
+export type ResonanceRebalanceMode = "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol";
+
+export type ResonancePortfolioLegSpec = {
+  instrument_id: string;
+  version_id: number;
+  symbol_label: string;
+  interval: string;
+  weight_pct: number;
+  params: ResonanceParams;
+};
+
+export type ResonancePortfolioConfig = {
+  legs: ResonancePortfolioLegSpec[];
+  rebalance_mode: ResonanceRebalanceMode;
+  rebalance_fee_rate: number;
+};
+
+export type ResonancePortfolioEquityPoint = {
+  time_ms: number;
+  equity: number;
+  buy_hold_equity: number;
+  lev_buy_hold_equity?: number;
+  drawdown_pct: number;
+  invested_pct?: number;
+};
+
+export type ResonancePortfolioLegResult = {
+  symbol_label: string;
+  weight_pct: number;
+  long_leverage: number;
+  target_vol_pct: number;
+  total_return_pct: number;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  calmar_ratio: number;
+  win_rate: number;
+  trade_count: number;
+  buy_hold_return_pct: number;
+  buy_hold_max_drawdown_pct: number;
+};
+
+export type ResonancePortfolioSummary = {
+  total_return_pct: number;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  calmar_ratio: number;
+  buy_hold_return_pct: number;
+  buy_hold_annualized_pct: number;
+  buy_hold_max_drawdown_pct: number;
+  lev_buy_hold_return_pct?: number;
+  lev_buy_hold_annualized_pct?: number;
+  lev_buy_hold_max_drawdown_pct?: number;
+  excess_return_pct: number;
+  rebalance_count: number;
+  win_years?: number;
+  total_years?: number;
+  yearly_win_rate_pct?: number;
+  worst_year_alpha_pct?: number;
+  start_time_ms: number;
+  end_time_ms: number;
+  trading_days: number;
+};
+
+export type ResonancePortfolioBacktestResponse = {
+  config: ResonancePortfolioConfig;
+  summary: ResonancePortfolioSummary;
+  legs: ResonancePortfolioLegResult[];
+  equity: ResonancePortfolioEquityPoint[];
+};
+
+export type ResonancePortfolioStrategy = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  name: string;
+  notes: string;
+  tags: string;
+  config: ResonancePortfolioConfig;
+  summary: ResonancePortfolioSummary;
+  legs?: ResonancePortfolioLegResult[];
+  calmar_ratio: number;
+  total_return_pct: number;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  leg_count: number;
+  rebalance_mode: ResonanceRebalanceMode;
 };
