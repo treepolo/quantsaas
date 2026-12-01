@@ -489,4 +489,47 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 	if len(portRes.Equity) < 50 || len(portRes.Legs) != 2 || portRes.Summary.RebalanceCount == 0 {
 		t.Fatalf("unexpected portfolio result: eq=%d legs=%d rebal=%d", len(portRes.Equity), len(portRes.Legs), portRes.Summary.RebalanceCount)
 	}
+
+	// Verify ModeDualEngine (50% adaptive_swing + 50% macro_relvol_200)
+	pDual := pDyn
+	pDual.TradeMode = ModeDualEngine
+	dualRes, err := RunBacktest(bars, pDual)
+	if err != nil {
+		t.Fatalf("RunBacktest dual_engine failed: %v", err)
+	}
+	if len(dualRes.Equity) != len(bars) {
+		t.Fatalf("expected dual_engine equity len %d, got %d", len(bars), len(dualRes.Equity))
+	}
+
+	// Verify ModeUniversalShield (9-market scale-invariant high-vol bear shield + causal VR-IBS)
+	pUni := DefaultParams()
+	pUni.TradeMode = ModeUniversalShield
+	pUni.LongLeverage = 2.0
+	pUni.TargetVolPct = 38.0
+	pUni.RebalanceDeadbandPct = 8.0
+	pUni.IBSThreshold = 0.20
+	pUni.BearReboundRSI2 = 6.0
+	pUni.ExitConfirmBars = 2
+	pUni.SlowMA = 200
+	pUni.RegimeFilter = true
+	uniRes, err := RunBacktest(bars, pUni)
+	if err != nil {
+		t.Fatalf("RunBacktest universal_shield failed: %v", err)
+	}
+	if len(uniRes.Equity) != len(bars) {
+		t.Fatalf("expected universal_shield equity len %d, got %d", len(bars), len(uniRes.Equity))
+	}
+
+	// Verify ModeUniversalShield Long-Short (AllowShort = true)
+	pUniLS := pUni
+	pUniLS.AllowShort = true
+	pUniLS.ShortLeverage = 2.0
+	pUniLS.TargetVolPct = 42.0
+	uniLSRes, err := RunBacktest(bars, pUniLS)
+	if err != nil {
+		t.Fatalf("RunBacktest universal_shield long-short failed: %v", err)
+	}
+	if len(uniLSRes.Equity) != len(bars) {
+		t.Fatalf("expected universal_shield long-short equity len %d, got %d", len(bars), len(uniLSRes.Equity))
+	}
 }

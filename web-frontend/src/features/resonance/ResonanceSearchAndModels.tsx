@@ -79,7 +79,9 @@ const tradeModeLabels: Record<ResonanceTradeMode, string> = {
   combined: "左右合一",
   right_only: "純右側",
   left_only: "純左側",
-  adaptive_swing: "波動自適應"
+  adaptive_swing: "波動自適應",
+  dual_engine: "雙引擎正交融合",
+  universal_shield: "普適波動熊盾"
 };
 
 const slopeFilterLabels: Record<ResonanceSlopeFilter, string> = {
@@ -2130,9 +2132,13 @@ export function ResonanceSearchPanel({
 
 export function ResonanceModelLibraryPanel({
   selectedSource,
+  startTimeMs,
+  endTimeMs,
   onInspectBacktest
 }: {
   selectedSource: MarketChartSource | null;
+  startTimeMs?: number;
+  endTimeMs?: number;
   onInspectBacktest: (params: ResonanceParams, source?: { instrument_id: string; version_id: number; interval: string }) => void;
 }) {
   const queryClient = useQueryClient();
@@ -2142,12 +2148,58 @@ export function ResonanceModelLibraryPanel({
   });
   const models = modelsQuery.data?.items ?? [];
 
+  const [liveMap, setLiveMap] = useState<Record<number, { summary: ResonanceSavedModel["summary"]; err?: string }>>({});
+  const [liveScope, setLiveScope] = useState<{ label: string; rangeText: string } | null>(null);
+  const [isComparingAll, setIsComparingAll] = useState(false);
+
   const deleteMutation = useMutation({
     mutationFn: (id: number) => resonanceApi.deleteModel(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["resonance-saved-models"] });
     }
   });
+
+  const handleRunAllOnCurrent = async () => {
+    if (!selectedSource || models.length === 0) return;
+    setIsComparingAll(true);
+    const label = selectedSource.instrument.display_name || selectedSource.instrument.symbol;
+    const fmtD = (ms?: number) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
+    const rangeText = startTimeMs || endTimeMs ? `${fmtD(startTimeMs) || "起始"} ~ ${fmtD(endTimeMs) || "最新"}` : "全歷史區間";
+    try {
+      const entries = await Promise.all(
+        models.map(async (m) => {
+          try {
+            const res = await resonanceApi.backtest({
+              instrument_id: selectedSource.version_id ? "" : selectedSource.instrument.id,
+              version_id: selectedSource.version_id ?? 0,
+              interval: selectedSource.interval,
+              start_time_ms: startTimeMs,
+              end_time_ms: endTimeMs,
+              params: m.params
+            });
+            return [m.id, { summary: res.summary }] as const;
+          } catch (e) {
+            return [m.id, { summary: m.summary, err: e instanceof Error ? e.message : String(e) }] as const;
+          }
+        })
+      );
+      const next: Record<number, { summary: ResonanceSavedModel["summary"]; err?: string }> = {};
+      for (const [id, val] of entries) next[id] = val;
+      setLiveMap(next);
+      setLiveScope({ label, rangeText });
+    } finally {
+      setIsComparingAll(false);
+    }
+  };
+
+  const displayedModels = useMemo(() => {
+    if (!liveScope) return models;
+    return [...models].sort((a, b) => {
+      const ca = liveMap[a.id]?.summary?.calmar_ratio ?? -999;
+      const cb = liveMap[b.id]?.summary?.calmar_ratio ?? -999;
+      return cb - ca;
+    });
+  }, [models, liveScope, liveMap]);
 
   const handleLoad = (m: ResonanceSavedModel, crossValidate: boolean) => {
     if (crossValidate && selectedSource) {
@@ -2167,25 +2219,57 @@ export function ResonanceModelLibraryPanel({
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex-wrap gap-3">
         <div>
           <CardTitle className="flex items-center gap-2 text-base">
             <Database className="h-4 w-4 text-teal-400" />
             共鳴模型保存庫 ({models.length})
           </CardTitle>
           <CardDescription>
-            管理已保存的共鳴波段參數組，可一鍵帶回原標的檢視 K 線明細，或直接套用到目前選擇的標的上做跨標的驗證。
+            各模型預設顯示「保存當下原標的的靜態快照」；請點右側按鈕以「目前標的＋上方日期區間」一次重算全部模型，才能在同一把尺上公平比較。
           </CardDescription>
         </div>
-        <button
-          type="button"
-          onClick={() => modelsQuery.refetch()}
-          className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          重新整理
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedSource && models.length > 0 && (
+            <Button size="sm" onClick={handleRunAllOnCurrent} disabled={isComparingAll}>
+              <Play className="h-3.5 w-3.5" />
+              {isComparingAll
+                ? "正在同步實測全部模型..."
+                : `用「${selectedSource.instrument.display_name || selectedSource.instrument.symbol}」全部實測排名`}
+            </Button>
+          )}
+          {liveScope && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setLiveScope(null);
+                setLiveMap({});
+              }}
+            >
+              切回靜態快照
+            </Button>
+          )}
+          <button
+            type="button"
+            onClick={() => modelsQuery.refetch()}
+            className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            重新整理
+          </button>
+        </div>
       </CardHeader>
+
+      {liveScope && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-500/35 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+          <span>
+            <strong>✅ 同標的即時公平對決模式</strong>：標的 <strong>{liveScope.label}</strong> ・ 區間{" "}
+            <strong>{liveScope.rangeText}</strong>（已依 Calmar 由高到低排序）
+          </span>
+          <span className="text-[11px] text-teal-300/80">變更上方標的或日期區間後，再點一次即可更新排名</span>
+        </div>
+      )}
 
       {models.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/10 py-12 text-center text-sm text-slate-400">
@@ -2193,14 +2277,45 @@ export function ResonanceModelLibraryPanel({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {models.map((m) => (
-            <div key={m.id} className="rounded-xl border border-white/10 bg-slate-950/60 p-4">
+          {displayedModels.map((m, idx) => {
+            const liveEntry = liveScope ? liveMap[m.id] : undefined;
+            const sum = liveEntry?.summary ?? m.summary;
+            const calVal = liveEntry ? sum?.calmar_ratio ?? 0 : m.calmar_ratio;
+            const annVal = sum?.annualized_return_pct ?? 0;
+            const mddVal = liveEntry ? sum?.max_drawdown_pct ?? 0 : m.max_drawdown_pct;
+            const wrRaw = sum?.win_rate ?? 0;
+            const wrPct = wrRaw > 1 ? wrRaw : wrRaw * 100;
+            const trCnt = liveEntry ? sum?.trade_count ?? 0 : m.trade_count;
+            return (
+            <div
+              key={m.id}
+              className={`rounded-xl border p-4 ${
+                liveScope && idx === 0
+                  ? "border-teal-400/50 bg-teal-950/20"
+                  : "border-white/10 bg-slate-950/60"
+              }`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-sm font-semibold text-slate-100">{m.name}</div>
-                  <div className="mt-0.5 text-xs text-slate-400">
-                    原標的：{m.symbol_label || m.instrument_id} [{m.interval}] ・ 保存於{" "}
-                    {new Date(m.created_at).toLocaleString()}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {liveScope && (
+                      <span className="rounded bg-teal-500/25 px-1.5 py-0.5 font-mono text-[11px] font-bold text-teal-200">
+                        #{idx + 1}
+                      </span>
+                    )}
+                    <span className="text-sm font-semibold text-slate-100">{m.name}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {liveScope ? (
+                      <span className="rounded border border-teal-400/30 bg-teal-500/15 px-1.5 py-0.5 text-teal-200">
+                        即時實測：{liveScope.label}（{liveScope.rangeText}）
+                      </span>
+                    ) : (
+                      <span className="rounded border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-amber-200/90">
+                        靜態快照（原標的：{m.symbol_label || m.instrument_id} [{m.interval}]）
+                      </span>
+                    )}
+                    <span className="text-slate-500">保存於 {new Date(m.created_at).toLocaleDateString()}</span>
                   </div>
                 </div>
                 <button
@@ -2213,36 +2328,40 @@ export function ResonanceModelLibraryPanel({
                 </button>
               </div>
 
+              {liveEntry?.err && (
+                <div className="mt-2 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
+                  實測失敗：{liveEntry.err}
+                </div>
+              )}
+
               {m.notes && <p className="mt-2 text-xs text-slate-300">{m.notes}</p>}
 
               <div className="mt-3 grid grid-cols-5 gap-2 rounded-lg bg-slate-900/80 p-2.5 text-center text-xs">
                 <div>
                   <div className="text-[11px] text-slate-400">Calmar</div>
-                  <div className="font-mono font-semibold text-teal-300">{fmtNum(m.calmar_ratio)}</div>
+                  <div className="font-mono font-semibold text-teal-300">{fmtNum(calVal)}</div>
                 </div>
                 <div>
                   <div className="text-[11px] text-slate-400">年化報酬</div>
                   <div
                     className={`font-mono font-semibold ${
-                      (m.summary?.annualized_return_pct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"
+                      annVal >= 0 ? "text-emerald-300" : "text-rose-300"
                     }`}
                   >
-                    {fmtPct(m.summary?.annualized_return_pct ?? 0)}
+                    {fmtPct(annVal)}
                   </div>
                 </div>
                 <div>
                   <div className="text-[11px] text-slate-400">最大回撤</div>
-                  <div className="font-mono font-semibold text-rose-300">{fmtPct(m.max_drawdown_pct, false)}</div>
+                  <div className="font-mono font-semibold text-rose-300">{fmtPct(mddVal, false)}</div>
                 </div>
                 <div>
                   <div className="text-[11px] text-slate-400">勝率</div>
-                  <div className="font-mono font-semibold text-amber-200">
-                    {((m.summary?.win_rate ?? 0) > 1 ? m.summary.win_rate : (m.summary?.win_rate ?? 0) * 100).toFixed(1)}%
-                  </div>
+                  <div className="font-mono font-semibold text-amber-200">{wrPct.toFixed(1)}%</div>
                 </div>
                 <div>
                   <div className="text-[11px] text-slate-400">交易筆數</div>
-                  <div className="font-mono font-semibold text-slate-200">{m.trade_count}</div>
+                  <div className="font-mono font-semibold text-slate-200">{trCnt}</div>
                 </div>
               </div>
 
@@ -2289,9 +2408,16 @@ export function ResonanceModelLibraryPanel({
               )}
 
               <div className="mt-2 font-mono text-[11px] text-slate-400">
-                {m.params.trade_mode === "adaptive_swing" ? (
+                {m.params.trade_mode === "adaptive_swing" ||
+                m.params.trade_mode === "dual_engine" ||
+                m.params.trade_mode === "universal_shield" ? (
                   <>
-                    波動自適應 ・ {m.params.long_leverage}x多 ・{" "}
+                    {m.params.trade_mode === "universal_shield"
+                      ? "普適波動熊盾(M6全天候多空)"
+                      : m.params.trade_mode === "dual_engine"
+                        ? "雙引擎正交融合(50%短+50%宏觀200)"
+                        : "波動自適應"}{" "}
+                    ・ {m.params.long_leverage}x多{m.params.allow_short ? `/${m.params.short_leverage}x空` : "(純多)"} ・{" "}
                     {m.params.target_vol_pct && m.params.target_vol_pct > 0 ? (
                       <span className="text-amber-300">
                         動態控倉(目標波動{m.params.target_vol_pct}%/緩衝{m.params.rebalance_deadband_pct ?? 15}%)
@@ -2300,8 +2426,7 @@ export function ResonanceModelLibraryPanel({
                       "100%滿倉"
                     )}{" "}
                     ・ EMA {m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma} ・ IBS&lt;
-                    {m.params.ibs_threshold ?? 0.15} ・ HV{m.params.vol_period ?? 20}&lt;{m.params.calm_vol_cap_pct ?? 24}% ・ 熊RSI2&lt;
-                    {m.params.bear_rebound_rsi2 ?? 0}
+                    {m.params.ibs_threshold ?? 0.2} ・ 熊RSI2&lt;{m.params.bear_rebound_rsi2 ?? 0}
                   </>
                 ) : (
                   <>
@@ -2323,7 +2448,8 @@ export function ResonanceModelLibraryPanel({
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </Card>

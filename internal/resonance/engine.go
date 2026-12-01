@@ -9,7 +9,9 @@ const (
 	ModeRightOnly     = "right_only"
 	ModeLeftOnly      = "left_only"
 	ModeCombined      = "combined"
-	ModeAdaptiveSwing = "adaptive_swing"
+	ModeAdaptiveSwing   = "adaptive_swing"
+	ModeDualEngine      = "dual_engine"
+	ModeUniversalShield = "universal_shield"
 
 	ExecNextOpen  = "next_open"
 	ExecSameClose = "same_close"
@@ -306,11 +308,11 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeUniversalShield:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
 	}
-	if p.TradeMode == ModeAdaptiveSwing {
+	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeUniversalShield {
 		if p.IBSThreshold <= 0 {
 			p.IBSThreshold = 0.30
 		}
@@ -518,8 +520,21 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 	}
 
 	ind := computeIndicators(bars, params)
-	signals, barSignals := detectResonanceSignals(bars, ind, params)
-	summary, equity, trades := simulateTrades(bars, barSignals, ind.atr, params)
+	var (
+		signals []SignalMarker
+		summary Summary
+		equity  []EquityPoint
+		trades  []TradeRecord
+	)
+	if params.TradeMode == ModeDualEngine {
+		summary, equity, trades, signals = simulateDualEngine(bars, ind, params)
+	} else if params.TradeMode == ModeUniversalShield {
+		summary, equity, trades, signals = simulateUniversalShield(bars, params)
+	} else {
+		var barSignals []barSignalFlags
+		signals, barSignals = detectResonanceSignals(bars, ind, params)
+		summary, equity, trades = simulateTrades(bars, barSignals, ind.atr, params)
+	}
 
 	sigCounts := map[string]int{
 		SignalLeftBuy:    0,
@@ -1717,9 +1732,12 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct f
 
 	prevChildClose := 10000.0
 	prevSrcClose := 0.0
+	liquidated := false
 	for i, row := range src {
 		var cOpen, cClose, cHigh, cLow float64
-		if i == 0 || prevSrcClose <= 0 {
+		if liquidated {
+			cOpen, cHigh, cLow, cClose = floorPrice, floorPrice, floorPrice, floorPrice
+		} else if i == 0 || prevSrcClose <= 0 {
 			base := row.Open
 			if base <= 0 {
 				base = row.Close
@@ -1741,6 +1759,10 @@ func synthesizeDailyLeveragedBars(src []Bar, multiplier float64, annualDragPct f
 			pL := clamp(prevChildClose * (1 + multiplier*(row.Low/prevSrcClose-1) + netDailyCarry))
 			cHigh = math.Max(math.Max(cOpen, cClose), math.Max(pH, pL))
 			cLow = math.Min(math.Min(cOpen, cClose), math.Min(pH, pL))
+		}
+		if cOpen <= floorPrice || cClose <= floorPrice {
+			liquidated = true
+			cClose = floorPrice
 		}
 		out[i] = Bar{
 			TimeMs: row.TimeMs,

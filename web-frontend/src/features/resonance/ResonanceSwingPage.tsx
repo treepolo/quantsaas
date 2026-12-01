@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookmarkPlus, ChevronDown, ChevronUp, Database, Layers, Play, Radar, Search } from "lucide-react";
 import { ResonanceModelLibraryPanel, ResonanceSearchPanel } from "./ResonanceSearchAndModels";
 import { ResonancePortfolioPanel } from "./ResonancePortfolioPanel";
+import { MarketSourcePicker } from "./MarketSourcePicker";
 import {
   Area,
   AreaChart,
@@ -754,16 +755,7 @@ export function ResonanceSwingPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[240px]">
-            <select className={inputClass} value={sourceKey} onChange={(e) => setSourceKey(e.target.value)}>
-              {sources.length === 0 && <option value="">尚無足夠長度的行情（至少 70 根）</option>}
-              {sources.map((s) => (
-                <option key={marketSourceKey(s)} value={marketSourceKey(s)}>
-                  {s.instrument.display_name || s.instrument.symbol} [{s.interval}] ({s.bar_count} 根)
-                </option>
-              ))}
-            </select>
-          </div>
+          <MarketSourcePicker sources={sources} value={sourceKey} onChange={setSourceKey} />
           {activeTab === "backtest" && (
             <>
               <Button
@@ -930,6 +922,8 @@ export function ResonanceSwingPage() {
       {activeTab === "models" && (
         <ResonanceModelLibraryPanel
           selectedSource={selectedSource ?? null}
+          startTimeMs={startTimeMs}
+          endTimeMs={endTimeMs}
           onInspectBacktest={handleInspectBacktest}
         />
       )}
@@ -947,7 +941,7 @@ export function ResonanceSwingPage() {
       <>
       {/* 核心條件列 */}
       <Card>
-        {params.trade_mode === "adaptive_swing" && (
+        {(params.trade_mode === "adaptive_swing" || params.trade_mode === "dual_engine" || params.trade_mode === "universal_shield") && (
           <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 sm:grid-cols-2 lg:grid-cols-6">
             <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-200">
               <span>
@@ -1056,16 +1050,9 @@ export function ResonanceSwingPage() {
           </div>
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className={labelClass}>標的與週期</label>
-            <select className={inputClass} value={sourceKey} onChange={(e) => setSourceKey(e.target.value)}>
-              {sources.length === 0 && <option value="">尚無足夠長度的行情（至少 70 根）</option>}
-              {sources.map((s) => (
-                <option key={marketSourceKey(s)} value={marketSourceKey(s)}>
-                  {s.instrument.display_name || s.instrument.symbol} [{s.interval}] ({s.bar_count} 根)
-                </option>
-              ))}
-            </select>
+            <MarketSourcePicker sources={sources} value={sourceKey} onChange={setSourceKey} fullWidth />
           </div>
           <div>
             <label className={labelClass}>訊號模式</label>
@@ -1077,6 +1064,8 @@ export function ResonanceSwingPage() {
               <option value="combined">左右側合一</option>
               <option value="right_only">純右側順勢</option>
               <option value="left_only">純左側博弈</option>
+              <option value="universal_shield">普適波動熊盾 (相對高波熊盾+因果VR均值回歸・九市通殺)</option>
+              <option value="dual_engine">雙引擎正交融合 (50%短波段+50%宏觀相對波動200MA)</option>
               <option value="adaptive_swing">波動自適應短波段 (IBS+波動風控)</option>
             </select>
           </div>
@@ -1561,60 +1550,134 @@ export function ResonanceSwingPage() {
             {String(runMutation.error instanceof Error ? runMutation.error.message : runMutation.error)}
           </div>
         )}
+
+        {selectedSource &&
+          (params.long_leverage ?? 1) > 1.01 &&
+          /TQQQ|SQQQ|SOXL|SOXS|SPXL|00631L|00670L|00647L|00663L|_2X|_3X|正2|正二|三倍|兩倍|倍做多/i.test(
+            `${selectedSource.instrument.id} ${selectedSource.instrument.symbol} ${selectedSource.instrument.display_name || ""}`
+          ) && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-200">
+              <span>
+                <strong>⚠️ 重複疊加槓桿警告：</strong>目前所選標的「
+                {selectedSource.instrument.display_name || selectedSource.instrument.symbol}」<strong>本身已經是槓桿 ETF</strong>
+                ，下方又開啟了 {params.long_leverage}x 合成槓桿（會變成 6x～9x 槓桿而歸零失真）！若要測真實 ETF 請改回 1x，或改選原型指數（如 ^SOX、^NDX）。
+              </span>
+              <button
+                type="button"
+                className="rounded-md border border-amber-400/50 bg-amber-500/25 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/35"
+                onClick={() => {
+                  const fixed = { ...params, long_leverage: 1, short_leverage: 1, annual_drag_pct: 0, dividend_yield_pct: 0 };
+                  setParams(fixed);
+                  runMutation.mutate({ params: fixed });
+                }}
+              >
+                一鍵改回 1x 並重跑
+              </button>
+            </div>
+          )}
       </Card>
 
       {/* 回測結果 */}
       {result && (
         <>
           {/* KPI 條 */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Card className="p-3">
-              <div className="text-xs text-slate-400">策略總報酬</div>
-              <div
-                className={`mt-1 text-lg font-bold ${
-                  result.summary.total_return_pct >= 0 ? "text-emerald-300" : "text-rose-300"
-                }`}
-              >
-                {fmtPct(result.summary.total_return_pct)}
+          {(() => {
+            const lev = result.params?.long_leverage ?? params.long_leverage ?? 1;
+            const showLev = lev > 1.01;
+            const eq = result.equity ?? [];
+            const years =
+              eq.length >= 2
+                ? Math.max(0.05, (eq[eq.length - 1].time_ms - eq[0].time_ms) / (365.25 * 24 * 3600 * 1000))
+                : 0;
+            const calcAnn = (totPct: number) => {
+              if (years <= 0.05) return 0;
+              const mult = 1 + totPct / 100;
+              if (mult <= 0) return -100;
+              return (Math.pow(mult, 1 / years) - 1) * 100;
+            };
+            const bh1Ann = calcAnn(result.summary.buy_hold_return_pct);
+            const levRet = result.summary.lev_buy_hold_return_pct ?? result.summary.buy_hold_return_pct;
+            const levAnn = calcAnn(levRet);
+            const levDD = result.summary.lev_buy_hold_max_drawdown_pct ?? result.summary.buy_hold_max_drawdown_pct;
+            return (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                <Card className="p-3">
+                  <div className="text-xs text-slate-400">策略總報酬</div>
+                  <div
+                    className={`mt-1 text-lg font-bold ${
+                      result.summary.total_return_pct >= 0 ? "text-emerald-300" : "text-rose-300"
+                    }`}
+                  >
+                    {fmtPct(result.summary.total_return_pct)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    年化 <span className="font-mono text-slate-200">{fmtPct(result.summary.annualized_return_pct)}</span>
+                    {" ・ "}Cal {result.summary.calmar_ratio.toFixed(2)}
+                  </div>
+                  {showLev && (
+                    <div className="mt-0.5 text-[10px] text-slate-500">
+                      1x年化 {fmtPct(bh1Ann)} ・ {lev}x年化 {fmtPct(levAnn)}
+                    </div>
+                  )}
+                </Card>
+                <Card className="p-3">
+                  <div className="text-xs text-slate-400">買進持有對照</div>
+                  <div className="mt-1 text-lg font-bold text-slate-200">
+                    {fmtPct(result.summary.buy_hold_return_pct)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    1x原型 (年化 {fmtPct(bh1Ann)})
+                  </div>
+                  {showLev ? (
+                    <div className="mt-0.5 text-[11px] text-purple-300/90">
+                      {lev}x槓桿 {fmtPct(levRet)} (年化 {fmtPct(levAnn)})
+                    </div>
+                  ) : (
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      超額 {fmtPct(result.summary.excess_return_pct)}
+                    </div>
+                  )}
+                </Card>
+                <Card className="p-3">
+                  <div className="text-xs text-slate-400">最大回撤</div>
+                  <div className="mt-1 text-lg font-bold text-rose-300">
+                    {fmtPct(result.summary.max_drawdown_pct, false)}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    1x 持有回撤 {fmtPct(result.summary.buy_hold_max_drawdown_pct, false)}
+                  </div>
+                  {showLev && (
+                    <div className="mt-0.5 text-[11px] text-purple-300/90">
+                      {lev}x 持有回撤 {fmtPct(levDD, false)}
+                    </div>
+                  )}
+                </Card>
+                <Card className="p-3">
+                  <div className="text-xs text-slate-400">勝率 / 盈虧比</div>
+                  <div className="mt-1 text-lg font-bold text-teal-300">
+                    {(result.summary.win_rate * 100).toFixed(1)}% / {result.summary.profit_factor.toFixed(2)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {result.summary.trade_count} 筆・停損 {result.summary.stop_loss_count}
+                  </div>
+                </Card>
+                <Card className="p-3">
+                  <div className="text-xs text-slate-400">做多分項</div>
+                  <div className="mt-1 text-base font-bold text-emerald-300">
+                    {result.summary.long.trades} 筆 ({(result.summary.long.win_rate * 100).toFixed(0)}%)
+                  </div>
+                  <div className="text-[11px] text-slate-500">均報 {fmtPct(result.summary.long.avg_return_pct)}</div>
+                </Card>
+                <Card className="p-3">
+                  <div className="text-xs text-slate-400">做空分項</div>
+                  <div className="mt-1 text-base font-bold text-sky-300">
+                    {result.summary.short.trades} 筆 ({(result.summary.short.win_rate * 100).toFixed(0)}%)
+                  </div>
+                  <div className="text-[11px] text-slate-500">均報 {fmtPct(result.summary.short.avg_return_pct)}</div>
+                </Card>
               </div>
-              <div className="text-[11px] text-slate-500">年化 {fmtPct(result.summary.annualized_return_pct)}</div>
-            </Card>
-            <Card className="p-3">
-              <div className="text-xs text-slate-400">買進持有對照</div>
-              <div className="mt-1 text-lg font-bold text-slate-200">{fmtPct(result.summary.buy_hold_return_pct)}</div>
-              <div className="text-[11px] text-slate-500">超額 {fmtPct(result.summary.excess_return_pct)}</div>
-            </Card>
-            <Card className="p-3">
-              <div className="text-xs text-slate-400">最大回撤</div>
-              <div className="mt-1 text-lg font-bold text-rose-300">{fmtPct(result.summary.max_drawdown_pct, false)}</div>
-              <div className="text-[11px] text-slate-500">
-                持有回撤 {fmtPct(result.summary.buy_hold_max_drawdown_pct, false)}
-              </div>
-            </Card>
-            <Card className="p-3">
-              <div className="text-xs text-slate-400">勝率 / 盈虧比</div>
-              <div className="mt-1 text-lg font-bold text-teal-300">
-                {(result.summary.win_rate * 100).toFixed(1)}% / {result.summary.profit_factor.toFixed(2)}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {result.summary.trade_count} 筆・停損 {result.summary.stop_loss_count}
-              </div>
-            </Card>
-            <Card className="p-3">
-              <div className="text-xs text-slate-400">做多分項</div>
-              <div className="mt-1 text-base font-bold text-emerald-300">
-                {result.summary.long.trades} 筆 ({(result.summary.long.win_rate * 100).toFixed(0)}%)
-              </div>
-              <div className="text-[11px] text-slate-500">均報 {fmtPct(result.summary.long.avg_return_pct)}</div>
-            </Card>
-            <Card className="p-3">
-              <div className="text-xs text-slate-400">做空分項</div>
-              <div className="mt-1 text-base font-bold text-sky-300">
-                {result.summary.short.trades} 筆 ({(result.summary.short.win_rate * 100).toFixed(0)}%)
-              </div>
-              <div className="text-[11px] text-slate-500">均報 {fmtPct(result.summary.short.avg_return_pct)}</div>
-            </Card>
-          </div>
+            );
+          })()}
 
           {/* 主圖：K線 + 均線 + 左右側共鳴訊號 */}
           <Card>
