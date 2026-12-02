@@ -619,18 +619,47 @@ export function ModelDepartmentPanel({
                       </div>
                     </CardHeader>
 
-                    {/* 來源方法與服務需求（原料視角特別強調，終端視角也透明顯示） */}
-                    <div className="mb-2.5 space-y-1 rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-2 text-[11px]">
+                    {/* 結構化模型設定項（直接由 m.params 讀取，非散文敘述） */}
+                    <div className="mb-2.5 space-y-1.5 rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-2 text-[11px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-slate-400">
-                          模式：<strong className="text-slate-200">{modeLabelMap[m.params.trade_mode] ?? m.params.trade_mode}</strong>
-                          {" ・ "}
-                          {m.params.long_leverage}x多{m.params.allow_short ? `/${m.params.short_leverage}x空` : "(純多)"}
-                          {m.params.target_vol_pct ? ` ・ 目標波動 ${m.params.target_vol_pct}%` : ""}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-200">
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-teal-200">
+                            引擎={m.params.trade_mode}
+                          </span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                            MA={m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma}
+                          </span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                            槓桿={m.params.long_leverage}x{m.params.allow_short ? `/-${m.params.short_leverage}x` : "(純多)"}
+                          </span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-amber-200">
+                            控倉={m.params.target_vol_pct ? `TV${m.params.target_vol_pct}%/帶${m.params.rebalance_deadband_pct ?? 15}%` : "100%滿倉"}
+                          </span>
+                          {(m.params.ibs_threshold ?? 0) > 0 && (
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5">IBS&lt;{m.params.ibs_threshold}</span>
+                          )}
+                          {(m.params.calm_vol_cap_pct ?? 0) > 0 && (
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                              下行波&lt;{m.params.calm_vol_cap_pct}%({m.params.vol_period ?? 20}d)
+                            </span>
+                          )}
+                          {(m.params.bear_rebound_rsi2 ?? 0) > 0 && (
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5">熊RSI2&lt;{m.params.bear_rebound_rsi2}</span>
+                          )}
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                            確認={m.params.exit_confirm_bars}根
+                          </span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                            停損={
+                              (m.params.stop_loss_pct ?? 0) > 0 || (m.params.trailing_stop_pct ?? 0) > 0 || (m.params.atr_stop_mult ?? 0) > 0
+                                ? `SL${m.params.stop_loss_pct ?? 0}%/TS${m.params.trailing_stop_pct ?? 0}%/ATR${m.params.atr_stop_mult ?? 0}`
+                                : "無"
+                            }
+                          </span>
+                        </div>
                         <button
                           type="button"
-                          className="text-[10px] text-teal-300 hover:underline"
+                          className="shrink-0 text-[10px] text-teal-300 hover:underline"
                           onClick={() => {
                             if (editingMetaId === m.id) {
                               setEditingMetaId(null);
@@ -641,30 +670,31 @@ export function ModelDepartmentPanel({
                             }
                           }}
                         >
-                          {editingMetaId === m.id ? "取消編輯" : "編輯來源/需求"}
+                          {editingMetaId === m.id ? "取消" : "編輯設定標籤"}
                         </button>
                       </div>
-                      <div className="text-slate-300">
-                        <span className="text-slate-500">來源方法：</span>
-                        {m.source_method || "尚未填寫"}
+                      <div className="font-mono text-[10px] text-slate-400">
+                        <span>產出設定：</span>
+                        <span className="text-slate-200">{m.source_method || "未標註"}</span>
+                        {!isTerminal && (
+                          <>
+                            <span className="mx-1.5 text-slate-600">|</span>
+                            <span>策略需求：</span>
+                            <span className="text-amber-200">{m.strategy_need || "未標註"}</span>
+                          </>
+                        )}
                       </div>
-                      {(!isTerminal || m.strategy_need) && (
-                        <div className="text-amber-200/90">
-                          <span className="text-slate-500">服務策略需求：</span>
-                          {m.strategy_need || "尚未填寫（點右上編輯補充）"}
-                        </div>
-                      )}
                       {editingMetaId === m.id && (
                         <div className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
                           <input
-                            className="h-7 w-full rounded border border-white/15 bg-slate-900 px-2 text-xs text-slate-100"
-                            placeholder="來源方法（例：<2016 物理隔離三核研發）"
+                            className="h-7 w-full rounded border border-white/15 bg-slate-900 px-2 font-mono text-xs text-slate-100"
+                            placeholder="訓練=<2016 | 標的=EWT,QQQ,SPY,^SOX | 尋優=四市聯合 | 目標=Calmar+年化"
                             value={editSourceMethod}
                             onChange={(e) => setEditSourceMethod(e.target.value)}
                           />
                           <input
-                            className="h-7 w-full rounded border border-white/15 bg-slate-900 px-2 text-xs text-slate-100"
-                            placeholder="服務的策略需求（例：高進攻滿載原料，交由季平衡削風險）"
+                            className="h-7 w-full rounded border border-white/15 bg-slate-900 px-2 font-mono text-xs text-slate-100"
+                            placeholder="需求標籤（例：高進攻滿載 / 低波底倉 / 熊市對沖）"
                             value={editStrategyNeed}
                             onChange={(e) => setEditStrategyNeed(e.target.value)}
                           />
@@ -678,13 +708,11 @@ export function ModelDepartmentPanel({
                               })
                             }
                           >
-                            儲存中繼資訊
+                            儲存設定標籤
                           </Button>
                         </div>
                       )}
                     </div>
-
-                    {m.notes && <CardDescription className="mb-2.5 text-[11px] leading-relaxed">{m.notes}</CardDescription>}
 
                     {/* KPI 摘要列：若已跑完標準四市實測，直接顯示即時四市口徑（與上方排行榜 100% 一致，不再混用舊快照！） */}
                     <div className="mb-3 grid grid-cols-5 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2 text-center text-xs">
