@@ -93,8 +93,7 @@ function classifySource(s: MarketChartSource): Exclude<CategoryKey, "all"> {
     name.includes("ETF") ||
     name.includes("正2") ||
     name.includes("正二") ||
-    name.includes("台灣50") ||
-    name.includes("半導體")
+    name.includes("台灣50")
   ) {
     return "etf";
   }
