@@ -337,8 +337,8 @@ func runMultiSleevePortfolio(
 	if portMaxLev <= 0 {
 		portMaxLev = 1.35
 	}
-	if portMaxLev > 1.60 {
-		portMaxLev = 1.60
+	if portMaxLev > 2.00 {
+		portMaxLev = 2.00
 	}
 	const marginDailyCost = 0.05 / 252.0
 	unscaledRets := make([]float64, len(days))
