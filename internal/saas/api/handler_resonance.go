@@ -100,6 +100,12 @@ func (h *ResonanceHandler) Backtest(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	warmupIdx := resonance.WarmupBars(res.Params)
+	if warmupIdx > 0 && warmupIdx < len(bars)-10 {
+		if minTradableMs := bars[warmupIdx].TimeMs; minTradableMs > evalStartMs {
+			evalStartMs = minTradableMs
+		}
+	}
 	if evalStartMs > 0 {
 		res = resonance.SliceBacktestResult(res, evalStartMs)
 	}

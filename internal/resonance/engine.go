@@ -2625,6 +2625,19 @@ func computeLevBHStats(curve []EquityPoint) (retPct, maxDD float64) {
 	return (last - 1.0) * 100.0, maxDD
 }
 
+// WarmupBars returns the exact number of leading bars required to warm up
+// all indicators for the given trade mode before the first tradable bar.
+func WarmupBars(p Params) int {
+	switch p.TradeMode {
+	case ModeDualEngineShield:
+		return maxInt(225, p.SlowMA+5)
+	case ModeDualEngine, ModeTriCore, ModeUniversalShield:
+		return maxInt(205, p.SlowMA+5)
+	default:
+		return maxInt(p.SlowMA+5, 35)
+	}
+}
+
 // SliceBacktestResult slices a backtest result that was run with pre-loaded warmup bars
 // strictly to TimeMs >= evalStartMs, re-bases Equity and BuyHoldEquity to 1.0 at the
 // evaluation start bar, adjusts bar/signal/trade indices, and recomputes Summary KPIs.

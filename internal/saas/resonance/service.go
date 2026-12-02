@@ -1230,6 +1230,14 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 			}
 		}
 		legBars[i] = bars
+		if normP, nErr := resengine.NormalizeAndValidate(leg.Params); nErr == nil {
+			wIdx := resengine.WarmupBars(normP)
+			if wIdx > 0 && wIdx < len(bars)-10 {
+				if minMs := bars[wIdx].TimeMs; minMs > req.Config.EvalStartMs {
+					req.Config.EvalStartMs = minMs
+				}
+			}
+		}
 	}
 
 	res, err := resengine.RunPortfolioBacktest(legBars, req.Config)
