@@ -1281,6 +1281,10 @@ func (s *Service) loadPortfolioInputs(ctx context.Context, userID uint, req Port
 			return portfolioInputs{}, fmt.Errorf("讀取標的 %s 行情失敗: %w", leg.SymbolLabel, err)
 		}
 		if len(rawBars) < 30 {
+			if req.Config.DynamicOnboarding {
+				legBars[i] = nil
+				continue
+			}
 			return portfolioInputs{}, fmt.Errorf("標的 %s K 線不足（僅 %d 根）", leg.SymbolLabel, len(rawBars))
 		}
 		bars := make([]resengine.Bar, len(rawBars))
@@ -1295,11 +1299,13 @@ func (s *Service) loadPortfolioInputs(ctx context.Context, userID uint, req Port
 			}
 		}
 		legBars[i] = bars
-		if normP, nErr := resengine.NormalizeAndValidate(leg.Params); nErr == nil {
-			wIdx := resengine.WarmupBars(normP)
-			if wIdx > 0 && wIdx < len(bars)-10 {
-				if minMs := bars[wIdx].TimeMs; minMs > req.Config.EvalStartMs {
-					req.Config.EvalStartMs = minMs
+		if !req.Config.DynamicOnboarding || i < 4 {
+			if normP, nErr := resengine.NormalizeAndValidate(leg.Params); nErr == nil {
+				wIdx := resengine.WarmupBars(normP)
+				if wIdx > 0 && wIdx < len(bars)-10 {
+					if minMs := bars[wIdx].TimeMs; minMs > req.Config.EvalStartMs {
+						req.Config.EvalStartMs = minMs
+					}
 				}
 			}
 		}

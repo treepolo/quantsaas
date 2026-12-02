@@ -72,15 +72,35 @@ func runGlobalInvDnVolPortfolio(
 
 	// Run / retrieve all (leg, model) backtests
 	poolBT := make([][]BacktestResult, nLegs)
+	legActive := make([]bool, nLegs)
 	minCommonMs := int64(0)
 	maxCommonMs := int64(0)
+	activeLegsCount := 0
 	for k := 0; k < nLegs; k++ {
 		poolBT[k] = make([]BacktestResult, mCnt)
+		if cfg.DynamicOnboarding && len(legBars[k]) < 220 {
+			// Late-listed asset not yet available in this date window (e.g. BTCUSDT during <2016 Train)
+			continue
+		}
+		legActive[k] = true
+		activeLegsCount++
 		for m := 0; m < mCnt; m++ {
 			if pre != nil && k < len(pre.PoolBT) && m < len(pre.PoolBT[k]) && len(pre.PoolBT[k][m].Equity) > 0 {
 				poolBT[k][m] = pre.PoolBT[k][m]
 			} else {
-				bt, err := RunBacktest(legBars[k], cfg.ModelPool[m].Params)
+				mp := cfg.ModelPool[m].Params
+				if cfg.UseLegLeverage {
+					lp := cfg.Legs[k].Params
+					if lp.LongLeverage > 0 {
+						mp.LongLeverage = lp.LongLeverage
+					}
+					if lp.ShortLeverage > 0 {
+						mp.ShortLeverage = lp.ShortLeverage
+					}
+					mp.AnnualDragPct = lp.AnnualDragPct
+					mp.DividendYieldPct = lp.DividendYieldPct
+				}
+				bt, err := RunBacktest(legBars[k], mp)
 				if err != nil {
 					return PortfolioBacktestResult{}, fmt.Errorf("標的 %s 模型 %s 回測失敗: %w", cfg.Legs[k].SymbolLabel, cfg.ModelPool[m].Label, err)
 				}
@@ -90,15 +110,27 @@ func runGlobalInvDnVolPortfolio(
 			if len(eq) < 2 {
 				return PortfolioBacktestResult{}, fmt.Errorf("標的 %s 淨值點數不足", cfg.Legs[k].SymbolLabel)
 			}
-			if (k == 0 && m == 0) || eq[0].TimeMs > minCommonMs {
-				minCommonMs = eq[0].TimeMs
-			}
-			if (k == 0 && m == 0) || eq[len(eq)-1].TimeMs < maxCommonMs {
-				maxCommonMs = eq[len(eq)-1].TimeMs
+			if cfg.DynamicOnboarding {
+				// Start from earliest warmup completion among core legs (first 4 legs or earliest available)
+				if k < 4 || activeLegsCount == 1 {
+					if minCommonMs == 0 || eq[0].TimeMs > minCommonMs {
+						minCommonMs = eq[0].TimeMs
+					}
+				}
+				if maxCommonMs == 0 || eq[len(eq)-1].TimeMs > maxCommonMs {
+					maxCommonMs = eq[len(eq)-1].TimeMs
+				}
+			} else {
+				if (k == 0 && m == 0) || eq[0].TimeMs > minCommonMs {
+					minCommonMs = eq[0].TimeMs
+				}
+				if (k == 0 && m == 0) || eq[len(eq)-1].TimeMs < maxCommonMs {
+					maxCommonMs = eq[len(eq)-1].TimeMs
+				}
 			}
 		}
 	}
-	if maxCommonMs <= minCommonMs {
+	if activeLegsCount == 0 || maxCommonMs <= minCommonMs {
 		return PortfolioBacktestResult{}, fmt.Errorf("各標的之間沒有重疊的交易日期區間")
 	}
 
@@ -107,21 +139,41 @@ func runGlobalInvDnVolPortfolio(
 	nSlots := nLegs * mCnt
 	slotEqMaps := make([]map[string]float64, nSlots)
 	slotWtMaps := make([]map[string]float64, nSlots)
+	slotStartDay := make([]string, nSlots)
 	bhMaps := make([]map[string]float64, nLegs)
 	lbhMaps := make([]map[string]float64, nLegs)
 
 	for k := 0; k < nLegs; k++ {
+		if !legActive[k] {
+			bhMaps[k] = map[string]float64{}
+			lbhMaps[k] = map[string]float64{}
+			for m := 0; m < mCnt; m++ {
+				sIdx := m*nLegs + k
+				slotEqMaps[sIdx] = map[string]float64{}
+				slotWtMaps[sIdx] = map[string]float64{}
+			}
+			continue
+		}
 		bhMaps[k] = make(map[string]float64, len(poolBT[k][0].Equity))
 		lbhMaps[k] = make(map[string]float64, len(poolBT[k][0].Equity))
+		wBars := WarmupBars(cfg.ModelPool[0].Params)
 		for m := 0; m < mCnt; m++ {
 			sIdx := m*nLegs + k
-			slotEqMaps[sIdx] = make(map[string]float64, len(poolBT[k][m].Equity))
-			slotWtMaps[sIdx] = make(map[string]float64, len(poolBT[k][m].Equity))
-			for _, pt := range poolBT[k][m].Equity {
+			eq := poolBT[k][m].Equity
+			slotEqMaps[sIdx] = make(map[string]float64, len(eq))
+			slotWtMaps[sIdx] = make(map[string]float64, len(eq))
+			startIdx := 0
+			if cfg.DynamicOnboarding && wBars < len(eq)-20 {
+				startIdx = wBars
+			}
+			for idx, pt := range eq {
 				if pt.TimeMs < minCommonMs || pt.TimeMs > maxCommonMs {
 					continue
 				}
 				d := time.UnixMilli(pt.TimeMs).UTC().Format("2006-01-02")
+				if idx == startIdx || (slotStartDay[sIdx] == "" && idx >= startIdx) {
+					slotStartDay[sIdx] = d
+				}
 				slotEqMaps[sIdx][d] = pt.Equity
 				wPct := math.Abs(pt.WeightPct)
 				if wPct == 0 && pt.Position != 0 {
@@ -135,8 +187,10 @@ func runGlobalInvDnVolPortfolio(
 					} else {
 						lbhMaps[k][d] = pt.BuyHoldEquity
 					}
-					if prev, ok := dayTime[d]; !ok || pt.TimeMs > prev {
-						dayTime[d] = pt.TimeMs
+					if !cfg.DynamicOnboarding || k < 4 {
+						if prev, ok := dayTime[d]; !ok || pt.TimeMs > prev {
+							dayTime[d] = pt.TimeMs
+						}
 					}
 				}
 			}
@@ -236,8 +290,29 @@ func runGlobalInvDnVolPortfolio(
 	}
 
 	curW := make([]float64, nSlots)
-	for s := 0; s < nSlots; s++ {
-		curW[s] = 1.0 / float64(nSlots)
+	if cfg.DynamicOnboarding {
+		initCnt := 0
+		for s := 0; s < nSlots; s++ {
+			if slotStartDay[s] != "" && slotStartDay[s] <= days[0] {
+				initCnt++
+			}
+		}
+		if initCnt == 0 {
+			for s := 0; s < nSlots; s++ {
+				if legActive[s%nLegs] {
+					initCnt++
+				}
+			}
+		}
+		for s := 0; s < nSlots; s++ {
+			if initCnt > 0 && ((slotStartDay[s] != "" && slotStartDay[s] <= days[0]) || (legActive[s%nLegs] && slotStartDay[s] == "")) {
+				curW[s] = 1.0 / float64(initCnt)
+			}
+		}
+	} else {
+		for s := 0; s < nSlots; s++ {
+			curW[s] = 1.0 / float64(nSlots)
+		}
 	}
 	hist := make([][]float64, nSlots)
 	for s := 0; s < nSlots; s++ {
@@ -277,12 +352,21 @@ func runGlobalInvDnVolPortfolio(
 		allocMode := strings.TrimSpace(cfg.ModelAllocMode)
 		normByLeg := allocMode == ModelAllocNormGlobalInvDnVol || allocMode == ModelAllocActiveGlobalInvDnVol
 		activeOnly := allocMode == ModelAllocActiveGlobalInvDnVol
+		sortinoMode := allocMode == ModelAllocSortinoGlobal
+		momPower := cfg.ModelAllocMomPower
+		if momPower <= 0 {
+			momPower = 1.5
+		}
 		if i >= 15 && ((i-1)%every == 0) && len(hist[0]) >= 10 {
 			rawW := make([]float64, nSlots)
 			legBaseDV := make([]float64, nLegs)
 			if normByLeg {
 				for k := 0; k < nLegs; k++ {
 					arr := hist[k] // model 0 (primary upside model) on leg k
+					if len(arr) < 10 {
+						legBaseDV[k] = 0.25
+						continue
+					}
 					stB := len(arr) - 252
 					if stB < 0 {
 						stB = 0
@@ -305,37 +389,60 @@ func runGlobalInvDnVolPortfolio(
 			}
 			activeCnt := 0
 			for s := 0; s < nSlots; s++ {
-				isIdle := lastSlotWt[s] <= 5.0
-				if activeOnly && isIdle && idleScale <= 0 {
+				if cfg.DynamicOnboarding && (slotStartDay[s] == "" || d < slotStartDay[s] || len(hist[s]) < 20) {
 					rawW[s] = 0
 					continue
 				}
-				if !isIdle {
-					activeCnt++
+				isIdle := lastSlotWt[s] <= 5.0
+				if (activeOnly || sortinoMode) && isIdle && idleScale <= 0 {
+					rawW[s] = 0
+					continue
 				}
 				arr := hist[s]
+				if len(arr) == 0 {
+					rawW[s] = 0
+					continue
+				}
 				st := len(arr) - lookback
 				if st < 0 {
 					st = 0
 				}
+				winLen := len(arr) - st
 				sumNeg2 := 0.0
+				cumMult := 1.0
 				for j := st; j < len(arr); j++ {
 					if arr[j] < 0 {
 						sumNeg2 += arr[j] * arr[j]
 					}
+					if sortinoMode {
+						cumMult *= math.Max(0.01, 1.0+arr[j])
+					}
 				}
-				dv := math.Sqrt((sumNeg2/float64(len(arr)-st))*252.0)
+				dv := math.Sqrt((sumNeg2/float64(winLen))*252.0)
 				if normByLeg {
 					dv = dv / legBaseDV[s%nLegs]
 				}
 				dv += eps
 				effPrior := slotPrior[s]
-				if activeOnly && isIdle {
+				if (activeOnly || sortinoMode) && isIdle {
 					effPrior *= idleScale
 				}
-				rawW[s] = effPrior / math.Pow(dv, power)
+				if sortinoMode {
+					annRet := math.Pow(cumMult, 252.0/float64(winLen)) - 1.0
+					if annRet <= 0.02 {
+						rawW[s] = 0
+						continue
+					}
+					activeCnt++
+					rawW[s] = effPrior * math.Pow(annRet, momPower) / math.Pow(dv, power)
+				} else {
+					if !isIdle {
+						activeCnt++
+					}
+					rawW[s] = effPrior / math.Pow(dv, power)
+				}
 			}
-			if activeOnly && idleScale <= 0 {
+			if (activeOnly && idleScale <= 0) || sortinoMode {
 				if activeCnt > 0 {
 					capAndNorm(rawW, maxSlotW)
 					if float64(activeCnt)*maxSlotW < 1.0 {
@@ -382,7 +489,7 @@ func runGlobalInvDnVolPortfolio(
 				safeHavenPct += curW[s] * idle * 100.0
 			}
 			slotDayRet[s] = totR
-			if i > 0 {
+			if i > 0 && (!cfg.DynamicOnboarding || (slotStartDay[s] != "" && d >= slotStartDay[s])) {
 				hist[s] = append(hist[s], totR)
 			}
 			if wv, ok := slotWtMaps[s][d]; ok {
