@@ -19,12 +19,15 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 
 	sSlow := computeSMA(bars, p.SlowMA)
 	s200 := computeSMA(bars, 200)
+	e10 := computeEMA(bars, 10)
 	hv10 := computeRealizedVol(bars, 10)
 	hv20 := computeRealizedVol(bars, 20)
 	hv120 := computeRealizedVol(bars, 120)
 	dnVol := computeDownsideVol(bars, p.VolPeriod)
 	ibsSeries := computeIBS(bars)
 	rsi2Series := computeRSI(bars, 2)
+	isFastV := p.TradeMode == ModeDualEngineFast
+	isMaxWave := p.TradeMode == ModeDualEngineMaxWave
 
 	longBars := bars
 	if math.Abs(p.LongLeverage-1.0) > 1e-6 || p.AnnualDragPct > 0 || p.DividendYieldPct > 0 {
@@ -59,6 +62,7 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 
 	e1Trend, e1MR, e1Below := false, false, 0
 	e2Trend, e2MR, e2Below := false, false, 0
+	e3UniversalMR := false
 	warmup := maxInt(205, p.SlowMA+5)
 	if warmup >= n {
 		warmup = maxInt(p.SlowMA+5, 25)
@@ -223,8 +227,23 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 		s2 := e2Trend || e2MR
 
 		prevTarget := targetW
+		fastUp := false
+		if isFastV {
+			// W1: Close > EMA(Mid) && EMA(Fast) > EMA(Mid) (zero extra params, catches V-bottoms without vol block)
+			fastUp = c > ind.midMA[i] && ind.fastMA[i] > ind.midMA[i]
+		} else if isMaxWave {
+			// W6: Close > EMA(10) && EMA(Fast) > EMA(10) + Universal IBS < 0.20 rebound
+			fastUp = c > e10[i] && ind.fastMA[i] > e10[i]
+			if e3UniversalMR && c > bars[i-1].High {
+				e3UniversalMR = false
+			}
+			if !e3UniversalMR && ibs < 0.20 {
+				e3UniversalMR = true
+			}
+		}
+
 		rawW := 0.0
-		if s1 || s2 {
+		if s1 || s2 || fastUp || e3UniversalMR {
 			rawW = 1.0
 		}
 		if p.TargetVolPct > 0 && rawW > 0 && hv20[i] > 1.0 {

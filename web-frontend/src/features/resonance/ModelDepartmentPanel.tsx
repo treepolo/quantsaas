@@ -28,6 +28,8 @@ const modeLabelMap: Record<string, string> = {
   adaptive_swing: "波動自適應",
   dual_engine: "原版雙引擎(50/50)",
   dual_engine_or: "OR融合雙引擎(100%)",
+  dual_engine_fast: "OR融合+EMA20快進(W1)",
+  dual_engine_max_wave: "OR融合+EMA10+全IBS(W6)",
   dual_engine_v2: "雙引擎V2(牛加熊空)",
   tri_core: "三核多空(S3/S5)",
   bear_swing: "熊市波段多空(B2)",
