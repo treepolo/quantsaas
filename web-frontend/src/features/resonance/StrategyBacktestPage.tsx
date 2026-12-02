@@ -22,6 +22,7 @@ import type { MarketChartSource } from "../../shared/services/marketData";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
 import { UnderwaterChart } from "./UnderwaterChart";
+import { PortfolioAuditPanel } from "./PortfolioAuditPanel";
 
 const inputClass =
   "h-8 w-full rounded-lg border border-white/10 bg-slate-950/75 px-2.5 text-xs text-slate-100 outline-none focus:border-sky-400/60";
@@ -377,6 +378,20 @@ export function StrategyBacktestPage({
 
   const handleRun = () => {
     if (legs.length === 0) return;
+    if (
+      modelAllocMode === "multi_sleeve" &&
+      initialStrategy?.config?.model_alloc_mode === "multi_sleeve" &&
+      (initialStrategy.config.sleeves?.length ?? 0) >= 2
+    ) {
+      runMut.mutate({
+        ...initialStrategy.config,
+        rebalance_mode: rebalanceMode,
+        rebalance_fee_rate: rebalanceFeePct / 100,
+        portfolio_target_vol_pct: portTargetVolPct > 0 ? portTargetVolPct : 0,
+        portfolio_max_lev: portTargetVolPct > 0 ? portMaxLev : 0
+      });
+      return;
+    }
     runMut.mutate({
       legs,
       rebalance_mode: rebalanceMode,
@@ -1152,6 +1167,9 @@ export function StrategyBacktestPage({
               </div>
             </Card>
           )}
+
+          {/* 透明化三件套：資金權重與縮放時間軸 / 市場狀態切換日誌 / 跨資產逐筆交易明細 */}
+          <PortfolioAuditPanel result={result} />
         </>
       )}
     </div>

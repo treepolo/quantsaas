@@ -139,6 +139,7 @@ func runGlobalInvDnVolPortfolio(
 	nSlots := nLegs * mCnt
 	slotEqMaps := make([]map[string]float64, nSlots)
 	slotWtMaps := make([]map[string]float64, nSlots)
+	slotPosMaps := make([]map[string]int, nSlots)
 	slotStartDay := make([]string, nSlots)
 	bhMaps := make([]map[string]float64, nLegs)
 	lbhMaps := make([]map[string]float64, nLegs)
@@ -151,6 +152,7 @@ func runGlobalInvDnVolPortfolio(
 				sIdx := m*nLegs + k
 				slotEqMaps[sIdx] = map[string]float64{}
 				slotWtMaps[sIdx] = map[string]float64{}
+				slotPosMaps[sIdx] = map[string]int{}
 			}
 			continue
 		}
@@ -162,6 +164,7 @@ func runGlobalInvDnVolPortfolio(
 			eq := poolBT[k][m].Equity
 			slotEqMaps[sIdx] = make(map[string]float64, len(eq))
 			slotWtMaps[sIdx] = make(map[string]float64, len(eq))
+			slotPosMaps[sIdx] = make(map[string]int, len(eq))
 			startIdx := 0
 			if cfg.DynamicOnboarding && wBars < len(eq)-20 {
 				startIdx = wBars
@@ -180,6 +183,7 @@ func runGlobalInvDnVolPortfolio(
 					wPct = 100.0
 				}
 				slotWtMaps[sIdx][d] = math.Min(100.0, wPct)
+				slotPosMaps[sIdx][d] = pt.Position
 				if m == 0 {
 					bhMaps[k][d] = pt.BuyHoldEquity
 					if pt.LevBuyHoldEquity > 0 {
@@ -339,6 +343,16 @@ func runGlobalInvDnVolPortfolio(
 	const marginDailyCost = 0.05 / 252.0
 	unscaledRets := make([]float64, len(days))
 	curScale := 1.0
+	lastSlotPos := make([]int, nSlots)
+	collectAudit := pre == nil
+	var allocTimeline []PortfolioAllocPoint
+	var regimeEvents []PortfolioRegimeEvent
+	prevRegime := ""
+	prevEvtScale := 1.0
+	if collectAudit {
+		allocTimeline = make([]PortfolioAllocPoint, 0, len(days)/5+8)
+		regimeEvents = make([]PortfolioRegimeEvent, 0, 128)
+	}
 
 	for i, d := range days {
 		shRet := 0.0
@@ -495,6 +509,9 @@ func runGlobalInvDnVolPortfolio(
 			if wv, ok := slotWtMaps[s][d]; ok {
 				lastSlotWt[s] = wv
 			}
+			if pv, ok := slotPosMaps[s][d]; ok {
+				lastSlotPos[s] = pv
+			}
 			investedPct += curW[s] * lastSlotWt[s]
 		}
 
@@ -612,6 +629,74 @@ func runGlobalInvDnVolPortfolio(
 			}
 		}
 
+		dayRegime := ""
+		if collectAudit {
+			longPct, shortPct := 0.0, 0.0
+			buckets := make(map[string]float64, mCnt+1)
+			for s := 0; s < nSlots; s++ {
+				wActive := curW[s] * lastSlotWt[s]
+				if wActive <= 0 {
+					continue
+				}
+				if lastSlotPos[s] < 0 {
+					shortPct += wActive
+				} else {
+					longPct += wActive
+				}
+				mIdx := s / nLegs
+				lbl := cfg.ModelPool[mIdx].Label
+				if lbl == "" {
+					lbl = fmt.Sprintf("模型#%d", mIdx+1)
+				}
+				buckets[lbl] += wActive
+			}
+			if safeHavenPct > 0.5 {
+				buckets["避險資產"] = safeHavenPct
+			}
+			cashPct := math.Max(0, 100.0-longPct-shortPct-safeHavenPct)
+			dayRegime = classifyPortfolioRegime(longPct, shortPct, safeHavenPct)
+
+			scaleChanged := math.Abs(curScale-prevEvtScale) >= 0.25
+			regimeChanged := prevRegime != "" && dayRegime != prevRegime
+			if prevRegime == "" {
+				prevRegime = dayRegime
+				prevEvtScale = curScale
+			} else if regimeChanged || scaleChanged {
+				reason := describeRegimeTransition(prevRegime, dayRegime, longPct, shortPct, safeHavenPct, prevEvtScale, curScale, shActive)
+				if reason != "" {
+					regimeEvents = append(regimeEvents, PortfolioRegimeEvent{
+						TimeMs:       dayTime[d],
+						FromRegime:   prevRegime,
+						ToRegime:     dayRegime,
+						Scale:        round2(curScale),
+						InvestedPct:  round2(longPct + shortPct),
+						SafeHaven:    shActive,
+						SafeHavenPct: round2(safeHavenPct),
+						Reason:       reason,
+						TopHoldings:  formatTopBuckets(buckets, 3),
+					})
+				}
+				prevRegime = dayRegime
+				prevEvtScale = curScale
+			}
+			if i == 0 || i == len(days)-1 || i%5 == 0 || regimeChanged || scaleChanged {
+				cleanB := make(map[string]float64, len(buckets))
+				for bk, bv := range buckets {
+					cleanB[bk] = round2(bv)
+				}
+				allocTimeline = append(allocTimeline, PortfolioAllocPoint{
+					TimeMs:        dayTime[d],
+					Regime:        dayRegime,
+					Scale:         round2(curScale),
+					LongPct:       round2(longPct),
+					ShortPct:      round2(shortPct),
+					SafeHavenPct:  round2(safeHavenPct),
+					CashPct:       round2(cashPct),
+					BucketWeights: cleanB,
+				})
+			}
+		}
+
 		curve[i] = PortfolioEquityPoint{
 			TimeMs:           dayTime[d],
 			Equity:           round4(total),
@@ -621,6 +706,8 @@ func runGlobalInvDnVolPortfolio(
 			InvestedPct:      round2(investedPct),
 			SafeHavenPct:     round2(safeHavenPct),
 			SafeHavenActive:  shActive,
+			Scale:            round2(curScale),
+			Regime:           dayRegime,
 		}
 	}
 
@@ -687,6 +774,8 @@ func runGlobalInvDnVolPortfolio(
 					InvestedPct:      src.InvestedPct,
 					SafeHavenPct:     src.SafeHavenPct,
 					SafeHavenActive:  src.SafeHavenActive,
+					Scale:            src.Scale,
+					Regime:           src.Regime,
 				}
 			}
 			curve = sliced
@@ -806,6 +895,34 @@ func runGlobalInvDnVolPortfolio(
 		}
 	}
 
+	var allTrades []PortfolioTradeRecord
+	if collectAudit {
+		for k := 0; k < nLegs; k++ {
+			if !legActive[k] {
+				continue
+			}
+			sym := cfg.Legs[k].SymbolLabel
+			if sym == "" {
+				sym = cfg.Legs[k].InstrumentID
+			}
+			for m := 0; m < mCnt; m++ {
+				mp := cfg.ModelPool[m].Params
+				if cfg.UseLegLeverage {
+					lp := cfg.Legs[k].Params
+					if lp.LongLeverage > 0 {
+						mp.LongLeverage = lp.LongLeverage
+					}
+					if lp.ShortLeverage > 0 {
+						mp.ShortLeverage = lp.ShortLeverage
+					}
+				}
+				allTrades = appendBacktestTrades(allTrades, poolBT[k][m], sym, cfg.ModelPool[m].Label, "", mp)
+			}
+		}
+		allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
+		allocTimeline, regimeEvents = sliceAllocAndEvents(allocTimeline, regimeEvents, cfg.EvalStartMs)
+	}
+
 	return PortfolioBacktestResult{
 		Config: cfg,
 		Summary: PortfolioSummary{
@@ -836,8 +953,11 @@ func runGlobalInvDnVolPortfolio(
 			EndTimeMs:               endMs,
 			TradingDays:             len(curve),
 		},
-		Legs:        legResults,
-		Equity:      curve,
-		YearlyStats: yearlyStats,
+		Legs:          legResults,
+		Equity:        curve,
+		YearlyStats:   yearlyStats,
+		Trades:        allTrades,
+		AllocTimeline: allocTimeline,
+		RegimeEvents:  regimeEvents,
 	}, nil
 }

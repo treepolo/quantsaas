@@ -113,6 +113,50 @@ type PortfolioEquityPoint struct {
 	InvestedPct      float64 `json:"invested_pct"`
 	SafeHavenPct     float64 `json:"safe_haven_pct,omitempty"`
 	SafeHavenActive  string  `json:"safe_haven_active,omitempty"`
+	Scale            float64 `json:"scale,omitempty"`
+	Regime           string  `json:"regime,omitempty"`
+}
+
+// PortfolioTradeRecord 跨資產組合的單筆開平倉交易明細（由底層各標的／模型實算彙整）。
+type PortfolioTradeRecord struct {
+	Symbol      string  `json:"symbol"`
+	ModelLabel  string  `json:"model_label"`
+	SleeveLabel string  `json:"sleeve_label,omitempty"`
+	Side        string  `json:"side"` // "long" | "short"
+	Leverage    float64 `json:"leverage"`
+	EntryTimeMs int64   `json:"entry_time_ms"`
+	EntryPrice  float64 `json:"entry_price"`
+	EntryReason string  `json:"entry_reason"`
+	ExitTimeMs  int64   `json:"exit_time_ms"`
+	ExitPrice   float64 `json:"exit_price"`
+	ExitReason  string  `json:"exit_reason"`
+	HoldBars    int     `json:"hold_bars"`
+	ReturnPct   float64 `json:"return_pct"`
+}
+
+// PortfolioAllocPoint 定期採樣的資金權重與縮放倍率時間點（供前端堆疊面積圖與倍率曲線繪製）。
+type PortfolioAllocPoint struct {
+	TimeMs        int64              `json:"time_ms"`
+	Regime        string             `json:"regime"`
+	Scale         float64            `json:"scale"`
+	LongPct       float64            `json:"long_pct"`
+	ShortPct      float64            `json:"short_pct"`
+	SafeHavenPct  float64            `json:"safe_haven_pct"`
+	CashPct       float64            `json:"cash_pct"`
+	BucketWeights map[string]float64 `json:"bucket_weights,omitempty"`
+}
+
+// PortfolioRegimeEvent 市場狀態切換、緊急縮放煞車或跨資產動態進場事件。
+type PortfolioRegimeEvent struct {
+	TimeMs       int64    `json:"time_ms"`
+	FromRegime   string   `json:"from_regime"`
+	ToRegime     string   `json:"to_regime"`
+	Scale        float64  `json:"scale"`
+	InvestedPct  float64  `json:"invested_pct"`
+	SafeHaven    string   `json:"safe_haven,omitempty"`
+	SafeHavenPct float64  `json:"safe_haven_pct"`
+	Reason       string   `json:"reason"`
+	TopHoldings  []string `json:"top_holdings,omitempty"`
 }
 
 type PortfolioLegResult struct {
@@ -171,11 +215,14 @@ type PortfolioYearlyStat struct {
 }
 
 type PortfolioBacktestResult struct {
-	Config      PortfolioConfig        `json:"config"`
-	Summary     PortfolioSummary       `json:"summary"`
-	Legs        []PortfolioLegResult   `json:"legs"`
-	Equity      []PortfolioEquityPoint `json:"equity"`
-	YearlyStats []PortfolioYearlyStat  `json:"yearly_stats,omitempty"`
+	Config        PortfolioConfig        `json:"config"`
+	Summary       PortfolioSummary       `json:"summary"`
+	Legs          []PortfolioLegResult   `json:"legs"`
+	Equity        []PortfolioEquityPoint `json:"equity"`
+	YearlyStats   []PortfolioYearlyStat  `json:"yearly_stats,omitempty"`
+	Trades        []PortfolioTradeRecord `json:"trades,omitempty"`
+	AllocTimeline []PortfolioAllocPoint  `json:"alloc_timeline,omitempty"`
+	RegimeEvents  []PortfolioRegimeEvent `json:"regime_events,omitempty"`
 }
 
 // RunPortfolioBacktest runs each leg independently using RunBacktest, aligns all legs
@@ -1236,6 +1283,68 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 		}
 	}
 
+	var allTrades []PortfolioTradeRecord
+	var allocTimeline []PortfolioAllocPoint
+	var regimeEvents []PortfolioRegimeEvent
+	if pre == nil {
+		for k := 0; k < nLegs; k++ {
+			sym := cfg.Legs[k].SymbolLabel
+			if sym == "" {
+				sym = cfg.Legs[k].InstrumentID
+			}
+			lbl := cfg.Legs[k].Params.TradeMode
+			if len(cfg.ModelPool) >= 2 && (cfg.ModelAllocMode == ModelAllocInvDnVol || cfg.ModelAllocMode == ModelAllocActiveDnVol) {
+				lbl = "多模型動態切換"
+			}
+			allTrades = appendBacktestTrades(allTrades, legBT[k], sym, lbl, "", cfg.Legs[k].Params)
+		}
+		allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
+		prevR := ""
+		for i, pt := range curve {
+			longP := pt.InvestedPct
+			shP := pt.SafeHavenPct
+			cashP := math.Max(0, 100.0-longP-shP)
+			reg := classifyPortfolioRegime(longP, 0, shP)
+			curve[i].Scale = 1.0
+			curve[i].Regime = reg
+			changed := prevR != "" && reg != prevR
+			if prevR == "" {
+				prevR = reg
+			} else if changed {
+				reason := describeRegimeTransition(prevR, reg, longP, 0, shP, 1.0, 1.0, pt.SafeHavenActive)
+				if reason != "" {
+					regimeEvents = append(regimeEvents, PortfolioRegimeEvent{
+						TimeMs:       pt.TimeMs,
+						FromRegime:   prevR,
+						ToRegime:     reg,
+						Scale:        1.0,
+						InvestedPct:  round2(longP),
+						SafeHaven:    pt.SafeHavenActive,
+						SafeHavenPct: round2(shP),
+						Reason:       reason,
+					})
+				}
+				prevR = reg
+			}
+			if i == 0 || i == len(curve)-1 || i%5 == 0 || changed {
+				b := map[string]float64{"進攻持倉": round2(longP)}
+				if shP > 0.5 {
+					b["避險資產"] = round2(shP)
+				}
+				allocTimeline = append(allocTimeline, PortfolioAllocPoint{
+					TimeMs:        pt.TimeMs,
+					Regime:        reg,
+					Scale:         1.0,
+					LongPct:       round2(longP),
+					ShortPct:      0,
+					SafeHavenPct:  round2(shP),
+					CashPct:       round2(cashP),
+					BucketWeights: b,
+				})
+			}
+		}
+	}
+
 	return PortfolioBacktestResult{
 		Config: cfg,
 		Summary: PortfolioSummary{
@@ -1266,8 +1375,11 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 			EndTimeMs:               endMs,
 			TradingDays:             len(curve),
 		},
-		Legs:        legResults,
-		Equity:      curve,
-		YearlyStats: yearlyStats,
+		Legs:          legResults,
+		Equity:        curve,
+		YearlyStats:   yearlyStats,
+		Trades:        allTrades,
+		AllocTimeline: allocTimeline,
+		RegimeEvents:  regimeEvents,
 	}, nil
 }

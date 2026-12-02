@@ -756,12 +756,54 @@ export type ResonancePortfolioYearlyStat = {
   excess_return_pct: number;
 };
 
+export type ResonancePortfolioTradeRecord = {
+  symbol: string;
+  model_label: string;
+  sleeve_label?: string;
+  side: "long" | "short" | string;
+  leverage: number;
+  entry_time_ms: number;
+  entry_price: number;
+  entry_reason: string;
+  exit_time_ms: number;
+  exit_price: number;
+  exit_reason: string;
+  hold_bars: number;
+  return_pct: number;
+};
+
+export type ResonancePortfolioAllocPoint = {
+  time_ms: number;
+  regime: string;
+  scale: number;
+  long_pct: number;
+  short_pct: number;
+  safe_haven_pct: number;
+  cash_pct: number;
+  bucket_weights?: Record<string, number>;
+};
+
+export type ResonancePortfolioRegimeEvent = {
+  time_ms: number;
+  from_regime: string;
+  to_regime: string;
+  scale: number;
+  invested_pct: number;
+  safe_haven?: string;
+  safe_haven_pct: number;
+  reason: string;
+  top_holdings?: string[];
+};
+
 export type ResonancePortfolioBacktestResponse = {
   config: ResonancePortfolioConfig;
   summary: ResonancePortfolioSummary;
   legs: ResonancePortfolioLegResult[];
   equity: ResonancePortfolioEquityPoint[];
   yearly_stats?: ResonancePortfolioYearlyStat[];
+  trades?: ResonancePortfolioTradeRecord[];
+  alloc_timeline?: ResonancePortfolioAllocPoint[];
+  regime_events?: ResonancePortfolioRegimeEvent[];
 };
 
 export type ResonancePortfolioStrategy = {

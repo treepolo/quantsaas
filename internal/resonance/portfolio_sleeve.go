@@ -48,6 +48,8 @@ func runMultiSleevePortfolio(
 		targetW  float64
 		eqMap    map[string]float64
 		invMap   map[string]float64
+		longMap  map[string]float64
+		shortMap map[string]float64
 		shMap    map[string]float64
 		startDay string
 		active   bool
@@ -62,17 +64,20 @@ func runMultiSleevePortfolio(
 		lev    float64
 	}
 
+	var allTrades []PortfolioTradeRecord
 	sleeves := make([]sleeveSeries, nSleeves)
 	for sIdx, sp := range cfg.Sleeves {
 		ss := sleeveSeries{
-			label:   sp.Label,
-			targetW: math.Max(0, sp.WeightPct),
-			eqMap:   make(map[string]float64, 4096),
-			invMap:  make(map[string]float64, 4096),
-			shMap:   make(map[string]float64, 4096),
-			bhMap:   make(map[string]float64, 4096),
-			lbhMap:  make(map[string]float64, 4096),
-			dayMs:   make(map[string]int64, 4096),
+			label:    sp.Label,
+			targetW:  math.Max(0, sp.WeightPct),
+			eqMap:    make(map[string]float64, 4096),
+			invMap:   make(map[string]float64, 4096),
+			longMap:  make(map[string]float64, 4096),
+			shortMap: make(map[string]float64, 4096),
+			shMap:    make(map[string]float64, 4096),
+			bhMap:    make(map[string]float64, 4096),
+			lbhMap:   make(map[string]float64, 4096),
+			dayMs:    make(map[string]int64, 4096),
 			lev:     1.0,
 		}
 
@@ -103,6 +108,15 @@ func runMultiSleevePortfolio(
 			if err != nil {
 				return PortfolioBacktestResult{}, fmt.Errorf("子組合 %s 回測失敗: %w", sp.Label, err)
 			}
+			// Map sub-portfolio alloc timeline long/short breakdown by date
+			subLongByDay := make(map[string]float64, len(res.AllocTimeline))
+			subShortByDay := make(map[string]float64, len(res.AllocTimeline))
+			for _, ap := range res.AllocTimeline {
+				ad := time.UnixMilli(ap.TimeMs).UTC().Format("2006-01-02")
+				subLongByDay[ad] = ap.LongPct
+				subShortByDay[ad] = ap.ShortPct
+			}
+			lastSubL, lastSubS := 0.0, 0.0
 			for i, pt := range res.Equity {
 				d := time.UnixMilli(pt.TimeMs).UTC().Format("2006-01-02")
 				if i == 0 {
@@ -110,6 +124,14 @@ func runMultiSleevePortfolio(
 				}
 				ss.eqMap[d] = pt.Equity
 				ss.invMap[d] = pt.InvestedPct
+				if v, ok := subLongByDay[d]; ok {
+					lastSubL = v
+					lastSubS = subShortByDay[d]
+				} else if pt.InvestedPct <= 1.0 {
+					lastSubL, lastSubS = 0, 0
+				}
+				ss.longMap[d] = lastSubL
+				ss.shortMap[d] = lastSubS
 				ss.shMap[d] = pt.SafeHavenPct
 				ss.bhMap[d] = pt.BuyHoldEquity
 				if pt.LevBuyHoldEquity > 0 {
@@ -118,6 +140,10 @@ func runMultiSleevePortfolio(
 					ss.lbhMap[d] = pt.BuyHoldEquity
 				}
 				ss.dayMs[d] = pt.TimeMs
+			}
+			for _, tr := range res.Trades {
+				tr.SleeveLabel = sp.Label
+				allTrades = append(allTrades, tr)
 			}
 			ss.active = len(res.Equity) >= 2
 			ss.annPct = res.Summary.AnnualizedReturnPct
@@ -156,9 +182,19 @@ func runMultiSleevePortfolio(
 					wPct = 100.0
 				}
 				ss.invMap[d] = math.Min(100.0, wPct)
+				if pt.Position < 0 {
+					ss.shortMap[d] = math.Min(100.0, wPct)
+				} else if pt.Position > 0 {
+					ss.longMap[d] = math.Min(100.0, wPct)
+				}
 				ss.shMap[d] = 0
 				ss.dayMs[d] = pt.TimeMs
 			}
+			sym := sl.SymbolLabel
+			if sym == "" {
+				sym = sl.InstrumentID
+			}
+			allTrades = appendBacktestTrades(allTrades, bt, sym, sp.Label, sp.Label, sl.Params)
 			ss.active = len(ss.eqMap) >= 2
 			ss.annPct = bt.Summary.AnnualizedReturnPct
 			ss.ddPct = bt.Summary.MaxDrawdownPct
@@ -278,6 +314,10 @@ func runMultiSleevePortfolio(
 	const marginDailyCost = 0.05 / 252.0
 	unscaledRets := make([]float64, len(days))
 	curScale := 1.0
+	allocTimeline := make([]PortfolioAllocPoint, 0, len(days)/5+8)
+	regimeEvents := make([]PortfolioRegimeEvent, 0, 128)
+	prevRegime := ""
+	prevEvtScale := 1.0
 
 	curve := make([]PortfolioEquityPoint, len(days))
 	total := 1.0
@@ -303,6 +343,7 @@ func runMultiSleevePortfolio(
 
 		// Detect newly onboarded sleeve (strictly causal: enters at close of its first live bar, earns return from next bar)
 		newOnboard := false
+		var onboardedLabels []string
 		sRet := make([]float64, nSleeves)
 		invPct := 0.0
 		shPct := 0.0
@@ -317,6 +358,7 @@ func runMultiSleevePortfolio(
 					inited[s] = true
 					live[s] = true
 					newOnboard = true
+					onboardedLabels = append(onboardedLabels, sleeves[s].label)
 				} else if prevEq[s] > 0 {
 					r := px/prevEq[s] - 1.0
 					// For SingleLeg sleeves, idle cash earns safe-haven return if configured
@@ -422,6 +464,80 @@ func runMultiSleevePortfolio(
 			lbhMaxDD = lbd
 		}
 
+		longPct, shortPct := 0.0, 0.0
+		buckets := make(map[string]float64, nSleeves+1)
+		for s := 0; s < nSleeves; s++ {
+			if !live[s] || curW[s] <= 0 {
+				continue
+			}
+			slL := sleeves[s].longMap[d]
+			slS := sleeves[s].shortMap[d]
+			longPct += curW[s] * slL
+			shortPct += curW[s] * slS
+			activePart := curW[s] * math.Min(100.0, slL+slS)
+			if activePart > 0.1 {
+				buckets[sleeves[s].label] = activePart
+			}
+		}
+		if shPct > 0.5 {
+			buckets["避險資產"] = math.Min(100.0, shPct)
+		}
+		cashPct := math.Max(0, 100.0-longPct-shortPct-shPct)
+		dayRegime := classifyPortfolioRegime(longPct, shortPct, shPct)
+		scaleChanged := math.Abs(curScale-prevEvtScale) >= 0.25
+		regimeChanged := prevRegime != "" && dayRegime != prevRegime
+
+		if newOnboard && len(onboardedLabels) > 0 {
+			regimeEvents = append(regimeEvents, PortfolioRegimeEvent{
+				TimeMs:       sleeves[0].dayMs[d],
+				FromRegime:   prevRegime,
+				ToRegime:     dayRegime,
+				Scale:        round2(curScale),
+				InvestedPct:  round2(longPct + shortPct),
+				SafeHaven:    shActive,
+				SafeHavenPct: round2(math.Min(100.0, shPct)),
+				Reason:       fmt.Sprintf("跨資產子組合暖機完成動態進場：%s", strings.Join(onboardedLabels, "、")),
+				TopHoldings:  formatTopBuckets(buckets, 3),
+			})
+		}
+		if prevRegime == "" {
+			prevRegime = dayRegime
+			prevEvtScale = curScale
+		} else if regimeChanged || scaleChanged {
+			reason := describeRegimeTransition(prevRegime, dayRegime, longPct, shortPct, shPct, prevEvtScale, curScale, shActive)
+			if reason != "" {
+				regimeEvents = append(regimeEvents, PortfolioRegimeEvent{
+					TimeMs:       sleeves[0].dayMs[d],
+					FromRegime:   prevRegime,
+					ToRegime:     dayRegime,
+					Scale:        round2(curScale),
+					InvestedPct:  round2(longPct + shortPct),
+					SafeHaven:    shActive,
+					SafeHavenPct: round2(math.Min(100.0, shPct)),
+					Reason:       reason,
+					TopHoldings:  formatTopBuckets(buckets, 3),
+				})
+			}
+			prevRegime = dayRegime
+			prevEvtScale = curScale
+		}
+		if i == 0 || i == len(days)-1 || i%5 == 0 || regimeChanged || scaleChanged || newOnboard {
+			cleanB := make(map[string]float64, len(buckets))
+			for bk, bv := range buckets {
+				cleanB[bk] = round2(bv)
+			}
+			allocTimeline = append(allocTimeline, PortfolioAllocPoint{
+				TimeMs:        sleeves[0].dayMs[d],
+				Regime:        dayRegime,
+				Scale:         round2(curScale),
+				LongPct:       round2(longPct),
+				ShortPct:      round2(shortPct),
+				SafeHavenPct:  round2(math.Min(100.0, shPct)),
+				CashPct:       round2(cashPct),
+				BucketWeights: cleanB,
+			})
+		}
+
 		curve[i] = PortfolioEquityPoint{
 			TimeMs:           sleeves[0].dayMs[d],
 			Equity:           round4(total),
@@ -431,6 +547,8 @@ func runMultiSleevePortfolio(
 			InvestedPct:      round2(math.Min(160.0, invPct*curScale)),
 			SafeHavenPct:     round2(math.Min(100.0, shPct)),
 			SafeHavenActive:  shActive,
+			Scale:            round2(curScale),
+			Regime:           dayRegime,
 		}
 	}
 
@@ -578,6 +696,9 @@ func runMultiSleevePortfolio(
 		}
 	}
 
+	allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
+	allocTimeline, regimeEvents = sliceAllocAndEvents(allocTimeline, regimeEvents, cfg.EvalStartMs)
+
 	return PortfolioBacktestResult{
 		Config: cfg,
 		Summary: PortfolioSummary{
@@ -608,8 +729,11 @@ func runMultiSleevePortfolio(
 			EndTimeMs:               curve[nC-1].TimeMs,
 			TradingDays:             nC,
 		},
-		Legs:        legResults,
-		Equity:      curve,
-		YearlyStats: yearlyStats,
+		Legs:          legResults,
+		Equity:        curve,
+		YearlyStats:   yearlyStats,
+		Trades:        allTrades,
+		AllocTimeline: allocTimeline,
+		RegimeEvents:  regimeEvents,
 	}, nil
 }
