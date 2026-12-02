@@ -30,11 +30,20 @@ const modeLabelMap: Record<string, string> = {
   universal_shield: "普適波動熊盾"
 };
 
+type BenchmarkRefStats = {
+  bh1Ann: number;
+  bh1DD: number;
+  levAnn: number;
+  levDD: number;
+};
+
 type FourMarketEvalRow = {
   key: string;
   label: string;
   train?: ResonanceSummary;
   test?: ResonanceSummary;
+  trainRef?: BenchmarkRefStats;
+  testRef?: BenchmarkRefStats;
   error?: string;
 };
 
@@ -43,8 +52,38 @@ type ModelFourMarketEval = {
   avgTrainAnn: number;
   avgTestAnn: number;
   avgTestDD: number;
+  avgTestCalmar: number;
   maxTestUWDays: number;
+  maxTestUWBars: number;
+  maxTestUWOngoing: boolean;
+  refTrain1xAnn: number;
+  refTest1xAnn: number;
+  refTest1xDD: number;
+  refTrainLevAnn: number;
+  refTestLevAnn: number;
+  refTestLevDD: number;
 };
+
+function calcBenchRef(res: { summary: ResonanceSummary; equity: { time_ms: number }[] }): BenchmarkRefStats {
+  const eq = res.equity ?? [];
+  const years =
+    eq.length >= 2 ? Math.max(0.05, (eq[eq.length - 1].time_ms - eq[0].time_ms) / (365.25 * 24 * 3600 * 1000)) : 0;
+  const ann = (totPct: number) => {
+    if (years <= 0.05) return 0;
+    const mult = 1 + totPct / 100;
+    if (mult <= 0) return -100;
+    return (Math.pow(mult, 1 / years) - 1) * 100;
+  };
+  const bh1Ann = ann(res.summary.buy_hold_return_pct);
+  const levRet = res.summary.lev_buy_hold_return_pct ?? res.summary.buy_hold_return_pct;
+  const levAnn = ann(levRet);
+  return {
+    bh1Ann,
+    bh1DD: res.summary.buy_hold_max_drawdown_pct,
+    levAnn,
+    levDD: res.summary.lev_buy_hold_max_drawdown_pct ?? res.summary.buy_hold_max_drawdown_pct
+  };
+}
 
 const TRAIN_END_MS = Date.UTC(2015, 11, 31, 23, 59, 59, 999);
 const TEST_START_MS = Date.UTC(2016, 0, 1, 0, 0, 0, 0);
@@ -159,7 +198,14 @@ export function ModelDepartmentPanel({
                   params: m.params
                 })
               ]);
-              return { key: bm.key, label: bm.label, train: trRes.summary, test: teRes.summary };
+              return {
+                key: bm.key,
+                label: bm.label,
+                train: trRes.summary,
+                test: teRes.summary,
+                trainRef: calcBenchRef(trRes),
+                testRef: calcBenchRef(teRes)
+              };
             } catch (e) {
               return { key: bm.key, label: bm.label, error: e instanceof Error ? e.message : "失敗" };
             }
@@ -173,8 +219,47 @@ export function ModelDepartmentPanel({
           validTest.length > 0 ? validTest.reduce((s, r) => s + (r.test?.annualized_return_pct ?? 0), 0) / validTest.length : 0;
         const avgTestDD =
           validTest.length > 0 ? validTest.reduce((s, r) => s + (r.test?.max_drawdown_pct ?? 0), 0) / validTest.length : 0;
-        const maxTestUWDays = Math.max(0, ...validTest.map((r) => r.test?.max_underwater_days ?? 0));
-        out[m.id] = { rows, avgTrainAnn, avgTestAnn, avgTestDD, maxTestUWDays };
+        const avgTestCalmar =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.test?.calmar_ratio ?? 0), 0) / validTest.length : 0;
+        let maxTestUWDays = 0;
+        let maxTestUWBars = 0;
+        let maxTestUWOngoing = false;
+        for (const r of validTest) {
+          const d = r.test?.max_underwater_days ?? 0;
+          if (d > maxTestUWDays) {
+            maxTestUWDays = d;
+            maxTestUWBars = r.test?.max_underwater_bars ?? 0;
+            maxTestUWOngoing = Boolean(r.test?.max_underwater_ongoing);
+          }
+        }
+        const refTrain1xAnn =
+          validTrain.length > 0 ? validTrain.reduce((s, r) => s + (r.trainRef?.bh1Ann ?? 0), 0) / validTrain.length : 0;
+        const refTest1xAnn =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testRef?.bh1Ann ?? 0), 0) / validTest.length : 0;
+        const refTest1xDD =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testRef?.bh1DD ?? 0), 0) / validTest.length : 0;
+        const refTrainLevAnn =
+          validTrain.length > 0 ? validTrain.reduce((s, r) => s + (r.trainRef?.levAnn ?? 0), 0) / validTrain.length : 0;
+        const refTestLevAnn =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testRef?.levAnn ?? 0), 0) / validTest.length : 0;
+        const refTestLevDD =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testRef?.levDD ?? 0), 0) / validTest.length : 0;
+        out[m.id] = {
+          rows,
+          avgTrainAnn,
+          avgTestAnn,
+          avgTestDD,
+          avgTestCalmar,
+          maxTestUWDays,
+          maxTestUWBars,
+          maxTestUWOngoing,
+          refTrain1xAnn,
+          refTest1xAnn,
+          refTest1xDD,
+          refTrainLevAnn,
+          refTestLevAnn,
+          refTestLevDD
+        };
       }
       setFourMarketEvals(out);
       // Auto-select #1 Champion by combined Standard-4 Train + Test avg annualized return
@@ -394,11 +479,39 @@ export function ModelDepartmentPanel({
                             <td className="py-1.5 pr-2 text-right text-teal-300 font-semibold">{fmtPct(ev.avgTestAnn)}</td>
                             <td className="py-1.5 pr-2 text-right text-rose-300">{ev.avgTestDD.toFixed(1)}%</td>
                             <td className="py-1.5 text-right text-amber-300">
-                              {formatUnderwaterDuration(ev.maxTestUWDays)}
+                              {formatUnderwaterDuration(ev.maxTestUWDays, ev.maxTestUWBars, ev.maxTestUWOngoing)}
                             </td>
                           </tr>
                         );
                       })}
+                      {/* 基準對照列：1x 原型四市買持 & 3x 槓桿四市買持 */}
+                      {(() => {
+                        const ref3x = rankedModels.find((m) => (m.params.long_leverage ?? 1) >= 2.5 && fourMarketEvals[m.id]);
+                        const refAny = ref3x ? fourMarketEvals[ref3x.id] : Object.values(fourMarketEvals)[0];
+                        if (!refAny) return null;
+                        return (
+                          <>
+                            <tr className="border-t border-white/15 bg-slate-900/70 text-slate-400">
+                              <td className="py-1.5 pr-2 font-sans">對照基準</td>
+                              <td className="py-1.5 pr-2 font-sans">1x 原型買進持有（四市平均）</td>
+                              <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTrain1xAnn)}</td>
+                              <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTest1xAnn)}</td>
+                              <td className="py-1.5 pr-2 text-right">{refAny.refTest1xDD.toFixed(1)}%</td>
+                              <td className="py-1.5 text-right">-</td>
+                            </tr>
+                            {ref3x && (
+                              <tr className="bg-slate-900/70 text-purple-300/90">
+                                <td className="py-1.5 pr-2 font-sans">對照基準</td>
+                                <td className="py-1.5 pr-2 font-sans">3x 槓桿買進持有（四市平均）</td>
+                                <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTrainLevAnn)}</td>
+                                <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTestLevAnn)}</td>
+                                <td className="py-1.5 pr-2 text-right">{refAny.refTestLevDD.toFixed(1)}%</td>
+                                <td className="py-1.5 text-right">-</td>
+                              </tr>
+                            )}
+                          </>
+                        );
+                      })()}
                     </tbody>
                   </table>
                 </div>
@@ -560,43 +673,83 @@ export function ModelDepartmentPanel({
 
                     {m.notes && <CardDescription className="mb-2.5 text-[11px] leading-relaxed">{m.notes}</CardDescription>}
 
-                    {/* KPI 摘要列（含最長水下期！） */}
+                    {/* KPI 摘要列：若已跑完標準四市實測，直接顯示即時四市口徑（與上方排行榜 100% 一致，不再混用舊快照！） */}
                     <div className="mb-3 grid grid-cols-5 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2 text-center text-xs">
-                      <div>
-                        <div className="text-[10px] text-slate-500">年化報酬</div>
-                        <div className="font-mono font-semibold text-emerald-300">
-                          {fmtPct(m.summary?.annualized_return_pct)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">最大回撤</div>
-                        <div className="font-mono font-semibold text-rose-300">{fmtPct(m.max_drawdown_pct, false)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">最長水下期</div>
-                        <div className="font-mono text-[11px] font-semibold text-amber-300">
-                          {formatUnderwaterDuration(
-                            m.summary?.max_underwater_days,
-                            m.summary?.max_underwater_bars,
-                            m.summary?.max_underwater_ongoing
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">Calmar</div>
-                        <div className="font-mono font-semibold text-teal-300">{(m.calmar_ratio ?? 0).toFixed(2)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">交易筆數</div>
-                        <div className="font-mono font-semibold text-slate-200">{m.trade_count}</div>
-                      </div>
+                      {ev ? (
+                        <>
+                          <div>
+                            <div className="text-[10px] text-slate-500">測驗四市均年化</div>
+                            <div className="font-mono font-semibold text-emerald-300">{fmtPct(ev.avgTestAnn)}</div>
+                            <div className="font-mono text-[9px] text-slate-500">
+                              1x {fmtPct(ev.refTest1xAnn)} / {m.params.long_leverage}x {fmtPct(ev.refTestLevAnn)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">測驗四市均回撤</div>
+                            <div className="font-mono font-semibold text-rose-300">{ev.avgTestDD.toFixed(1)}%</div>
+                            <div className="font-mono text-[9px] text-slate-500">
+                              1x {ev.refTest1xDD.toFixed(1)}% / {m.params.long_leverage}x {ev.refTestLevDD.toFixed(1)}%
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">測驗最長水下</div>
+                            <div className="font-mono text-[11px] font-semibold text-amber-300">
+                              {formatUnderwaterDuration(ev.maxTestUWDays, ev.maxTestUWBars, ev.maxTestUWOngoing)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">測驗均 Calmar</div>
+                            <div className="font-mono font-semibold text-teal-300">{ev.avgTestCalmar.toFixed(2)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">訓練四市均年化</div>
+                            <div className="font-mono font-semibold text-slate-200">{fmtPct(ev.avgTrainAnn)}</div>
+                            <div className="font-mono text-[9px] text-slate-500">
+                              1x {fmtPct(ev.refTrain1xAnn)} / {m.params.long_leverage}x {fmtPct(ev.refTrainLevAnn)}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div>
+                            <div className="text-[10px] text-slate-500">快照年化</div>
+                            <div className="font-mono font-semibold text-emerald-300">
+                              {fmtPct(m.summary?.annualized_return_pct)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">快照最大回撤</div>
+                            <div className="font-mono font-semibold text-rose-300">{fmtPct(m.max_drawdown_pct, false)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">快照最長水下</div>
+                            <div className="font-mono text-[11px] font-semibold text-amber-300">
+                              {formatUnderwaterDuration(
+                                m.summary?.max_underwater_days,
+                                m.summary?.max_underwater_bars,
+                                m.summary?.max_underwater_ongoing
+                              )}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">Calmar</div>
+                            <div className="font-mono font-semibold text-teal-300">{(m.calmar_ratio ?? 0).toFixed(2)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500">交易筆數</div>
+                            <div className="font-mono font-semibold text-slate-200">{m.trade_count}</div>
+                          </div>
+                        </>
+                      )}
                     </div>
 
-                    {/* 若已執行標準四市驗收，顯示 4 市訓練/測驗明細表 */}
+                    {/* 若已執行標準四市驗收，顯示 4 市訓練/測驗明細表（含 1x 原型與 Lx 槓桿對照！） */}
                     {ev && (
                       <div className="mb-3 overflow-x-auto rounded-lg border border-teal-500/20 bg-slate-950/75 p-2">
                         <div className="mb-1 flex items-center justify-between text-[11px]">
-                          <span className="font-medium text-teal-200">標準四市即時實測（訓練 &lt;2016 ｜ 測驗 2016~今）</span>
+                          <span className="font-medium text-teal-200">
+                            標準四市即時實測（策略 vs 1x 原型 / {m.params.long_leverage}x 槓桿買持）
+                          </span>
                           {m.id !== championId && champEv && (
                             <span className={beatsAll8 ? "font-semibold text-emerald-300" : "text-slate-400"}>
                               勝冠軍項目：{beatCount} / 8
@@ -609,6 +762,7 @@ export function ModelDepartmentPanel({
                               <th className="py-0.5">標的</th>
                               <th className="py-0.5 text-right">訓練年化/回撤</th>
                               <th className="py-0.5 text-right">測驗年化/回撤</th>
+                              <th className="py-0.5 text-right">測驗對照 (1x / {m.params.long_leverage}x)</th>
                               <th className="py-0.5 text-right">測驗最長水下</th>
                             </tr>
                           </thead>
@@ -625,6 +779,11 @@ export function ModelDepartmentPanel({
                                   {r.test
                                     ? `${fmtPct(r.test.annualized_return_pct)} / ${r.test.max_drawdown_pct.toFixed(1)}%`
                                     : r.error || "-"}
+                                </td>
+                                <td className="py-0.5 text-right text-[10px] text-slate-400">
+                                  {r.testRef
+                                    ? `${fmtPct(r.testRef.bh1Ann)} / ${fmtPct(r.testRef.levAnn)}`
+                                    : "-"}
                                 </td>
                                 <td className="py-0.5 text-right text-amber-300">
                                   {r.test
