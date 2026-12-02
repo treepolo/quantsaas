@@ -34,6 +34,7 @@ const modeLabelMap: Record<string, string> = {
   dual_engine_v2: "雙引擎V2(牛加熊空)",
   tri_core: "三核多空(S3/S5)",
   bear_swing: "熊市波段多空(B2)",
+  swing_2way: "高靈敏雙向波段(S5)",
   dual_engine_shield: "低回撤盾(實驗)",
   universal_shield: "普適波動熊盾"
 };

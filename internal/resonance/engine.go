@@ -19,6 +19,7 @@ const (
 	ModeDualEngineShield = "dual_engine_shield"
 	ModeUniversalShield  = "universal_shield"
 	ModeBearSwing        = "bear_swing"
+	ModeSwing2Way        = "swing_2way"
 
 	ExecNextOpen  = "next_open"
 	ExecSameClose = "same_close"
@@ -315,11 +316,11 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield, ModeBearSwing:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield, ModeBearSwing, ModeSwing2Way:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
 	}
-	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineOR || p.TradeMode == ModeDualEngineFast || p.TradeMode == ModeDualEngineMaxWave || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield || p.TradeMode == ModeBearSwing {
+	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineOR || p.TradeMode == ModeDualEngineFast || p.TradeMode == ModeDualEngineMaxWave || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield || p.TradeMode == ModeBearSwing || p.TradeMode == ModeSwing2Way {
 		if p.IBSThreshold <= 0 {
 			p.IBSThreshold = 0.30
 		}
@@ -550,6 +551,8 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 		summary, equity, trades, signals = simulateUniversalShield(bars, params)
 	} else if params.TradeMode == ModeBearSwing {
 		summary, equity, trades, signals = simulateBearSwing(bars, ind, params)
+	} else if params.TradeMode == ModeSwing2Way {
+		summary, equity, trades, signals = simulateSwing2Way(bars, ind, params)
 	} else {
 		var barSignals []barSignalFlags
 		signals, barSignals = detectResonanceSignals(bars, ind, params)
@@ -2642,7 +2645,7 @@ func WarmupBars(p Params) int {
 	switch p.TradeMode {
 	case ModeDualEngineShield:
 		return maxInt(225, p.SlowMA+5)
-	case ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeUniversalShield, ModeBearSwing:
+	case ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeUniversalShield, ModeBearSwing, ModeSwing2Way:
 		return maxInt(205, p.SlowMA+5)
 	default:
 		return maxInt(p.SlowMA+5, 35)
