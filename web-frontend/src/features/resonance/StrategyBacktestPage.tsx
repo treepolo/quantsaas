@@ -59,7 +59,7 @@ function StrategyEquityChart({
   const sampled = equity.filter((_, idx) => idx % step === 0 || idx === equity.length - 1);
 
   const hasLev = sampled.some((p) => p.lev_buy_hold_equity && Math.abs(p.lev_buy_hold_equity - p.buy_hold_equity) > 0.01);
-  const valOf = (eq: number) => (scale === "log" ? Math.log10(Math.max(0.01, eq)) : (eq - 1) * 100);
+  const valOf = (eq: number) => (scale === "log" ? Math.log10(Math.max(0.0001, eq)) : (eq - 1) * 100);
 
   const allVals: number[] = [];
   for (const p of sampled) {

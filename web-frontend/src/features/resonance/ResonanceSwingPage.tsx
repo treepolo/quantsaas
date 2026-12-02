@@ -690,15 +690,15 @@ export function ResonanceSwingPage() {
           weight: Number(wPct.toFixed(1)),
           strategy:
             equityScale === "log"
-              ? Number(Math.max(0.01, pt.equity).toFixed(4))
+              ? Number(Math.max(0.0001, pt.equity).toFixed(4))
               : Number(((pt.equity - 1) * 100).toFixed(2)),
           buyHold:
             equityScale === "log"
-              ? Number(Math.max(0.01, pt.buy_hold_equity).toFixed(4))
+              ? Number(Math.max(0.0001, pt.buy_hold_equity).toFixed(4))
               : Number(((pt.buy_hold_equity - 1) * 100).toFixed(2)),
           levBuyHold:
             equityScale === "log"
-              ? Number(Math.max(0.01, pt.lev_buy_hold_equity ?? pt.buy_hold_equity).toFixed(4))
+              ? Number(Math.max(0.0001, pt.lev_buy_hold_equity ?? pt.buy_hold_equity).toFixed(4))
               : Number((((pt.lev_buy_hold_equity ?? pt.buy_hold_equity) - 1) * 100).toFixed(2))
         };
         comparisons.forEach((c, idx) => {
@@ -706,7 +706,7 @@ export function ResonanceSwingPage() {
           if (val !== undefined) {
             row[`cmp_${c.id}`] =
               equityScale === "log"
-                ? Number(Math.max(0.01, val).toFixed(4))
+                ? Number(Math.max(0.0001, val).toFixed(4))
                 : Number(((val - 1) * 100).toFixed(2));
           }
         });
