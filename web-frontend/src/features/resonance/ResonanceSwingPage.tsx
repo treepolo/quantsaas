@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, BookmarkPlus, ChevronDown, ChevronUp, Compass, Layers, Play, Radar } from "lucide-react";
+import { Award, BookmarkPlus, Compass, Layers, Play, Radar } from "lucide-react";
 import { ModelDepartmentPanel } from "./ModelDepartmentPanel";
 import { StrategyDepartmentPanel } from "./StrategyDepartmentPanel";
 import { StrategyBacktestPage } from "./StrategyBacktestPage";
@@ -25,15 +25,11 @@ import {
   resonanceApi,
   type ResonanceBacktestResponse,
   type ResonanceChartBar,
-  type ResonanceExecutionMode,
-  type ResonanceExitRule,
   type ResonanceParams,
   type ResonancePortfolioStrategy,
   type ResonanceRebalanceMode,
   type ResonanceSavedModel,
   type ResonanceSignalMarker,
-  type ResonanceSlopeFilter,
-  type ResonanceTradeMode,
   type ResonanceTradeRecord
 } from "../../shared/services/resonance";
 import { Button } from "../../shared/ui/Button";
@@ -468,6 +464,11 @@ export function ResonanceSwingPage() {
     queryKey: ["market-chart-sources"],
     queryFn: marketDataApi.chartSources
   });
+  const savedModelsQuery = useQuery({
+    queryKey: ["resonance-models"],
+    queryFn: () => resonanceApi.listModels()
+  });
+  const savedModels = savedModelsQuery.data?.items ?? [];
   const sources = useMemo(
     () => (sourcesQuery.data?.items ?? []).filter((s) => s.bar_count > 65),
     [sourcesQuery.data?.items]
@@ -525,7 +526,6 @@ export function ResonanceSwingPage() {
       // ignore
     }
   }, [params, sourceKey, startDate, endDate]);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBoll, setShowBoll] = useState(true);
   const [equityScale, setEquityScale] = useState<"linear" | "log">("linear");
   const [result, setResult] = useState<ResonanceBacktestResponse | null>(null);
@@ -993,164 +993,44 @@ export function ResonanceSwingPage() {
 
       {activeTab === "model_backtest" && (
       <>
-      {/* 核心條件列 */}
+      {/* 精簡回測控制列：只保留模型選擇、槓桿與動態倉位，不混雜搜尋參數 */}
       <Card>
-        {(params.trade_mode === "adaptive_swing" ||
-          params.trade_mode === "dual_engine" ||
-          params.trade_mode === "tri_core" ||
-          params.trade_mode === "dual_engine_shield" ||
-          params.trade_mode === "universal_shield") && (
-          <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 sm:grid-cols-2 lg:grid-cols-6">
-            <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-200">
-              <span>
-                <strong>波動自適應短波段雙引擎</strong>：低波牛市（快線&gt;中線 &amp; HV&lt;上限）持趨勢；高波震盪自動切 IBS 低點買進、收盤過前高止盈；熊市（慢線下）可選開 <strong>RSI(2) 極端超賣搶反彈</strong>。
-              </span>
-              <button
-                type="button"
-                className="rounded border border-teal-400/40 bg-teal-500/20 px-2 py-0.5 text-[11px] text-teal-100 hover:bg-teal-500/30"
-                onClick={() =>
-                  setParams((prev) => ({
-                    ...prev,
-                    trade_mode: "adaptive_swing",
-                    fast_ma: 5,
-                    mid_ma: 20,
-                    slow_ma: 100,
-                    regime_filter: true,
-                    exit_confirm_bars: 3,
-                    ibs_threshold: 0.15,
-                    vol_period: 20,
-                    calm_vol_cap_pct: 28,
-                    bear_rebound_rsi2: 6,
-                    allow_short: false,
-                    stop_loss_pct: 0,
-                    trailing_stop_pct: 0,
-                    atr_stop_mult: 0,
-                    take_profit_pct: 0
-                  }))
-                }
-              >
-                套用四市場冠軍 (5/20/100, IBS&lt;0.15, 下行波動&lt;28%, 熊RSI2&lt;6)
-              </button>
-            </div>
-            <div>
-              <label className={labelClass}>IBS 低點門檻 (0.05~0.50)</label>
-              <input
-                type="number"
-                min={0.05}
-                max={0.55}
-                step={0.05}
-                className={inputClass}
-                value={params.ibs_threshold ?? 0.3}
-                onChange={(e) => patchParam("ibs_threshold", Math.max(0.05, Math.min(0.55, Number(e.target.value) || 0.3)))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>波動率窗口 (日)</label>
-              <input
-                type="number"
-                min={5}
-                max={60}
-                step={1}
-                className={inputClass}
-                value={params.vol_period ?? 10}
-                onChange={(e) => patchParam("vol_period", Math.max(5, Math.min(60, Number(e.target.value) || 10)))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>低波趨勢上限 (%)</label>
-              <input
-                type="number"
-                min={8}
-                max={60}
-                step={1}
-                className={inputClass}
-                value={params.calm_vol_cap_pct ?? 20}
-                onChange={(e) => patchParam("calm_vol_cap_pct", Math.max(8, Math.min(60, Number(e.target.value) || 20)))}
-              />
-            </div>
-            <div>
-              <label className={labelClass} title="0=關閉熊市交易；建議 5，於慢線下方逢 RSI(2)<5 且 IBS<門檻搶反彈，突破前日高點止盈">
-                熊市搶反彈 RSI2 (0=關)
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={20}
-                step={1}
-                className={inputClass}
-                value={params.bear_rebound_rsi2 ?? 0}
-                onChange={(e) => patchParam("bear_rebound_rsi2", Math.max(0, Math.min(20, Number(e.target.value) || 0)))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>跌破慢線確認根數 (1~5)</label>
-              <input
-                type="number"
-                min={1}
-                max={5}
-                step={1}
-                className={inputClass}
-                value={params.exit_confirm_bars ?? 3}
-                onChange={(e) => patchParam("exit_confirm_bars", Math.max(1, Math.min(5, Number(e.target.value) || 3)))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>慢線牛熊濾網</label>
-              <select
-                className={inputClass}
-                value={params.regime_filter !== false ? "on" : "off"}
-                onChange={(e) => patchParam("regime_filter", e.target.value === "on")}
-              >
-                <option value="on">開啟 (Close &gt; 慢線)</option>
-                <option value="off">關閉</option>
-              </select>
-            </div>
-          </div>
-        )}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="min-w-0 sm:col-span-2">
-            <label className={labelClass}>標的與週期</label>
-            <MarketSourcePicker sources={sources} value={sourceKey} onChange={setSourceKey} fullWidth />
-          </div>
-          <div>
-            <label className={labelClass}>訊號模式</label>
+        <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
+          <div className="md:col-span-5">
+            <label className={labelClass}>切換已保存模型</label>
             <select
               className={inputClass}
-              value={params.trade_mode}
-              onChange={(e) => patchParam("trade_mode", e.target.value as ResonanceTradeMode)}
+              value=""
+              onChange={(e) => {
+                const m = savedModels.find((x) => String(x.id) === e.target.value);
+                if (!m) return;
+                setParams({ ...m.params });
+                runMutation.mutate({ params: { ...m.params } });
+              }}
             >
-              <option value="combined">左右側合一</option>
-              <option value="right_only">純右側順勢</option>
-              <option value="left_only">純左側博弈</option>
-              <option value="universal_shield">普適波動熊盾 (相對高波熊盾+因果VR均值回歸・九市通殺)</option>
-              <option value="tri_core">三核多空雙引擎 (S3/S5・原雙引擎+IBS低點與熊市極端空)</option>
-              <option value="dual_engine">雙引擎正交融合 (原版純50%短波段+50%宏觀200MA)</option>
-              <option value="dual_engine_shield">雙引擎低回撤盾 (實驗・200MA斜率+體制降載)</option>
-              <option value="adaptive_swing">波動自適應短波段 (IBS+波動風控)</option>
+              <option value="">
+                目前：{params.trade_mode} ・ {params.long_leverage ?? 1}x多
+                {params.allow_short ? `/${params.short_leverage ?? 1}x空` : "(純多)"} ・ TV{params.target_vol_pct ?? 0}%（點此切換模型）
+              </option>
+              {savedModels.map((m) => (
+                <option key={m.id} value={String(m.id)}>
+                  {m.name}
+                </option>
+              ))}
             </select>
           </div>
-          <div>
-            <label className={labelClass}>多空方向</label>
-            <select
-              className={inputClass}
-              value={params.allow_short ? "both" : "long"}
-              onChange={(e) => patchParam("allow_short", e.target.value === "both")}
-            >
-              <option value="both">多空雙向 (+1 / -1)</option>
-              <option value="long">只做多 (+1 / 0)</option>
-            </select>
-          </div>
-          <div>
+
+          <div className="md:col-span-3">
             <label className={labelClass}>合成每日槓桿ETF (多 / 空反向)</label>
-            <div className="grid grid-cols-2 gap-1">
+            <div className="grid grid-cols-2 gap-1.5">
               <input
                 type="number"
                 min={1}
                 max={10}
                 step={0.5}
                 className={inputClass}
-                title="做多槓桿倍數（1=原標的）"
-                value={params.long_leverage}
+                title="做多合成槓桿倍數（1=原標的）"
+                value={params.long_leverage ?? 1}
                 onChange={(e) => patchParam("long_leverage", Math.max(1, Number(e.target.value) || 1))}
               />
               <input
@@ -1159,30 +1039,25 @@ export function ResonanceSwingPage() {
                 max={10}
                 step={0.5}
                 className={inputClass}
-                title="做空反向ETF倍數（1=原標的）"
-                value={params.short_leverage}
-                disabled={!params.allow_short}
+                title="做空反向合成槓桿倍數（1=原標的）"
+                value={params.short_leverage ?? 1}
                 onChange={(e) => patchParam("short_leverage", Math.max(1, Number(e.target.value) || 1))}
               />
             </div>
           </div>
-          <div>
-            <label
-              className={labelClass}
-              title="0=固定100%滿倉；填例如 28 或 35 會依前日 HV20 算出隔日開盤應有 ETF 倉位比例 w=目標波動/(槓桿×HV20)，剩餘留現金"
-            >
-              動態倉位目標波動% / 緩衝帶%
-            </label>
-            <div className="grid grid-cols-2 gap-1">
+
+          <div className="md:col-span-3">
+            <label className={labelClass}>動態倉位目標波動% / 緩衝帶%</label>
+            <div className="grid grid-cols-2 gap-1.5">
               <input
                 type="number"
                 min={0}
-                max={120}
-                step={1}
+                max={300}
+                step={5}
                 className={inputClass}
-                title="目標組合年化波動率%（0=關閉、固定100%滿倉；建議 28~35）"
+                title="目標年化波動率%（0=關閉動態控倉、固定100%滿倉）"
                 value={params.target_vol_pct ?? 0}
-                onChange={(e) => patchParam("target_vol_pct", Math.max(0, Math.min(120, Number(e.target.value) || 0)))}
+                onChange={(e) => patchParam("target_vol_pct", Math.max(0, Number(e.target.value) || 0))}
               />
               <input
                 type="number"
@@ -1190,420 +1065,20 @@ export function ResonanceSwingPage() {
                 max={50}
                 step={1}
                 className={inputClass}
-                title="換倉緩衝帶%（差異大於此值才於隔日開盤調倉，建議 15%）"
+                title="調倉緩衝帶%（倉位變化小於此值不調倉，減少磨損）"
                 value={params.rebalance_deadband_pct ?? 15}
-                disabled={!(params.target_vol_pct && params.target_vol_pct > 0)}
-                onChange={(e) => patchParam("rebalance_deadband_pct", Math.max(0, Math.min(50, Number(e.target.value) || 0)))}
+                onChange={(e) => patchParam("rebalance_deadband_pct", Math.max(0, Number(e.target.value) || 0))}
               />
             </div>
           </div>
-          <div>
-            <label className={labelClass}>固定停損 % (0=關閉)</label>
-            <input
-              type="number"
-              min={0}
-              max={90}
-              step={0.5}
-              className={inputClass}
-              value={params.stop_loss_pct}
-              onChange={(e) => patchParam("stop_loss_pct", Math.max(0, Number(e.target.value)))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>固定停利 % (0=關閉)</label>
-            <input
-              type="number"
-              min={0}
-              step={1}
-              className={inputClass}
-              value={params.take_profit_pct}
-              onChange={(e) => patchParam("take_profit_pct", Math.max(0, Number(e.target.value)))}
-            />
-          </div>
-        </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-3 lg:grid-cols-6">
-          <div>
-            <label className={labelClass}>牛熊大趨勢濾網</label>
-            <select
-              className={inputClass}
-              value={params.regime_filter ? "on" : "off"}
-              onChange={(e) => patchParam("regime_filter", e.target.value === "on")}
-            >
-              <option value="on">開啟（站上慢線才做多）</option>
-              <option value="off">關閉（不限牛熊）</option>
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>出場確認根數 (1–5)</label>
-            <input
-              type="number"
-              min={1}
-              max={5}
-              className={inputClass}
-              value={params.exit_confirm_bars ?? 2}
-              onChange={(e) => patchParam("exit_confirm_bars", Math.min(5, Math.max(1, Number(e.target.value) || 1)))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>均線斜率濾網</label>
-            <select
-              className={inputClass}
-              value={params.slope_filter || "none"}
-              onChange={(e) => patchParam("slope_filter", e.target.value as ResonanceSlopeFilter)}
-            >
-              <option value="none">不限斜率</option>
-              <option value="fast">快線斜率轉向</option>
-              <option value="mid">中線斜率轉向</option>
-              <option value="slow">慢線斜率轉向</option>
-              <option value="fast_slow">快＋慢雙線轉向</option>
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>斜率回看根數</label>
-            <input
-              type="number"
-              min={1}
-              max={30}
-              className={inputClass}
-              value={params.slope_lookback ?? 3}
-              onChange={(e) => patchParam("slope_lookback", Math.max(1, Number(e.target.value) || 3))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>做多賣出條件（平多轉空手）</label>
-            <select
-              className={inputClass}
-              value={params.long_exit_rule || "close_slow"}
-              onChange={(e) => patchParam("long_exit_rule", e.target.value as ResonanceExitRule)}
-            >
-              <option value="fast_mid">快線下穿中線</option>
-              <option value="fast_slow">快線跌破慢線</option>
-              <option value="mid_slow">中線下穿慢線（如 10 破 20）</option>
-              <option value="close_slow">收盤跌破慢線</option>
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>做空回補條件（平空轉空手）</label>
-            <select
-              className={inputClass}
-              value={params.short_cover_rule || "close_slow"}
-              onChange={(e) => patchParam("short_cover_rule", e.target.value as ResonanceExitRule)}
-            >
-              <option value="fast_mid">快線上穿中線</option>
-              <option value="fast_slow">快線站上慢線</option>
-              <option value="mid_slow">中線上穿慢線（如 10 穿 20）</option>
-              <option value="close_slow">收盤站上慢線</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-4 lg:grid-cols-6">
-          <div>
-            <label className={labelClass}>左側共鳴門檻 (1–12)</label>
-            <input
-              type="number"
-              min={1}
-              max={12}
-              className={inputClass}
-              value={params.left_min_score}
-              onChange={(e) => patchParam("left_min_score", Math.min(12, Math.max(1, Number(e.target.value))))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>右側共鳴門檻 (1–12)</label>
-            <input
-              type="number"
-              min={1}
-              max={12}
-              className={inputClass}
-              value={params.right_min_score}
-              onChange={(e) => patchParam("right_min_score", Math.min(12, Math.max(1, Number(e.target.value))))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>移動停損 % (0=關閉)</label>
-            <input
-              type="number"
-              min={0}
-              max={90}
-              step={0.5}
-              className={inputClass}
-              value={params.trailing_stop_pct}
-              onChange={(e) => patchParam("trailing_stop_pct", Math.max(0, Number(e.target.value)))}
-            />
-          </div>
-          <div>
-            <label className={labelClass}>ATR 停損倍數 (0=關閉)</label>
-            <input
-              type="number"
-              min={0}
-              max={20}
-              step={0.5}
-              className={inputClass}
-              value={params.atr_stop_mult}
-              onChange={(e) => patchParam("atr_stop_mult", Math.max(0, Number(e.target.value)))}
-            />
-          </div>
-          <div className="flex items-end">
-            <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={showBoll}
-                onChange={(e) => setShowBoll(e.target.checked)}
-                className="accent-teal-400"
-              />
-              顯示布林上下軌
+          <div className="md:col-span-1 flex items-center justify-end pb-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap">
+              <input type="checkbox" checked={showBoll} onChange={(e) => setShowBoll(e.target.checked)} />
+              布林軌
             </label>
           </div>
-          <div className="flex items-end justify-end">
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={showAdvanced ? ChevronUp : ChevronDown}
-              onClick={() => setShowAdvanced((v) => !v)}
-            >
-              {showAdvanced ? "收起指標參數" : "展開指標參數"}
-            </Button>
-          </div>
         </div>
-
-        {showAdvanced && (
-          <div className="mt-3 space-y-3 border-t border-white/[0.06] pt-3">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-              {(
-                [
-                  ["weight_ma", "MA 權重"],
-                  ["weight_rsi", "RSI 權重"],
-                  ["weight_macd", "MACD 權重"],
-                  ["weight_kdj", "KDJ 權重"],
-                  ["weight_boll", "BOLL 權重"],
-                  ["weight_divergence", "頂底背離權重"]
-                ] as const
-              ).map(([key, title]) => (
-                <div key={key}>
-                  <label className={labelClass}>{title} (0=關)</label>
-                  <select
-                    className={inputClass}
-                    value={String(params[key])}
-                    onChange={(e) => patchParam(key, Number(e.target.value))}
-                  >
-                    <option value="0">0（關閉）</option>
-                    <option value="1">1（標準）</option>
-                    <option value="2">2（加權）</option>
-                  </select>
-                </div>
-              ))}
-              <div>
-                <label className={labelClass}>背離回望根數</label>
-                <input
-                  type="number"
-                  min={5}
-                  max={120}
-                  className={inputClass}
-                  value={params.divergence_lookback}
-                  onChange={(e) => patchParam("divergence_lookback", Math.max(5, Number(e.target.value)))}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>成交時點 / 冷卻</label>
-                <div className="grid grid-cols-2 gap-1">
-                  <select
-                    className={inputClass}
-                    value={params.execution_mode}
-                    onChange={(e) => patchParam("execution_mode", e.target.value as ResonanceExecutionMode)}
-                  >
-                    <option value="next_open">隔根開</option>
-                    <option value="same_close">當根收</option>
-                  </select>
-                  <input
-                    type="number"
-                    min={0}
-                    className={inputClass}
-                    title="左側冷卻根數"
-                    value={params.left_cooldown_bars}
-                    onChange={(e) => patchParam("left_cooldown_bars", Math.max(0, Number(e.target.value)))}
-                  />
-                </div>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              <div>
-                <label className={labelClass}>快/中/慢 EMA</label>
-              <div className="grid grid-cols-3 gap-1">
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.fast_ma}
-                  onChange={(e) => patchParam("fast_ma", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.mid_ma}
-                  onChange={(e) => patchParam("mid_ma", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.slow_ma}
-                  onChange={(e) => patchParam("slow_ma", Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>RSI 週期 / 超賣 / 超買</label>
-              <div className="grid grid-cols-3 gap-1">
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.rsi_period}
-                  onChange={(e) => patchParam("rsi_period", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.rsi_oversold}
-                  onChange={(e) => patchParam("rsi_oversold", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.rsi_overbought}
-                  onChange={(e) => patchParam("rsi_overbought", Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>MACD 快/慢/訊號</label>
-              <div className="grid grid-cols-3 gap-1">
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.macd_fast}
-                  onChange={(e) => patchParam("macd_fast", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.macd_slow}
-                  onChange={(e) => patchParam("macd_slow", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.macd_signal}
-                  onChange={(e) => patchParam("macd_signal", Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>KDJ 週期 / 低 / 高</label>
-              <div className="grid grid-cols-3 gap-1">
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.kdj_period}
-                  onChange={(e) => patchParam("kdj_period", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.kdj_low}
-                  onChange={(e) => patchParam("kdj_low", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.kdj_high}
-                  onChange={(e) => patchParam("kdj_high", Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>BOLL 週期 / 倍數</label>
-              <div className="grid grid-cols-2 gap-1">
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={params.boll_period}
-                  onChange={(e) => patchParam("boll_period", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  step={0.1}
-                  className={inputClass}
-                  value={params.boll_std_dev}
-                  onChange={(e) => patchParam("boll_std_dev", Number(e.target.value))}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>乖離門檻 % / 手續費率</label>
-              <div className="grid grid-cols-2 gap-1">
-                <input
-                  type="number"
-                  step={0.5}
-                  className={inputClass}
-                  value={params.bias_threshold_pct}
-                  onChange={(e) => patchParam("bias_threshold_pct", Number(e.target.value))}
-                />
-                <input
-                  type="number"
-                  step={0.0005}
-                  className={inputClass}
-                  title="單邊手續費率（如 0.0005 = 0.05%）"
-                  value={params.fee_rate}
-                  onChange={(e) => patchParam("fee_rate", Math.max(0, Number(e.target.value)))}
-                />
-              </div>
-            </div>
-            <div>
-              <label
-                className={labelClass}
-                title="滑價率：單邊買賣價差+開盤滑價（如 0.0005=0.05%）；ETF年化費用%：管理費+融資成本（實務約 1x:0.1%, 2x:3%, 3x:5.5%）"
-              >
-                單邊滑價率 / ETF年化費用%
-              </label>
-              <div className="grid grid-cols-2 gap-1">
-                <input
-                  type="number"
-                  min={0}
-                  max={0.05}
-                  step={0.0001}
-                  className={inputClass}
-                  title="單邊買賣價差與開盤滑價（美股流動性ETF約 0.0003~0.0005）"
-                  value={params.slippage_rate}
-                  onChange={(e) => patchParam("slippage_rate", Math.max(0, Number(e.target.value)))}
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={30}
-                  step={0.5}
-                  className={inputClass}
-                  title="ETF 每日扣減的年化總費用率%（含管理費+融資息差，如 2x≈3%、3x≈5.5%）"
-                  value={params.annual_drag_pct ?? 0}
-                  onChange={(e) => patchParam("annual_drag_pct", Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
-                />
-                <input
-                  type="number"
-                  min={0}
-                  max={20}
-                  step={0.2}
-                  className={inputClass}
-                  title="還原年化股息率%（價格指數用，如台股≈4.2%、標普≈2.0%、那指≈0.8%；槓桿ETF自動享 L×股息）"
-                  placeholder="股息%"
-                  value={params.dividend_yield_pct ?? 0}
-                  onChange={(e) =>
-                    patchParam("dividend_yield_pct", Math.max(0, Math.min(20, Number(e.target.value) || 0)))
-                  }
-                />
-              </div>
-            </div>
-            </div>
-          </div>
-        )}
 
         {runMutation.error && (
           <div className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
