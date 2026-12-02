@@ -185,6 +185,7 @@ export function StrategyBacktestPage({
   const [modelAllocPower, setModelAllocPower] = useState(2.0);
   const [modelAllocEvery, setModelAllocEvery] = useState(5);
   const [selectedBulkModelId, setSelectedBulkModelId] = useState<string>("");
+  const [loadedStrategyName, setLoadedStrategyName] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
   const [result, setResult] = useState<ResonancePortfolioBacktestResponse | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -305,6 +306,8 @@ export function StrategyBacktestPage({
       if (initialStrategy.config.model_alloc_lookback) setModelAllocLookback(initialStrategy.config.model_alloc_lookback);
       if (initialStrategy.config.model_alloc_power) setModelAllocPower(initialStrategy.config.model_alloc_power);
       if (initialStrategy.config.model_alloc_every) setModelAllocEvery(initialStrategy.config.model_alloc_every);
+      setSelectedBulkModelId("");
+      setLoadedStrategyName(initialStrategy.name || "");
       runMut.mutate(initialStrategy.config);
     }
   }, [initialStrategy]);
@@ -342,13 +345,20 @@ export function StrategyBacktestPage({
     }
   }, [initialDispatchMode]);
 
-  // Initialize default standard 4 legs once when empty
+  // Initialize default standard 4 legs once when empty (NEVER overwrite incoming initialStrategy/initialModel)
   useEffect(() => {
-    if (legs.length === 0 && availableSources.length > 0 && savedModels.length > 0) {
+    if (
+      legs.length === 0 &&
+      !initialStrategy &&
+      !initialModel &&
+      !initialDispatchMode &&
+      availableSources.length > 0 &&
+      savedModels.length > 0
+    ) {
       setLegs(buildStandard4Legs(savedModels[0]));
       setSelectedBulkModelId(String(savedModels[0].id));
     }
-  }, [availableSources.length, savedModels.length]);
+  }, [availableSources.length, savedModels.length, initialStrategy, initialModel, initialDispatchMode]);
 
   const handleRun = () => {
     if (legs.length === 0) return;
@@ -391,6 +401,11 @@ export function StrategyBacktestPage({
               >
                 {isStandard4 ? "標準四市基準 (EWT+QQQ+SPY+^SOX)" : `自訂成分 (${legs.length} 檔)`}
               </span>
+              {loadedStrategyName && (
+                <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200">
+                  目前載入：{loadedStrategyName}
+                </span>
+              )}
             </CardTitle>
             <CardDescription>
               上方日期篩選器可隨時切換訓練集 / 測驗集 / 2008 / 2022 / 全區間；系統會自動向前預載暖機 K 棒。
