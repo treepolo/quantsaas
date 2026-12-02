@@ -242,6 +242,12 @@ export function StrategyDepartmentPanel({
                       調度方法：<strong className="text-slate-200">{st.dispatch_method || rebalanceLabels[st.rebalance_mode] || st.rebalance_mode}</strong>
                       {" ・ "}
                       {st.leg_count} 檔標的 ・ 費率 {((st.config?.rebalance_fee_rate ?? 0) * 100).toFixed(2)}%
+                      {st.config?.idle_cash_mode && st.config.idle_cash_mode !== "cash" && (
+                        <span className="ml-1.5 inline-flex items-center rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+                          閒置轉避險: {(st.config.safe_haven_symbols ?? []).join("/")} SMA{st.config.safe_haven_trend_ma ?? 150} (
+                          {st.config.idle_cash_mode === "safe_haven_top1" ? `Top1/${st.config.safe_haven_mom_days ?? 63}d` : "等權"})
+                        </span>
+                      )}
                     </div>
                     {st.notes && <CardDescription className="mb-2.5 text-[11px]">{st.notes}</CardDescription>}
 

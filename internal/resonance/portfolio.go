@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,10 @@ const (
 	RebalanceYearly    = "yearly"
 	RebalanceMomentum  = "momentum" // monthly risk-adjusted momentum tilt (63d/126d Sharpe rank)
 	RebalanceInvVol    = "inv_vol"  // monthly 60d inverse-volatility risk parity
+
+	IdleCashModeCash          = "cash"            // 閒置現金留現金 (0% 報酬)
+	IdleCashModeSafeHavenTop1 = "safe_haven_top1" // 閒置現金轉最強趨勢避險 (Top1 Close>SMA)
+	IdleCashModeSafeHavenEW   = "safe_haven_ew"   // 閒置現金轉趨勢避險等權 (All Close>SMA)
 )
 
 type PortfolioLegSpec struct {
@@ -27,9 +32,13 @@ type PortfolioLegSpec struct {
 
 type PortfolioConfig struct {
 	Legs             []PortfolioLegSpec `json:"legs"`
-	RebalanceMode    string             `json:"rebalance_mode"`     // "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol"
-	RebalanceFeeRate float64            `json:"rebalance_fee_rate"` // e.g. 0.0007 (US) or 0.0014 (TW)
+	RebalanceMode    string             `json:"rebalance_mode"`               // "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol"
+	RebalanceFeeRate float64            `json:"rebalance_fee_rate"`           // e.g. 0.0007 (US) or 0.0014 (TW)
 	EvalStartMs      int64              `json:"eval_start_ms,omitempty"`
+	IdleCashMode     string             `json:"idle_cash_mode,omitempty"`     // "" | "cash" | "safe_haven_top1" | "safe_haven_ew"
+	SafeHavenSymbols []string           `json:"safe_haven_symbols,omitempty"` // e.g. ["GLD", "TLT"]
+	SafeHavenTrendMA int                `json:"safe_haven_trend_ma,omitempty"`// default 150 (Close > SMA(N); 0 = no trend filter)
+	SafeHavenMomDays int                `json:"safe_haven_mom_days,omitempty"`// default 63 (momentum lookback for Top1)
 }
 
 type PortfolioEquityPoint struct {
@@ -39,6 +48,8 @@ type PortfolioEquityPoint struct {
 	LevBuyHoldEquity float64 `json:"lev_buy_hold_equity,omitempty"`
 	DrawdownPct      float64 `json:"drawdown_pct"`
 	InvestedPct      float64 `json:"invested_pct"`
+	SafeHavenPct     float64 `json:"safe_haven_pct,omitempty"`
+	SafeHavenActive  string  `json:"safe_haven_active,omitempty"`
 }
 
 type PortfolioLegResult struct {
@@ -79,8 +90,10 @@ type PortfolioSummary struct {
 	WinYears              int     `json:"win_years"`
 	TotalYears            int     `json:"total_years"`
 	YearlyWinRatePct      float64 `json:"yearly_win_rate_pct"`
-	WorstYearAlphaPct     float64 `json:"worst_year_alpha_pct"`
-	StartTimeMs           int64   `json:"start_time_ms"`
+	WorstYearAlphaPct       float64 `json:"worst_year_alpha_pct"`
+	SafeHavenAvgPct         float64 `json:"safe_haven_avg_pct,omitempty"`
+	SafeHavenDaysPct        float64 `json:"safe_haven_days_pct,omitempty"`
+	StartTimeMs             int64   `json:"start_time_ms"`
 	EndTimeMs             int64   `json:"end_time_ms"`
 	TradingDays           int     `json:"trading_days"`
 }
@@ -105,6 +118,66 @@ type PortfolioBacktestResult struct {
 // on their common overlapping date range (forward-filling regional market holidays),
 // and simulates an equal- or custom-weighted multi-asset portfolio with optional periodic rebalancing.
 func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBacktestResult, error) {
+	return RunPortfolioBacktestWithSafeHavens(legBars, nil, cfg)
+}
+
+type safeHavenDayState struct {
+	on  bool
+	ret float64
+	mom float64
+}
+
+func buildSafeHavenDailySignals(safeHavenBars map[string][]Bar, symbols []string, trendMA, momDays int) map[string]map[string]safeHavenDayState {
+	out := make(map[string]map[string]safeHavenDayState, len(symbols))
+	if len(safeHavenBars) == 0 || len(symbols) == 0 {
+		return out
+	}
+	if momDays <= 0 {
+		momDays = 63
+	}
+	for _, rawSym := range symbols {
+		sym := strings.TrimSpace(rawSym)
+		if sym == "" {
+			continue
+		}
+		bars := safeHavenBars[sym]
+		if len(bars) < 2 {
+			continue
+		}
+		var ma []float64
+		if trendMA > 0 {
+			ma = computeSMA(bars, trendMA)
+		}
+		m := make(map[string]safeHavenDayState, len(bars))
+		for i := 1; i < len(bars); i++ {
+			if bars[i-1].Close <= 0 || bars[i].Close <= 0 {
+				continue
+			}
+			// Strictly causal: signal & momentum for day i are computed solely from bar i-1 CLOSE.
+			on := true
+			if trendMA > 0 {
+				on = (i-1 >= trendMA-1) && ma[i-1] > 0 && bars[i-1].Close > ma[i-1]
+			}
+			mom := 0.0
+			baseIdx := i - 1 - momDays
+			if baseIdx < 0 {
+				baseIdx = 0
+			}
+			if bars[baseIdx].Close > 0 {
+				mom = bars[i-1].Close/bars[baseIdx].Close - 1.0
+			}
+			ret := bars[i].Close/bars[i-1].Close - 1.0
+			d := time.UnixMilli(bars[i].TimeMs).UTC().Format("2006-01-02")
+			m[d] = safeHavenDayState{on: on, ret: ret, mom: mom}
+		}
+		out[sym] = m
+	}
+	return out
+}
+
+// RunPortfolioBacktestWithSafeHavens extends RunPortfolioBacktest with optional strictly-causal
+// idle-cash deployment into 1x trend-filtered safe-haven assets (e.g., GLD / TLT above SMA150).
+func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig) (PortfolioBacktestResult, error) {
 	nLegs := len(cfg.Legs)
 	if nLegs == 0 || len(legBars) != nLegs {
 		return PortfolioBacktestResult{}, fmt.Errorf("組合標的數量與行情資料不符")
@@ -323,6 +396,24 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 		lbhAlloc[k] = weights[k]
 	}
 
+	// Optional idle-cash safe-haven deployment (strictly causal: uses prior-bar leg weight & prior-bar safe-haven trend/mom)
+	idleMode := strings.TrimSpace(cfg.IdleCashMode)
+	useSafeHaven := (idleMode == IdleCashModeSafeHavenTop1 || idleMode == IdleCashModeSafeHavenEW) && len(safeHavenBars) > 0 && len(cfg.SafeHavenSymbols) > 0
+	var shSignals map[string]map[string]safeHavenDayState
+	if useSafeHaven {
+		trendMA := cfg.SafeHavenTrendMA
+		if trendMA < 0 {
+			trendMA = 0
+		} else if trendMA == 0 {
+			trendMA = 150
+		}
+		momDays := cfg.SafeHavenMomDays
+		if momDays <= 0 {
+			momDays = 63
+		}
+		shSignals = buildSafeHavenDailySignals(safeHavenBars, cfg.SafeHavenSymbols, trendMA, momDays)
+	}
+
 	curve := make([]PortfolioEquityPoint, len(days))
 	rebalOnDay := make([]bool, len(days))
 	peak, maxDD := 1.0, 0.0
@@ -330,15 +421,60 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 	lbhPeak, lbhMaxDD := 1.0, 0.0
 	rebalCount := 0
 	lastPeriod := ""
+	prevSHActive := ""
+	prevSHPct := 0.0
 
 	for i, d := range days {
+		// Determine today's causal safe-haven return & active label (strictly from bar i-1 close)
+		shRet := 0.0
+		shActive := ""
+		if useSafeHaven && i > 0 {
+			if idleMode == IdleCashModeSafeHavenTop1 {
+				bestMom := -1e18
+				found := false
+				for _, sym := range cfg.SafeHavenSymbols {
+					sym = strings.TrimSpace(sym)
+					if sm, ok := shSignals[sym]; ok {
+						if st, ok2 := sm[d]; ok2 && st.on {
+							if !found || st.mom > bestMom {
+								bestMom = st.mom
+								shRet = st.ret
+								shActive = sym
+								found = true
+							}
+						}
+					}
+				}
+			} else if idleMode == IdleCashModeSafeHavenEW {
+				sumR := 0.0
+				cnt := 0
+				names := make([]string, 0, len(cfg.SafeHavenSymbols))
+				for _, sym := range cfg.SafeHavenSymbols {
+					sym = strings.TrimSpace(sym)
+					if sm, ok := shSignals[sym]; ok {
+						if st, ok2 := sm[d]; ok2 && st.on {
+							sumR += st.ret
+							cnt++
+							names = append(names, sym)
+						}
+					}
+				}
+				if cnt > 0 {
+					shRet = sumR / float64(cnt)
+					shActive = strings.Join(names, "+")
+				}
+			}
+		}
+
+		// Capture prior day's leg invested weight (causal entering day i)
+		priorWt := make([]float64, nLegs)
+		copy(priorWt, lastWt)
+
 		total := 0.0
 		bhTotal := 0.0
 		lbhTotal := 0.0
+		daySafeAllocSum := 0.0
 		for k := 0; k < nLegs; k++ {
-			if wv, ok := wtMaps[k][d]; ok {
-				lastWt[k] = wv
-			}
 			if px, ok := eqMaps[k][d]; ok && px > 0 {
 				bhPx := bhMaps[k][d]
 				lbhPx := lbhMaps[k][d]
@@ -348,9 +484,21 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 					prevLBH[k] = lbhPx
 					inited[k] = true
 				} else {
+					legFactor := 1.0
 					if prevEq[k] > 0 {
-						alloc[k] *= px / prevEq[k]
+						legFactor = px / prevEq[k]
 					}
+					if useSafeHaven && shActive != "" {
+						idleK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
+						if idleK > 0 {
+							legFactor += idleK * shRet
+							daySafeAllocSum += alloc[k] * idleK
+						}
+					}
+					if legFactor < 0.0001 {
+						legFactor = 0.0001
+					}
+					alloc[k] *= legFactor
 					if prevBH[k] > 0 && bhPx > 0 {
 						bhAlloc[k] *= bhPx / prevBH[k]
 					}
@@ -361,11 +509,45 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 					prevBH[k] = bhPx
 					prevLBH[k] = lbhPx
 				}
+			} else if useSafeHaven && shActive != "" && inited[k] {
+				// Market holiday on stock leg k, US safe haven still trades
+				idleK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
+				if idleK > 0 {
+					legFactor := math.Max(0.0001, 1.0+idleK*shRet)
+					daySafeAllocSum += alloc[k] * idleK
+					alloc[k] *= legFactor
+				}
+			}
+			if wv, ok := wtMaps[k][d]; ok {
+				lastWt[k] = wv
 			}
 			total += alloc[k]
 			bhTotal += bhAlloc[k]
 			lbhTotal += lbhAlloc[k]
 		}
+
+		// Deduct safe-haven switching fee when safe-haven asset or weight changes materially
+		curSHPct := 0.0
+		if useSafeHaven && shActive != "" && total > 0 {
+			curSHPct = math.Min(100.0, math.Max(0.0, (daySafeAllocSum/total)*100.0))
+		}
+		if useSafeHaven && i > 0 && cfg.RebalanceFeeRate > 0 {
+			shTurn := 0.0
+			if shActive != prevSHActive {
+				shTurn = (prevSHPct + curSHPct) / 100.0
+			} else if math.Abs(curSHPct-prevSHPct) >= 5.0 {
+				shTurn = math.Abs(curSHPct-prevSHPct) / 100.0
+			}
+			if shTurn > 0 && total > 0 {
+				feeMult := math.Max(0.0001, 1.0-shTurn*cfg.RebalanceFeeRate)
+				for k := 0; k < nLegs; k++ {
+					alloc[k] *= feeMult
+				}
+				total *= feeMult
+			}
+		}
+		prevSHActive = shActive
+		prevSHPct = curSHPct
 
 		if mode != RebalanceNone {
 			pk := periodKey(d)
@@ -432,6 +614,8 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 			LevBuyHoldEquity: round4(lbhTotal),
 			DrawdownPct:      round2(dd),
 			InvestedPct:      round2(invested),
+			SafeHavenPct:     round2(curSHPct),
+			SafeHavenActive:  shActive,
 		}
 	}
 
@@ -504,6 +688,8 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 					LevBuyHoldEquity: round4(lbh),
 					DrawdownPct:      round2(dd),
 					InvestedPct:      src.InvestedPct,
+					SafeHavenPct:     src.SafeHavenPct,
+					SafeHavenActive:  src.SafeHavenActive,
 				}
 			}
 			curve = sliced
@@ -580,12 +766,24 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 		yearlyWinRatePct = float64(winYears) * 100.0 / float64(totalYears)
 	}
 
-	// Compute portfolio Max Underwater Duration
+	// Compute portfolio Max Underwater Duration & safe-haven utilization stats
 	pTimes := make([]int64, len(curve))
 	pEqs := make([]float64, len(curve))
+	shPctSum := 0.0
+	shActiveDays := 0
 	for i, pt := range curve {
 		pTimes[i] = pt.TimeMs
 		pEqs[i] = pt.Equity
+		shPctSum += pt.SafeHavenPct
+		if pt.SafeHavenPct > 0.1 {
+			shActiveDays++
+		}
+	}
+	shAvgPct := 0.0
+	shDaysPct := 0.0
+	if len(curve) > 0 {
+		shAvgPct = shPctSum / float64(len(curve))
+		shDaysPct = float64(shActiveDays) * 100.0 / float64(len(curve))
 	}
 	uwBars, uwDays, uwStart, uwEnd, uwOngoing := computeMaxUnderwater(pTimes, pEqs)
 
@@ -638,6 +836,8 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 			TotalYears:              totalYears,
 			YearlyWinRatePct:        round2(yearlyWinRatePct),
 			WorstYearAlphaPct:       round2(worstYearAlpha),
+			SafeHavenAvgPct:         round2(shAvgPct),
+			SafeHavenDaysPct:        round2(shDaysPct),
 			StartTimeMs:             startMs,
 			EndTimeMs:               endMs,
 			TradingDays:             len(curve),

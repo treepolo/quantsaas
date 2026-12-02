@@ -27,6 +27,7 @@ const modeLabelMap: Record<string, string> = {
   left_only: "純左側",
   adaptive_swing: "波動自適應",
   dual_engine: "原版雙引擎(50/50)",
+  dual_engine_v2: "雙引擎V2(牛加熊空)",
   tri_core: "三核多空(S3/S5)",
   dual_engine_shield: "低回撤盾(實驗)",
   universal_shield: "普適波動熊盾"

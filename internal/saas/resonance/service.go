@@ -1240,7 +1240,51 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 		}
 	}
 
-	res, err := resengine.RunPortfolioBacktest(legBars, req.Config)
+	var safeHavenBars map[string][]resengine.Bar
+	idleMode := strings.TrimSpace(req.Config.IdleCashMode)
+	if (idleMode == resengine.IdleCashModeSafeHavenTop1 || idleMode == resengine.IdleCashModeSafeHavenEW) && len(req.Config.SafeHavenSymbols) > 0 {
+		safeHavenBars = make(map[string][]resengine.Bar, len(req.Config.SafeHavenSymbols))
+		for _, rawSym := range req.Config.SafeHavenSymbols {
+			sym := strings.TrimSpace(rawSym)
+			if sym == "" {
+				continue
+			}
+			instKey := sym
+			var inst saasstore.ResearchInstrument
+			if err := s.db.WithContext(ctx).
+				Where("id = ? OR symbol = ?", sym, sym).
+				First(&inst).Error; err == nil && inst.ID != "" {
+				instKey = inst.ID
+			}
+			rawSH, err := s.marketData.MarketChartBars(
+				ctx,
+				userID,
+				instKey,
+				0,
+				"1d",
+				fetchStartMs,
+				endMs,
+				50000,
+			)
+			if err != nil || len(rawSH) < 20 {
+				return nil, fmt.Errorf("讀取避險標的 %s 行情失敗（請確認行情資料已入庫）: %v", sym, err)
+			}
+			shBars := make([]resengine.Bar, len(rawSH))
+			for j, b := range rawSH {
+				shBars[j] = resengine.Bar{
+					TimeMs: b.OpenTime,
+					Open:   b.Open,
+					High:   b.High,
+					Low:    b.Low,
+					Close:  b.Close,
+					Volume: b.Volume,
+				}
+			}
+			safeHavenBars[sym] = shBars
+		}
+	}
+
+	res, err := resengine.RunPortfolioBacktestWithSafeHavens(legBars, safeHavenBars, req.Config)
 	if err != nil {
 		return nil, err
 	}

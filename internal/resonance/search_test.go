@@ -501,6 +501,41 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 		t.Fatalf("expected dual_engine equity len %d, got %d", len(bars), len(dualRes.Equity))
 	}
 
+	// Verify ModeDualEngineV2 (V9: Dual-Engine + Bull-Only Dip Boost + Bear Overheat Short)
+	pDualV2 := pDual
+	pDualV2.TradeMode = ModeDualEngineV2
+	pDualV2.AllowShort = true
+	dualV2Res, err := RunBacktest(bars, pDualV2)
+	if err != nil {
+		t.Fatalf("RunBacktest dual_engine_v2 failed: %v", err)
+	}
+	if len(dualV2Res.Equity) != len(bars) {
+		t.Fatalf("expected dual_engine_v2 equity len %d, got %d", len(bars), len(dualV2Res.Equity))
+	}
+
+	// Verify Portfolio Idle-Cash Safe-Haven Deployment (Top1 + EW)
+	portSHCfg := portCfg
+	portSHCfg.IdleCashMode = IdleCashModeSafeHavenTop1
+	portSHCfg.SafeHavenSymbols = []string{"GLD", "TLT"}
+	portSHCfg.SafeHavenTrendMA = 50
+	portSHCfg.SafeHavenMomDays = 30
+	shMap := map[string][]Bar{
+		"GLD": bars,
+		"TLT": barsB,
+	}
+	portSHRes, err := RunPortfolioBacktestWithSafeHavens([][]Bar{bars, barsB}, shMap, portSHCfg)
+	if err != nil {
+		t.Fatalf("RunPortfolioBacktestWithSafeHavens(top1) failed: %v", err)
+	}
+	if len(portSHRes.Equity) != len(portRes.Equity) {
+		t.Fatalf("expected safe-haven portfolio equity len %d, got %d", len(portRes.Equity), len(portSHRes.Equity))
+	}
+	portSHEW := portSHCfg
+	portSHEW.IdleCashMode = IdleCashModeSafeHavenEW
+	if _, err := RunPortfolioBacktestWithSafeHavens([][]Bar{bars, barsB}, shMap, portSHEW); err != nil {
+		t.Fatalf("RunPortfolioBacktestWithSafeHavens(ew) failed: %v", err)
+	}
+
 	// Verify ModeTriCore (S3/S5 Non-Destructive Tri-Core Dual-Engine)
 	pTri := pDual
 	pTri.TradeMode = ModeTriCore

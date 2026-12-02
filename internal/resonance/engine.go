@@ -11,6 +11,7 @@ const (
 	ModeCombined      = "combined"
 	ModeAdaptiveSwing   = "adaptive_swing"
 	ModeDualEngine       = "dual_engine"
+	ModeDualEngineV2     = "dual_engine_v2"
 	ModeTriCore          = "tri_core"
 	ModeDualEngineShield = "dual_engine_shield"
 	ModeUniversalShield  = "universal_shield"
@@ -310,11 +311,11 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeTriCore, ModeDualEngineShield, ModeUniversalShield:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
 	}
-	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield {
+	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield {
 		if p.IBSThreshold <= 0 {
 			p.IBSThreshold = 0.30
 		}
@@ -535,6 +536,8 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 	)
 	if params.TradeMode == ModeDualEngine {
 		summary, equity, trades, signals = simulateDualEngine(bars, ind, params)
+	} else if params.TradeMode == ModeDualEngineV2 {
+		summary, equity, trades, signals = simulateDualEngineV2(bars, ind, params)
 	} else if params.TradeMode == ModeTriCore || params.TradeMode == ModeDualEngineShield {
 		summary, equity, trades, signals = simulateTriCore(bars, ind, params)
 	} else if params.TradeMode == ModeUniversalShield {
@@ -2631,7 +2634,7 @@ func WarmupBars(p Params) int {
 	switch p.TradeMode {
 	case ModeDualEngineShield:
 		return maxInt(225, p.SlowMA+5)
-	case ModeDualEngine, ModeTriCore, ModeUniversalShield:
+	case ModeDualEngine, ModeDualEngineV2, ModeTriCore, ModeUniversalShield:
 		return maxInt(205, p.SlowMA+5)
 	default:
 		return maxInt(p.SlowMA+5, 35)

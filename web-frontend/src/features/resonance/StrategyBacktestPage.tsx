@@ -7,6 +7,7 @@ import {
   formatUnderwaterDuration,
   resonanceApi,
   STANDARD_4_BENCHMARKS,
+  type ResonanceIdleCashMode,
   type ResonancePortfolioBacktestResponse,
   type ResonancePortfolioConfig,
   type ResonancePortfolioEquityPoint,
@@ -171,6 +172,10 @@ export function StrategyBacktestPage({
   const [legs, setLegs] = useState<ResonancePortfolioLegSpec[]>([]);
   const [rebalanceMode, setRebalanceMode] = useState<ResonanceRebalanceMode>("quarterly");
   const [rebalanceFeePct, setRebalanceFeePct] = useState(0.07);
+  const [idleCashMode, setIdleCashMode] = useState<ResonanceIdleCashMode>("cash");
+  const [safeHavenSymbolsText, setSafeHavenSymbolsText] = useState("GLD, TLT");
+  const [safeHavenTrendMA, setSafeHavenTrendMA] = useState(150);
+  const [safeHavenMomDays, setSafeHavenMomDays] = useState(63);
   const [selectedBulkModelId, setSelectedBulkModelId] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
   const [result, setResult] = useState<ResonancePortfolioBacktestResponse | null>(null);
@@ -239,12 +244,38 @@ export function StrategyBacktestPage({
     return out;
   };
 
+  const buildIdleCashFields = () => {
+    const syms = safeHavenSymbolsText
+      .split(/[,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (idleCashMode === "cash" || syms.length === 0) {
+      return { idle_cash_mode: "cash" as ResonanceIdleCashMode };
+    }
+    return {
+      idle_cash_mode: idleCashMode,
+      safe_haven_symbols: syms,
+      safe_haven_trend_ma: Math.max(0, safeHavenTrendMA),
+      safe_haven_mom_days: Math.max(5, safeHavenMomDays)
+    };
+  };
+
   // React to incoming strategy / model / dispatch mode from other tabs
   useEffect(() => {
     if (initialStrategy) {
       setLegs(initialStrategy.config.legs);
       setRebalanceMode(initialStrategy.config.rebalance_mode);
       setRebalanceFeePct(Number(((initialStrategy.config.rebalance_fee_rate ?? 0.0007) * 100).toFixed(3)));
+      setIdleCashMode(initialStrategy.config.idle_cash_mode || "cash");
+      if (initialStrategy.config.safe_haven_symbols && initialStrategy.config.safe_haven_symbols.length > 0) {
+        setSafeHavenSymbolsText(initialStrategy.config.safe_haven_symbols.join(", "));
+      }
+      if (initialStrategy.config.safe_haven_trend_ma !== undefined) {
+        setSafeHavenTrendMA(initialStrategy.config.safe_haven_trend_ma);
+      }
+      if (initialStrategy.config.safe_haven_mom_days !== undefined) {
+        setSafeHavenMomDays(initialStrategy.config.safe_haven_mom_days);
+      }
       runMut.mutate(initialStrategy.config);
     }
   }, [initialStrategy]);
@@ -258,7 +289,8 @@ export function StrategyBacktestPage({
         const cfg: ResonancePortfolioConfig = {
           legs: nextLegs,
           rebalance_mode: rebalanceMode,
-          rebalance_fee_rate: rebalanceFeePct / 100
+          rebalance_fee_rate: rebalanceFeePct / 100,
+          ...buildIdleCashFields()
         };
         runMut.mutate(cfg);
       }
@@ -274,7 +306,8 @@ export function StrategyBacktestPage({
         runMut.mutate({
           legs: nextLegs,
           rebalance_mode: initialDispatchMode,
-          rebalance_fee_rate: rebalanceFeePct / 100
+          rebalance_fee_rate: rebalanceFeePct / 100,
+          ...buildIdleCashFields()
         });
       }
     }
@@ -293,7 +326,8 @@ export function StrategyBacktestPage({
     runMut.mutate({
       legs,
       rebalance_mode: rebalanceMode,
-      rebalance_fee_rate: rebalanceFeePct / 100
+      rebalance_fee_rate: rebalanceFeePct / 100,
+      ...buildIdleCashFields()
     });
   };
 
@@ -394,6 +428,67 @@ export function StrategyBacktestPage({
               value={rebalanceFeePct}
               onChange={(e) => setRebalanceFeePct(Math.max(0, Number(e.target.value) || 0))}
             />
+          </div>
+        </div>
+
+        {/* 閒置現金避險調度設定列（透明機制選項） */}
+        <div className="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-amber-200">
+              閒置現金避險調度（各股票腿空倉或未滿倉時，將閒置資金轉入 1x 趨勢避險資產）
+            </div>
+            <span className="text-[11px] text-slate-400">
+              嚴格因果：僅依前一日收盤價判斷 Close &gt; SMA 趨勢與動能排名
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">閒置現金去向</label>
+              <select
+                className={inputClass}
+                value={idleCashMode}
+                onChange={(e) => setIdleCashMode(e.target.value as ResonanceIdleCashMode)}
+              >
+                <option value="cash">留現金（0% 報酬・基準對照）</option>
+                <option value="safe_haven_top1">最強趨勢避險 Top1（推薦）</option>
+                <option value="safe_haven_ew">趨勢避險等權（全部符合者均分）</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">避險資產池（逗號分隔代號）</label>
+              <input
+                type="text"
+                className={inputClass}
+                disabled={idleCashMode === "cash"}
+                value={safeHavenSymbolsText}
+                onChange={(e) => setSafeHavenSymbolsText(e.target.value)}
+                placeholder="GLD, TLT"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">避險趨勢均線 SMA（0=不濾）</label>
+              <input
+                type="number"
+                min="0"
+                step="10"
+                className={inputClass}
+                disabled={idleCashMode === "cash"}
+                value={safeHavenTrendMA}
+                onChange={(e) => setSafeHavenTrendMA(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Top1 動能回看天數</label>
+              <input
+                type="number"
+                min="5"
+                step="5"
+                className={inputClass}
+                disabled={idleCashMode !== "safe_haven_top1"}
+                value={safeHavenMomDays}
+                onChange={(e) => setSafeHavenMomDays(Math.max(5, Number(e.target.value) || 63))}
+              />
+            </div>
           </div>
         </div>
 
@@ -559,6 +654,18 @@ export function StrategyBacktestPage({
               </span>
               <span className="ml-2 text-slate-500">（共 {result.summary.trading_days} 個交易日 ・ 再平衡 {result.summary.rebalance_count} 次）</span>
             </div>
+            {result.config.idle_cash_mode && result.config.idle_cash_mode !== "cash" && (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-200">
+                閒置現金避險：
+                <span className="font-mono font-semibold">
+                  {(result.config.safe_haven_symbols ?? []).join("/")} (SMA{result.config.safe_haven_trend_ma ?? 150})
+                </span>
+                ・平均避險水位{" "}
+                <span className="font-mono font-semibold">{(result.summary.safe_haven_avg_pct ?? 0).toFixed(1)}%</span>
+                ・啟動天數{" "}
+                <span className="font-mono font-semibold">{(result.summary.safe_haven_days_pct ?? 0).toFixed(1)}%</span>
+              </div>
+            )}
           </div>
 
           {/* 6 張完整 KPI 卡片（含最長水下期！） */}

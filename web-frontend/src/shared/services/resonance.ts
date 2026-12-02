@@ -6,6 +6,7 @@ export type ResonanceTradeMode =
   | "combined"
   | "adaptive_swing"
   | "dual_engine"
+  | "dual_engine_v2"
   | "tri_core"
   | "dual_engine_shield"
   | "universal_shield";
@@ -562,10 +563,16 @@ export type ResonancePortfolioLegSpec = {
   params: ResonanceParams;
 };
 
+export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew";
+
 export type ResonancePortfolioConfig = {
   legs: ResonancePortfolioLegSpec[];
   rebalance_mode: ResonanceRebalanceMode;
   rebalance_fee_rate: number;
+  idle_cash_mode?: ResonanceIdleCashMode;
+  safe_haven_symbols?: string[];
+  safe_haven_trend_ma?: number;
+  safe_haven_mom_days?: number;
 };
 
 export type ResonancePortfolioEquityPoint = {
@@ -575,6 +582,8 @@ export type ResonancePortfolioEquityPoint = {
   lev_buy_hold_equity?: number;
   drawdown_pct: number;
   invested_pct?: number;
+  safe_haven_pct?: number;
+  safe_haven_active?: string;
 };
 
 export type ResonancePortfolioLegResult = {
@@ -619,6 +628,8 @@ export type ResonancePortfolioSummary = {
   total_years?: number;
   yearly_win_rate_pct?: number;
   worst_year_alpha_pct?: number;
+  safe_haven_avg_pct?: number;
+  safe_haven_days_pct?: number;
   start_time_ms: number;
   end_time_ms: number;
   trading_days: number;
