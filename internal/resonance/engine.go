@@ -11,6 +11,7 @@ const (
 	ModeCombined      = "combined"
 	ModeAdaptiveSwing   = "adaptive_swing"
 	ModeDualEngine       = "dual_engine"
+	ModeDualEngineOR     = "dual_engine_or"
 	ModeDualEngineV2     = "dual_engine_v2"
 	ModeTriCore          = "tri_core"
 	ModeDualEngineShield = "dual_engine_shield"
@@ -312,11 +313,11 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield, ModeBearSwing:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineOR, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield, ModeBearSwing:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
 	}
-	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield || p.TradeMode == ModeBearSwing {
+	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineOR || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield || p.TradeMode == ModeBearSwing {
 		if p.IBSThreshold <= 0 {
 			p.IBSThreshold = 0.30
 		}
@@ -537,6 +538,8 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 	)
 	if params.TradeMode == ModeDualEngine {
 		summary, equity, trades, signals = simulateDualEngine(bars, ind, params)
+	} else if params.TradeMode == ModeDualEngineOR {
+		summary, equity, trades, signals = simulateDualEngineOR(bars, ind, params)
 	} else if params.TradeMode == ModeDualEngineV2 {
 		summary, equity, trades, signals = simulateDualEngineV2(bars, ind, params)
 	} else if params.TradeMode == ModeTriCore || params.TradeMode == ModeDualEngineShield {
@@ -2637,7 +2640,7 @@ func WarmupBars(p Params) int {
 	switch p.TradeMode {
 	case ModeDualEngineShield:
 		return maxInt(225, p.SlowMA+5)
-	case ModeDualEngine, ModeDualEngineV2, ModeTriCore, ModeUniversalShield, ModeBearSwing:
+	case ModeDualEngine, ModeDualEngineOR, ModeDualEngineV2, ModeTriCore, ModeUniversalShield, ModeBearSwing:
 		return maxInt(205, p.SlowMA+5)
 	default:
 		return maxInt(p.SlowMA+5, 35)

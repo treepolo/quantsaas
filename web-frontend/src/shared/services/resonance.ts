@@ -6,6 +6,7 @@ export type ResonanceTradeMode =
   | "combined"
   | "adaptive_swing"
   | "dual_engine"
+  | "dual_engine_or"
   | "dual_engine_v2"
   | "tri_core"
   | "dual_engine_shield"

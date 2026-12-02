@@ -81,6 +81,7 @@ const tradeModeLabels: Record<ResonanceTradeMode, string> = {
   left_only: "純左側",
   adaptive_swing: "波動自適應",
   dual_engine: "雙引擎正交融合(原版)",
+  dual_engine_or: "OR融合雙引擎(滿載100%)",
   dual_engine_v2: "雙引擎V2 (牛加熊空)",
   tri_core: "三核多空雙引擎",
   dual_engine_shield: "低回撤盾(實驗)",
