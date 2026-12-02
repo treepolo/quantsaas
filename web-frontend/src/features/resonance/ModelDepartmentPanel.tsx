@@ -29,6 +29,7 @@ const modeLabelMap: Record<string, string> = {
   dual_engine: "原版雙引擎(50/50)",
   dual_engine_v2: "雙引擎V2(牛加熊空)",
   tri_core: "三核多空(S3/S5)",
+  bear_swing: "熊市波段多空(B2)",
   dual_engine_shield: "低回撤盾(實驗)",
   universal_shield: "普適波動熊盾"
 };
@@ -40,6 +41,13 @@ type BenchmarkRefStats = {
   levDD: number;
 };
 
+type WaveEfficiencyStats = {
+  upWaveCapturePct: number;
+  downWaveRetPct: number;
+  investedPct: number;
+  inMarketCagrPct: number;
+};
+
 type FourMarketEvalRow = {
   key: string;
   label: string;
@@ -47,6 +55,8 @@ type FourMarketEvalRow = {
   test?: ResonanceSummary;
   trainRef?: BenchmarkRefStats;
   testRef?: BenchmarkRefStats;
+  trainWave?: WaveEfficiencyStats;
+  testWave?: WaveEfficiencyStats;
   error?: string;
 };
 
@@ -65,7 +75,99 @@ type ModelFourMarketEval = {
   refTrainLevAnn: number;
   refTestLevAnn: number;
   refTestLevDD: number;
+  avgTrainUpWavePct: number;
+  avgTestUpWavePct: number;
+  avgTestDownWavePct: number;
+  avgTestInvestedPct: number;
+  avgTestInMarketCagr: number;
 };
+
+function calcWaveAndEfficiency(
+  equity: Array<{ time_ms: number; equity: number; buy_hold_equity: number; lev_buy_hold_equity?: number; weight_pct?: number; position: number }>,
+  leverage: number
+): WaveEfficiencyStats {
+  const n = equity.length;
+  if (n < 10) {
+    return { upWaveCapturePct: 0, downWaveRetPct: 0, investedPct: 0, inMarketCagrPct: 0 };
+  }
+  // 1) Invested% & In-Market CAGR
+  let wtSum = 0;
+  for (let i = 0; i < n; i++) {
+    const w = equity[i].weight_pct !== undefined && equity[i].weight_pct! > 0
+      ? Math.min(100, Math.abs(equity[i].weight_pct!))
+      : equity[i].position !== 0
+        ? 100
+        : 0;
+    wtSum += w;
+  }
+  const investedPct = wtSum / n;
+  const years = Math.max(0.05, (equity[n - 1].time_ms - equity[0].time_ms) / (365.25 * 24 * 3600 * 1000));
+  const finalMult = equity[n - 1].equity / Math.max(1e-6, equity[0].equity);
+  const invYears = Math.max(0.1, years * Math.max(0.05, investedPct / 100));
+  const inMarketCagrPct = finalMult > 0 ? (Math.pow(finalMult, 1 / invYears) - 1) * 100 : -100;
+
+  // 2) Objective ZigZag chart swing-low <-> swing-high waves
+  const revPct = leverage >= 2 ? 0.35 : 0.15;
+  const px = equity.map((pt) => (pt.lev_buy_hold_equity && pt.lev_buy_hold_equity > 0 ? pt.lev_buy_hold_equity : pt.buy_hold_equity));
+  const pivots: Array<{ idx: number; kind: "L" | "H"; price: number }> = [];
+  let mode = 0;
+  let hiI = 0, hiP = px[0];
+  let loI = 0, loP = px[0];
+  for (let i = 1; i < n; i++) {
+    const p = px[i];
+    if (mode === 0) {
+      if (p >= loP * (1 + revPct)) {
+        pivots.push({ idx: loI, kind: "L", price: loP });
+        mode = 1; hiI = i; hiP = p;
+      } else if (p <= hiP * (1 - revPct)) {
+        pivots.push({ idx: hiI, kind: "H", price: hiP });
+        mode = -1; loI = i; loP = p;
+      } else {
+        if (p > hiP) { hiI = i; hiP = p; }
+        if (p < loP) { loI = i; loP = p; }
+      }
+    } else if (mode === 1) {
+      if (p > hiP) { hiI = i; hiP = p; }
+      else if (p <= hiP * (1 - revPct)) {
+        pivots.push({ idx: hiI, kind: "H", price: hiP });
+        mode = -1; loI = i; loP = p;
+      }
+    } else {
+      if (p < loP) { loI = i; loP = p; }
+      else if (p >= loP * (1 + revPct)) {
+        pivots.push({ idx: loI, kind: "L", price: loP });
+        mode = 1; hiI = i; hiP = p;
+      }
+    }
+  }
+  if (mode === 1 && (pivots.length === 0 || pivots[pivots.length - 1].idx !== hiI)) {
+    pivots.push({ idx: hiI, kind: "H", price: hiP });
+  } else if (mode === -1 && (pivots.length === 0 || pivots[pivots.length - 1].idx !== loI)) {
+    pivots.push({ idx: loI, kind: "L", price: loP });
+  }
+
+  let upSum = 0, upCnt = 0;
+  let dnSum = 0, dnCnt = 0;
+  for (let k = 0; k < pivots.length - 1; k++) {
+    const a = pivots[k];
+    const b = pivots[k + 1];
+    const bhMult = b.price / Math.max(1e-9, a.price);
+    const stMult = equity[b.idx].equity / Math.max(1e-9, equity[a.idx].equity);
+    if (a.kind === "L" && b.kind === "H" && bhMult > 1 + revPct) {
+      upSum += (Math.log(Math.max(0.01, stMult)) / Math.log(bhMult)) * 100;
+      upCnt++;
+    } else if (a.kind === "H" && b.kind === "L" && bhMult < 1 - revPct) {
+      dnSum += (stMult - 1) * 100;
+      dnCnt++;
+    }
+  }
+  return {
+    upWaveCapturePct: upCnt > 0 ? upSum / upCnt : 0,
+    downWaveRetPct: dnCnt > 0 ? dnSum / dnCnt : 0,
+    investedPct,
+    inMarketCagrPct
+  };
+}
 
 function calcBenchRef(res: { summary: ResonanceSummary; equity: { time_ms: number }[] }): BenchmarkRefStats {
   const eq = res.equity ?? [];
@@ -176,13 +278,14 @@ export function ModelDepartmentPanel({
   }, [availableSources]);
 
   const handleRunStandard4Benchmark = async () => {
-    if (visibleModels.length === 0) return;
+    if (allModels.length === 0) return;
     setEvalRunning(true);
     const out: Record<number, ModelFourMarketEval> = {};
     try {
-      for (let mi = 0; mi < visibleModels.length; mi++) {
-        const m = visibleModels[mi];
-        setEvalProgress(`正在以標準四市驗收 (${mi + 1}/${visibleModels.length})：${m.name}`);
+      for (let mi = 0; mi < allModels.length; mi++) {
+        const m = allModels[mi];
+        setEvalProgress(`正在以標準四市驗收 (${mi + 1}/${allModels.length})：${m.name}`);
+        const lev = m.params.long_leverage || 1;
         const rows: FourMarketEvalRow[] = await Promise.all(
           benchmarkSources.map(async (bm) => {
             if (!bm.source) {
@@ -211,7 +314,9 @@ export function ModelDepartmentPanel({
                 train: trRes.summary,
                 test: teRes.summary,
                 trainRef: calcBenchRef(trRes),
-                testRef: calcBenchRef(teRes)
+                testRef: calcBenchRef(teRes),
+                trainWave: calcWaveAndEfficiency(trRes.equity ?? [], lev),
+                testWave: calcWaveAndEfficiency(teRes.equity ?? [], lev)
               };
             } catch (e) {
               return { key: bm.key, label: bm.label, error: e instanceof Error ? e.message : "失敗" };
@@ -251,6 +356,16 @@ export function ModelDepartmentPanel({
           validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testRef?.levAnn ?? 0), 0) / validTest.length : 0;
         const refTestLevDD =
           validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testRef?.levDD ?? 0), 0) / validTest.length : 0;
+        const avgTrainUpWavePct =
+          validTrain.length > 0 ? validTrain.reduce((s, r) => s + (r.trainWave?.upWaveCapturePct ?? 0), 0) / validTrain.length : 0;
+        const avgTestUpWavePct =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testWave?.upWaveCapturePct ?? 0), 0) / validTest.length : 0;
+        const avgTestDownWavePct =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testWave?.downWaveRetPct ?? 0), 0) / validTest.length : 0;
+        const avgTestInvestedPct =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testWave?.investedPct ?? 0), 0) / validTest.length : 0;
+        const avgTestInMarketCagr =
+          validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testWave?.inMarketCagrPct ?? 0), 0) / validTest.length : 0;
         out[m.id] = {
           rows,
           avgTrainAnn,
@@ -265,7 +380,12 @@ export function ModelDepartmentPanel({
           refTest1xDD,
           refTrainLevAnn,
           refTestLevAnn,
-          refTestLevDD
+          refTestLevDD,
+          avgTrainUpWavePct,
+          avgTestUpWavePct,
+          avgTestDownWavePct,
+          avgTestInvestedPct,
+          avgTestInMarketCagr
         };
       }
       setFourMarketEvals(out);
@@ -283,23 +403,22 @@ export function ModelDepartmentPanel({
     }
   };
 
-  // Auto-run ONLY if cache is missing any current terminal model (never recompute on tab switch if cached!)
+  // Auto-run ONLY if cache is missing any model (applies to BOTH terminal & ingredient tabs!)
   useEffect(() => {
     if (
-      department === "terminal" &&
       subTab === "library" &&
       !autoRanRef.current &&
       !evalRunning &&
-      visibleModels.length > 0 &&
+      allModels.length > 0 &&
       benchmarkSources.every((b) => b.source !== null)
     ) {
-      const hasAllCached = visibleModels.every((m) => Boolean(fourMarketEvals[m.id]));
+      const hasAllCached = allModels.every((m) => Boolean(fourMarketEvals[m.id]));
       if (!hasAllCached) {
         autoRanRef.current = true;
         void handleRunStandard4Benchmark();
       }
     }
-  }, [department, subTab, visibleModels, benchmarkSources, fourMarketEvals, evalRunning]);
+  }, [subTab, allModels, benchmarkSources, fourMarketEvals, evalRunning]);
 
   const rankedModels = useMemo(() => {
     if (department !== "terminal" || Object.keys(fourMarketEvals).length === 0) {
@@ -716,7 +835,7 @@ export function ModelDepartmentPanel({
                     </div>
 
                     {/* KPI 摘要列：若已跑完標準四市實測，直接顯示即時四市口徑（與上方排行榜 100% 一致，不再混用舊快照！） */}
-                    <div className="mb-3 grid grid-cols-5 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2 text-center text-xs">
+                    <div className="mb-2 grid grid-cols-5 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2 text-center text-xs">
                       {ev ? (
                         <>
                           <div>
@@ -784,6 +903,44 @@ export function ModelDepartmentPanel({
                         </>
                       )}
                     </div>
+
+                    {/* 模型波段與效率特性列（終端模型與原料模型兩邊同步顯示！） */}
+                    {ev && (
+                      <div className="mb-3 grid grid-cols-4 gap-2 rounded-lg border border-sky-500/20 bg-sky-500/[0.04] p-2 text-center text-xs">
+                        <div>
+                          <div className="text-[10px] text-slate-400">上漲波段捕捉 (ZigZag)</div>
+                          <div className="font-mono font-semibold text-sky-300">{(ev.avgTestUpWavePct ?? 0).toFixed(1)}%</div>
+                          <div className="font-mono text-[9px] text-slate-500">
+                            訓練期 {(ev.avgTrainUpWavePct ?? 0).toFixed(1)}%
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">在場年化效率</div>
+                          <div className="font-mono font-semibold text-emerald-300">
+                            {fmtPct(ev.avgTestInMarketCagr)}
+                          </div>
+                          <div className="font-mono text-[9px] text-slate-500">單位持倉時間複利</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">持倉 / 閒置資金</div>
+                          <div className="font-mono font-semibold text-amber-200">
+                            {(ev.avgTestInvestedPct ?? 0).toFixed(0)}% / {(100 - (ev.avgTestInvestedPct ?? 0)).toFixed(0)}%
+                          </div>
+                          <div className="font-mono text-[9px] text-slate-500">閒置可供避險調度</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-400">下跌波段均報</div>
+                          <div
+                            className={`font-mono font-semibold ${
+                              (ev.avgTestDownWavePct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"
+                            }`}
+                          >
+                            {fmtPct(ev.avgTestDownWavePct)}
+                          </div>
+                          <div className="font-mono text-[9px] text-slate-500">ZigZag 熊市波段表現</div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* 若已執行標準四市驗收，顯示 4 市訓練/測驗明細表（含 1x 原型與 Lx 槓桿對照！） */}
                     {ev && (

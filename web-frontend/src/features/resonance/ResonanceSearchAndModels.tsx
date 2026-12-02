@@ -84,7 +84,8 @@ const tradeModeLabels: Record<ResonanceTradeMode, string> = {
   dual_engine_v2: "雙引擎V2 (牛加熊空)",
   tri_core: "三核多空雙引擎",
   dual_engine_shield: "低回撤盾(實驗)",
-  universal_shield: "普適波動熊盾"
+  universal_shield: "普適波動熊盾",
+  bear_swing: "熊市波段多空(B2)"
 };
 
 const slopeFilterLabels: Record<ResonanceSlopeFilter, string> = {

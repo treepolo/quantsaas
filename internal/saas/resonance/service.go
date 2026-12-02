@@ -1013,7 +1013,7 @@ func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedM
 
 	roles := req.Roles
 	if len(roles) == 0 {
-		roles = []string{"terminal"}
+		roles = []string{"terminal", "ingredient"}
 	}
 	rolesBytes, _ := json.Marshal(roles)
 
@@ -1107,7 +1107,7 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 		_ = json.Unmarshal([]byte(r.RolesJSON), &roles)
 	}
 	if len(roles) == 0 {
-		roles = []string{"terminal"}
+		roles = []string{"terminal", "ingredient"}
 	}
 	return SavedModelDTO{
 		ID:             r.ID,

@@ -9,7 +9,8 @@ export type ResonanceTradeMode =
   | "dual_engine_v2"
   | "tri_core"
   | "dual_engine_shield"
-  | "universal_shield";
+  | "universal_shield"
+  | "bear_swing";
 export type ResonanceSlopeFilter = "none" | "fast" | "mid" | "slow" | "fast_slow";
 export type ResonanceExitRule = "fast_mid" | "fast_slow" | "mid_slow" | "close_slow";
 export type ResonanceExecutionMode = "next_open" | "same_close";
@@ -679,7 +680,7 @@ export const STANDARD_4_BENCHMARKS = [
   { key: "^SOX", label: "^SOX 費城半導體", match: (sym: string, id: string) => /^\^?SOX$/i.test(sym) || /^SOX$/i.test(id) }
 ] as const;
 
-export const STD4_EVAL_CACHE_KEY = "quantsaas:resonance-std4-evals:v3";
+export const STD4_EVAL_CACHE_KEY = "quantsaas:resonance-std4-evals:v4";
 
 export type StoredStd4Cache = {
   updatedAt: string;
