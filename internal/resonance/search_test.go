@@ -542,6 +542,26 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 	if _, err := RunPortfolioBacktestWithSafeHavens([][]Bar{bars, barsB}, shMap, portSHTop2); err != nil {
 		t.Fatalf("RunPortfolioBacktestWithSafeHavens(top2_invvol+SHY) failed: %v", err)
 	}
+	// Verify Multi-Model Inverse-Downside-Vol Risk Parity Switching
+	pOR := pDual
+	pOR.TradeMode = ModeDualEngineOR
+	pBear := pDual
+	pBear.TradeMode = ModeBearSwing
+	pBear.AllowShort = true
+	portMulti := portSHTop2
+	portMulti.ModelAllocMode = ModelAllocInvDnVol
+	portMulti.ModelPool = []PortfolioModelPoolItem{
+		{Label: "U1", PriorWeight: 2.0, Params: pOR},
+		{Label: "B2", PriorWeight: 1.0, Params: pBear},
+	}
+	portMulti.ModelAllocLookback = 30
+	portMulti.ModelAllocPower = 2.0
+	portMulti.ModelAllocEvery = 5
+	if resM, err := RunPortfolioBacktestWithSafeHavens([][]Bar{bars, barsB}, shMap, portMulti); err != nil {
+		t.Fatalf("RunPortfolioBacktestWithSafeHavens(inv_dnvol multi-model) failed: %v", err)
+	} else if len(resM.Equity) != len(portRes.Equity) {
+		t.Fatalf("expected multi-model equity len %d, got %d", len(portRes.Equity), len(resM.Equity))
+	}
 
 	// Verify ModeTriCore (S3/S5 Non-Destructive Tri-Core Dual-Engine)
 	pTri := pDual

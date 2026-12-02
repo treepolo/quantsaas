@@ -242,6 +242,12 @@ export function StrategyDepartmentPanel({
                       調度方法：<strong className="text-slate-200">{st.dispatch_method || rebalanceLabels[st.rebalance_mode] || st.rebalance_mode}</strong>
                       {" ・ "}
                       {st.leg_count} 檔標的 ・ 費率 {((st.config?.rebalance_fee_rate ?? 0) * 100).toFixed(2)}%
+                      {st.config?.model_alloc_mode === "inv_dnvol" && (st.config.model_pool?.length ?? 0) >= 2 && (
+                        <span className="ml-1.5 inline-flex items-center rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+                          多模型反下行方差({st.config.model_alloc_lookback ?? 30}d, p={st.config.model_alloc_power ?? 2}):{" "}
+                          {st.config.model_pool!.map((mp) => `${mp.label}×${mp.prior_weight ?? 1}`).join(" ↔ ")}
+                        </span>
+                      )}
                       {st.config?.idle_cash_mode && st.config.idle_cash_mode !== "cash" && (
                         <span className="ml-1.5 inline-flex items-center rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
                           閒置轉避險: {(st.config.safe_haven_symbols ?? []).join("/")}

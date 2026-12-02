@@ -568,6 +568,13 @@ export type ResonancePortfolioLegSpec = {
 };
 
 export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol";
+export type ResonanceModelAllocMode = "single" | "inv_dnvol";
+
+export type ResonancePortfolioModelPoolItem = {
+  label: string;
+  prior_weight?: number;
+  params: ResonanceParams;
+};
 
 export type ResonancePortfolioConfig = {
   legs: ResonancePortfolioLegSpec[];
@@ -578,6 +585,11 @@ export type ResonancePortfolioConfig = {
   safe_haven_cash_symbol?: string;
   safe_haven_trend_ma?: number;
   safe_haven_mom_days?: number;
+  model_alloc_mode?: ResonanceModelAllocMode;
+  model_pool?: ResonancePortfolioModelPoolItem[];
+  model_alloc_lookback?: number;
+  model_alloc_power?: number;
+  model_alloc_every?: number;
 };
 
 export type ResonancePortfolioEquityPoint = {

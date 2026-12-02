@@ -20,7 +20,16 @@ const (
 	IdleCashModeSafeHavenTop1       = "safe_haven_top1"       // 閒置現金轉最強趨勢避險 (Top1 Close>SMA)
 	IdleCashModeSafeHavenEW         = "safe_haven_ew"         // 閒置現金轉趨勢避險等權 (All Close>SMA)
 	IdleCashModeSafeHavenTop2InvVol = "safe_haven_top2_invvol"// 閒置現金轉前二強 Sharpe 反波動配權 (Top2 InvVol + SHY 保底)
+
+	ModelAllocSingle   = "single"    // 各標的單一固定模型
+	ModelAllocInvDnVol = "inv_dnvol" // 多模型自身反下行方差風險平價動態切換
 )
+
+type PortfolioModelPoolItem struct {
+	Label       string  `json:"label"`
+	PriorWeight float64 `json:"prior_weight,omitempty"` // default 1.0 (e.g. 2.0 for bull prior tilt)
+	Params      Params  `json:"params"`
+}
 
 type PortfolioLegSpec struct {
 	InstrumentID string  `json:"instrument_id"`
@@ -39,8 +48,13 @@ type PortfolioConfig struct {
 	IdleCashMode        string             `json:"idle_cash_mode,omitempty"`         // "" | "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol"
 	SafeHavenSymbols    []string           `json:"safe_haven_symbols,omitempty"`     // e.g. ["GLD", "TLT", "UUP", "DBC"]
 	SafeHavenCashSymbol string             `json:"safe_haven_cash_symbol,omitempty"` // optional T-bill floor & hurdle, e.g. "SHY"
-	SafeHavenTrendMA    int                `json:"safe_haven_trend_ma,omitempty"`    // default 150 (Close > SMA(N); 0 = no trend filter)
-	SafeHavenMomDays    int                `json:"safe_haven_mom_days,omitempty"`    // default 63 (momentum/Sharpe lookback)
+	SafeHavenTrendMA    int                      `json:"safe_haven_trend_ma,omitempty"`    // default 150 (Close > SMA(N); 0 = no trend filter)
+	SafeHavenMomDays    int                      `json:"safe_haven_mom_days,omitempty"`    // default 63 (momentum/Sharpe lookback)
+	ModelAllocMode      string                   `json:"model_alloc_mode,omitempty"`       // "" | "single" | "inv_dnvol"
+	ModelPool           []PortfolioModelPoolItem `json:"model_pool,omitempty"`             // 2+ models when model_alloc_mode == "inv_dnvol"
+	ModelAllocLookback  int                      `json:"model_alloc_lookback,omitempty"`   // default 30 trading days
+	ModelAllocPower     float64                  `json:"model_alloc_power,omitempty"`      // default 2.0 (inverse downside variance)
+	ModelAllocEvery     int                      `json:"model_alloc_every,omitempty"`      // default 5 trading days
 }
 
 type PortfolioEquityPoint struct {
@@ -191,8 +205,303 @@ func buildSafeHavenDailySignals(safeHavenBars map[string][]Bar, symbols []string
 	return out
 }
 
+func resolveSafeHavenDay(
+	d string,
+	idleMode string,
+	symbols []string,
+	cashSym string,
+	shSignals map[string]map[string]safeHavenDayState,
+	cashSignals map[string]safeHavenDayState,
+) (float64, string) {
+	hasCashFloor := cashSym != "" && cashSignals != nil
+	cashMomHurdle := -1e18
+	cashRetDay := 0.0
+	if hasCashFloor {
+		if cst, ok := cashSignals[d]; ok {
+			cashMomHurdle = cst.mom
+			cashRetDay = cst.ret
+		}
+	}
+	shRet := 0.0
+	shActive := ""
+	if idleMode == IdleCashModeSafeHavenTop2InvVol {
+		type cand struct {
+			sym    string
+			sharpe float64
+			invVol float64
+			ret    float64
+		}
+		cands := make([]cand, 0, len(symbols))
+		for _, sym := range symbols {
+			sym = strings.TrimSpace(sym)
+			if sm, ok := shSignals[sym]; ok {
+				if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
+					cands = append(cands, cand{sym: sym, sharpe: st.sharpe, invVol: 1.0 / st.hv20, ret: st.ret})
+				}
+			}
+		}
+		if len(cands) > 0 {
+			sort.Slice(cands, func(a, b int) bool { return cands[a].sharpe > cands[b].sharpe })
+			if len(cands) > 2 {
+				cands = cands[:2]
+			}
+			invSum := 0.0
+			for _, c := range cands {
+				invSum += c.invVol
+			}
+			names := make([]string, 0, len(cands))
+			for _, c := range cands {
+				shRet += (c.invVol / invSum) * c.ret
+				names = append(names, c.sym)
+			}
+			shActive = strings.Join(names, "+")
+		} else if hasCashFloor {
+			shRet = cashRetDay
+			shActive = cashSym
+		}
+	} else if idleMode == IdleCashModeSafeHavenTop1 {
+		bestMom := -1e18
+		found := false
+		for _, sym := range symbols {
+			sym = strings.TrimSpace(sym)
+			if sm, ok := shSignals[sym]; ok {
+				if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
+					if !found || st.mom > bestMom {
+						bestMom = st.mom
+						shRet = st.ret
+						shActive = sym
+						found = true
+					}
+				}
+			}
+		}
+		if !found && hasCashFloor {
+			shRet = cashRetDay
+			shActive = cashSym
+		}
+	} else if idleMode == IdleCashModeSafeHavenEW {
+		sumR := 0.0
+		cnt := 0
+		names := make([]string, 0, len(symbols))
+		for _, sym := range symbols {
+			sym = strings.TrimSpace(sym)
+			if sm, ok := shSignals[sym]; ok {
+				if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
+					sumR += st.ret
+					cnt++
+					names = append(names, sym)
+				}
+			}
+		}
+		if cnt > 0 {
+			shRet = sumR / float64(cnt)
+			shActive = strings.Join(names, "+")
+		} else if hasCashFloor {
+			shRet = cashRetDay
+			shActive = cashSym
+		}
+	}
+	return shRet, shActive
+}
+
+// synthesizeInvDnVolLegBacktest runs each model in cfg.ModelPool on a single asset's bars
+// and dynamically allocates across them using strictly-causal rolling Model Inverse-Downside-Vol Risk Parity:
+//   w_m ~ prior_m / (dnVol_m + 0.08)^power (rebalanced every ModelAllocEvery trading days).
+// Idle cash inside each model optionally earns the safe-haven basket return (strictly causal).
+func synthesizeInvDnVolLegBacktest(
+	bars []Bar,
+	cfg PortfolioConfig,
+	useSafeHaven bool,
+	shSignals map[string]map[string]safeHavenDayState,
+	cashSignals map[string]safeHavenDayState,
+) (BacktestResult, error) {
+	mCnt := len(cfg.ModelPool)
+	subBTs := make([]BacktestResult, mCnt)
+	for m := 0; m < mCnt; m++ {
+		bt, err := RunBacktest(bars, cfg.ModelPool[m].Params)
+		if err != nil {
+			return BacktestResult{}, fmt.Errorf("模型池 %s 回測失敗: %w", cfg.ModelPool[m].Label, err)
+		}
+		subBTs[m] = bt
+	}
+	n := len(subBTs[0].Equity)
+	if n < 2 {
+		return BacktestResult{}, fmt.Errorf("模型池淨值點數不足")
+	}
+
+	lookback := cfg.ModelAllocLookback
+	if lookback <= 0 {
+		lookback = 30
+	}
+	power := cfg.ModelAllocPower
+	if power <= 0 {
+		power = 2.0
+	}
+	rebalEvery := cfg.ModelAllocEvery
+	if rebalEvery <= 0 {
+		rebalEvery = 5
+	}
+	feeRate := cfg.RebalanceFeeRate
+	if feeRate < 0 {
+		feeRate = 0
+	}
+	priors := make([]float64, mCnt)
+	for m := 0; m < mCnt; m++ {
+		pr := cfg.ModelPool[m].PriorWeight
+		if pr <= 0 {
+			pr = 1.0
+		}
+		priors[m] = pr
+	}
+
+	const eps = 0.08
+	hist := make([][]float64, mCnt)
+	for m := 0; m < mCnt; m++ {
+		hist[m] = make([]float64, 0, n)
+	}
+	curW := make([]float64, mCnt)
+	for m := 0; m < mCnt; m++ {
+		curW[m] = 1.0 / float64(mCnt)
+	}
+
+	curve := make([]EquityPoint, n)
+	eq := 1.0
+	peak := 1.0
+	maxDD := 0.0
+	idleMode := strings.TrimSpace(cfg.IdleCashMode)
+	cashSym := strings.TrimSpace(cfg.SafeHavenCashSymbol)
+
+	curve[0] = EquityPoint{
+		TimeMs:           subBTs[0].Equity[0].TimeMs,
+		Equity:           1.0,
+		BuyHoldEquity:    subBTs[0].Equity[0].BuyHoldEquity,
+		LevBuyHoldEquity: subBTs[0].Equity[0].LevBuyHoldEquity,
+		Position:         0,
+		DrawdownPct:      0,
+		WeightPct:        0,
+	}
+
+	for i := 1; i < n; i++ {
+		pt0 := subBTs[0].Equity[i]
+		d := time.UnixMilli(pt0.TimeMs).UTC().Format("2006-01-02")
+		shRet := 0.0
+		if useSafeHaven {
+			shRet, _ = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
+		}
+
+		// Rebalance model weights every rebalEvery days using strictly causal returns up to i-1
+		turnFee := 0.0
+		if i%rebalEvery == 1 && len(hist[0]) >= 10 {
+			newW := make([]float64, mCnt)
+			sw := 0.0
+			for m := 0; m < mCnt; m++ {
+				arr := hist[m]
+				start := len(arr) - lookback
+				if start < 0 {
+					start = 0
+				}
+				win := arr[start:]
+				sumNeg2 := 0.0
+				for _, r := range win {
+					if r < 0 {
+						sumNeg2 += r * r
+					}
+				}
+				dv := math.Sqrt((sumNeg2/float64(len(win)))*252.0) + eps
+				newW[m] = priors[m] / math.Pow(dv, power)
+				sw += newW[m]
+			}
+			if sw > 0 {
+				turn := 0.0
+				for m := 0; m < mCnt; m++ {
+					newW[m] /= sw
+					turn += math.Abs(newW[m] - curW[m])
+				}
+				turnFee = (turn * 0.5) * feeRate
+				curW = newW
+			}
+		}
+
+		dayRet := 0.0
+		effStockWt := 0.0
+		for m := 0; m < mCnt; m++ {
+			prevPt := subBTs[m].Equity[i-1]
+			curPt := subBTs[m].Equity[i]
+			sr := 0.0
+			if prevPt.Equity > 0 {
+				sr = curPt.Equity/prevPt.Equity - 1.0
+			}
+			priorW := prevPt.WeightPct
+			if priorW == 0 && prevPt.Position != 0 {
+				priorW = 100.0
+			}
+			idle := 1.0 - math.Min(100.0, math.Max(0.0, priorW))/100.0
+			totMRet := sr
+			if useSafeHaven && idle > 0 {
+				totMRet += idle * shRet
+			}
+			hist[m] = append(hist[m], totMRet)
+			dayRet += curW[m] * totMRet
+			cw := curPt.WeightPct
+			if cw == 0 && curPt.Position != 0 {
+				cw = 100.0
+			}
+			effStockWt += curW[m] * cw
+		}
+
+		eq *= math.Max(0.0001, 1.0+dayRet-turnFee)
+		if eq > peak {
+			peak = eq
+		}
+		dd := 0.0
+		if peak > 0 {
+			dd = (eq - peak) / peak * 100.0
+		}
+		if dd < maxDD {
+			maxDD = dd
+		}
+		pos := 0
+		if effStockWt > 1.0 {
+			pos = 1
+		}
+		curve[i] = EquityPoint{
+			TimeMs:           pt0.TimeMs,
+			Equity:           round4(eq),
+			BuyHoldEquity:    pt0.BuyHoldEquity,
+			LevBuyHoldEquity: pt0.LevBuyHoldEquity,
+			Position:         pos,
+			DrawdownPct:      round2(dd),
+			WeightPct:        round2(effStockWt),
+		}
+	}
+
+	years := float64(curve[n-1].TimeMs-curve[0].TimeMs) / (365.25 * 24 * 3600 * 1000)
+	annPct := 0.0
+	if years > 0.05 && eq > 0 {
+		annPct = (math.Pow(eq, 1.0/years) - 1.0) * 100.0
+	}
+	calmar := 0.0
+	if absDD := math.Abs(maxDD); absDD >= 0.01 {
+		calmar = annPct / absDD
+	}
+	res := BacktestResult{
+		Summary: Summary{
+			TotalReturnPct:      round2((eq - 1.0) * 100.0),
+			AnnualizedReturnPct: round2(annPct),
+			MaxDrawdownPct:      round2(maxDD),
+			CalmarRatio:         round2(calmar),
+			BuyHoldReturnPct:    subBTs[0].Summary.BuyHoldReturnPct,
+			BuyHoldMaxDDPct:     subBTs[0].Summary.BuyHoldMaxDDPct,
+		},
+		Equity: curve,
+	}
+	populateSummaryUnderwater(&res.Summary, curve)
+	return res, nil
+}
+
 // RunPortfolioBacktestWithSafeHavens extends RunPortfolioBacktest with optional strictly-causal
-// idle-cash deployment into 1x trend-filtered safe-haven assets (e.g., GLD / TLT above SMA150).
+// idle-cash deployment into 1x trend-filtered safe-haven assets (e.g., GLD / TLT above SMA150)
+// and optional multi-model Inverse-Downside-Vol Risk Parity switching.
 func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig) (PortfolioBacktestResult, error) {
 	nLegs := len(cfg.Legs)
 	if nLegs == 0 || len(legBars) != nLegs {
@@ -228,12 +537,47 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 		cfg.Legs[i].WeightPct = round2(weights[i] * 100.0)
 	}
 
+	// Precompute safe-haven signals up front so multi-model inv_dnvol pool can include idle safe-haven returns causally
+	idleMode := strings.TrimSpace(cfg.IdleCashMode)
+	cashSym := strings.TrimSpace(cfg.SafeHavenCashSymbol)
+	useSafeHaven := (idleMode == IdleCashModeSafeHavenTop1 || idleMode == IdleCashModeSafeHavenEW || idleMode == IdleCashModeSafeHavenTop2InvVol) && len(safeHavenBars) > 0 && (len(cfg.SafeHavenSymbols) > 0 || cashSym != "")
+	var shSignals map[string]map[string]safeHavenDayState
+	var cashSignals map[string]safeHavenDayState
+	if useSafeHaven {
+		trendMA := cfg.SafeHavenTrendMA
+		if trendMA < 0 {
+			trendMA = 0
+		} else if trendMA == 0 {
+			trendMA = 150
+		}
+		momDays := cfg.SafeHavenMomDays
+		if momDays <= 0 {
+			momDays = 63
+		}
+		shSignals = buildSafeHavenDailySignals(safeHavenBars, cfg.SafeHavenSymbols, trendMA, momDays)
+		if cashSym != "" {
+			if cm := buildSafeHavenDailySignals(safeHavenBars, []string{cashSym}, 0, momDays); cm != nil {
+				cashSignals = cm[cashSym]
+			}
+		}
+	}
+
+	multiModelActive := strings.TrimSpace(cfg.ModelAllocMode) == ModelAllocInvDnVol && len(cfg.ModelPool) >= 2
+
 	// Run individual leg backtests
 	legBT := make([]BacktestResult, nLegs)
 	minCommonMs := int64(0)
 	maxCommonMs := int64(0)
 	for i := 0; i < nLegs; i++ {
-		bt, err := RunBacktest(legBars[i], cfg.Legs[i].Params)
+		var (
+			bt  BacktestResult
+			err error
+		)
+		if multiModelActive {
+			bt, err = synthesizeInvDnVolLegBacktest(legBars[i], cfg, useSafeHaven, shSignals, cashSignals)
+		} else {
+			bt, err = RunBacktest(legBars[i], cfg.Legs[i].Params)
+		}
 		if err != nil {
 			return PortfolioBacktestResult{}, fmt.Errorf("標的 %s 回測失敗: %w", cfg.Legs[i].SymbolLabel, err)
 		}
@@ -412,30 +756,8 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 		lbhAlloc[k] = weights[k]
 	}
 
-	// Optional idle-cash safe-haven deployment (strictly causal: uses prior-bar leg weight & prior-bar safe-haven trend/mom)
-	idleMode := strings.TrimSpace(cfg.IdleCashMode)
-	cashSym := strings.TrimSpace(cfg.SafeHavenCashSymbol)
-	useSafeHaven := (idleMode == IdleCashModeSafeHavenTop1 || idleMode == IdleCashModeSafeHavenEW || idleMode == IdleCashModeSafeHavenTop2InvVol) && len(safeHavenBars) > 0 && (len(cfg.SafeHavenSymbols) > 0 || cashSym != "")
-	var shSignals map[string]map[string]safeHavenDayState
-	var cashSignals map[string]safeHavenDayState
-	if useSafeHaven {
-		trendMA := cfg.SafeHavenTrendMA
-		if trendMA < 0 {
-			trendMA = 0
-		} else if trendMA == 0 {
-			trendMA = 150
-		}
-		momDays := cfg.SafeHavenMomDays
-		if momDays <= 0 {
-			momDays = 63
-		}
-		shSignals = buildSafeHavenDailySignals(safeHavenBars, cfg.SafeHavenSymbols, trendMA, momDays)
-		if cashSym != "" {
-			if cm := buildSafeHavenDailySignals(safeHavenBars, []string{cashSym}, 0, momDays); cm != nil {
-				cashSignals = cm[cashSym]
-			}
-		}
-	}
+	// Note: when multiModelActive is true, safe-haven returns on idle cash were already compounded inside synthesizeInvDnVolLegBacktest.
+	applyOuterSafeHaven := useSafeHaven && !multiModelActive
 
 	curve := make([]PortfolioEquityPoint, len(days))
 	rebalOnDay := make([]bool, len(days))
@@ -452,93 +774,7 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 		shRet := 0.0
 		shActive := ""
 		if useSafeHaven && i > 0 {
-			hasCashFloor := cashSym != "" && cashSignals != nil
-			cashMomHurdle := -1e18
-			cashRetDay := 0.0
-			if hasCashFloor {
-				if cst, ok := cashSignals[d]; ok {
-					cashMomHurdle = cst.mom
-					cashRetDay = cst.ret
-				}
-			}
-
-			if idleMode == IdleCashModeSafeHavenTop2InvVol {
-				type cand struct {
-					sym    string
-					sharpe float64
-					invVol float64
-					ret    float64
-				}
-				cands := make([]cand, 0, len(cfg.SafeHavenSymbols))
-				for _, sym := range cfg.SafeHavenSymbols {
-					sym = strings.TrimSpace(sym)
-					if sm, ok := shSignals[sym]; ok {
-						if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
-							cands = append(cands, cand{sym: sym, sharpe: st.sharpe, invVol: 1.0 / st.hv20, ret: st.ret})
-						}
-					}
-				}
-				if len(cands) > 0 {
-					sort.Slice(cands, func(a, b int) bool { return cands[a].sharpe > cands[b].sharpe })
-					if len(cands) > 2 {
-						cands = cands[:2]
-					}
-					invSum := 0.0
-					for _, c := range cands {
-						invSum += c.invVol
-					}
-					names := make([]string, 0, len(cands))
-					for _, c := range cands {
-						shRet += (c.invVol / invSum) * c.ret
-						names = append(names, c.sym)
-					}
-					shActive = strings.Join(names, "+")
-				} else if hasCashFloor {
-					shRet = cashRetDay
-					shActive = cashSym
-				}
-			} else if idleMode == IdleCashModeSafeHavenTop1 {
-				bestMom := -1e18
-				found := false
-				for _, sym := range cfg.SafeHavenSymbols {
-					sym = strings.TrimSpace(sym)
-					if sm, ok := shSignals[sym]; ok {
-						if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
-							if !found || st.mom > bestMom {
-								bestMom = st.mom
-								shRet = st.ret
-								shActive = sym
-								found = true
-							}
-						}
-					}
-				}
-				if !found && hasCashFloor {
-					shRet = cashRetDay
-					shActive = cashSym
-				}
-			} else if idleMode == IdleCashModeSafeHavenEW {
-				sumR := 0.0
-				cnt := 0
-				names := make([]string, 0, len(cfg.SafeHavenSymbols))
-				for _, sym := range cfg.SafeHavenSymbols {
-					sym = strings.TrimSpace(sym)
-					if sm, ok := shSignals[sym]; ok {
-						if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
-							sumR += st.ret
-							cnt++
-							names = append(names, sym)
-						}
-					}
-				}
-				if cnt > 0 {
-					shRet = sumR / float64(cnt)
-					shActive = strings.Join(names, "+")
-				} else if hasCashFloor {
-					shRet = cashRetDay
-					shActive = cashSym
-				}
-			}
+			shRet, shActive = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
 		}
 
 		// Capture prior day's leg invested weight (causal entering day i)
@@ -566,7 +802,9 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 					if useSafeHaven && shActive != "" {
 						idleK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
 						if idleK > 0 {
-							legFactor += idleK * shRet
+							if applyOuterSafeHaven {
+								legFactor += idleK * shRet
+							}
 							daySafeAllocSum += alloc[k] * idleK
 						}
 					}
@@ -584,7 +822,7 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 					prevBH[k] = bhPx
 					prevLBH[k] = lbhPx
 				}
-			} else if useSafeHaven && shActive != "" && inited[k] {
+			} else if applyOuterSafeHaven && shActive != "" && inited[k] {
 				// Market holiday on stock leg k, US safe haven still trades
 				idleK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
 				if idleK > 0 {

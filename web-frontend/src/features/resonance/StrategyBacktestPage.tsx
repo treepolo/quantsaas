@@ -8,10 +8,12 @@ import {
   resonanceApi,
   STANDARD_4_BENCHMARKS,
   type ResonanceIdleCashMode,
+  type ResonanceModelAllocMode,
   type ResonancePortfolioBacktestResponse,
   type ResonancePortfolioConfig,
   type ResonancePortfolioEquityPoint,
   type ResonancePortfolioLegSpec,
+  type ResonancePortfolioModelPoolItem,
   type ResonancePortfolioStrategy,
   type ResonanceRebalanceMode,
   type ResonanceSavedModel
@@ -177,6 +179,11 @@ export function StrategyBacktestPage({
   const [safeHavenCashSymbol, setSafeHavenCashSymbol] = useState("SHY");
   const [safeHavenTrendMA, setSafeHavenTrendMA] = useState(150);
   const [safeHavenMomDays, setSafeHavenMomDays] = useState(63);
+  const [modelAllocMode, setModelAllocMode] = useState<ResonanceModelAllocMode>("single");
+  const [modelPool, setModelPool] = useState<ResonancePortfolioModelPoolItem[]>([]);
+  const [modelAllocLookback, setModelAllocLookback] = useState(30);
+  const [modelAllocPower, setModelAllocPower] = useState(2.0);
+  const [modelAllocEvery, setModelAllocEvery] = useState(5);
   const [selectedBulkModelId, setSelectedBulkModelId] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
   const [result, setResult] = useState<ResonancePortfolioBacktestResponse | null>(null);
@@ -263,6 +270,19 @@ export function StrategyBacktestPage({
     };
   };
 
+  const buildModelAllocFields = (): Partial<ResonancePortfolioConfig> => {
+    if (modelAllocMode !== "inv_dnvol" || modelPool.length < 2) {
+      return { model_alloc_mode: "single" };
+    }
+    return {
+      model_alloc_mode: "inv_dnvol",
+      model_pool: modelPool,
+      model_alloc_lookback: Math.max(10, modelAllocLookback),
+      model_alloc_power: Math.max(0.5, modelAllocPower),
+      model_alloc_every: Math.max(1, modelAllocEvery)
+    };
+  };
+
   // React to incoming strategy / model / dispatch mode from other tabs
   useEffect(() => {
     if (initialStrategy) {
@@ -280,6 +300,11 @@ export function StrategyBacktestPage({
       if (initialStrategy.config.safe_haven_mom_days !== undefined) {
         setSafeHavenMomDays(initialStrategy.config.safe_haven_mom_days);
       }
+      setModelAllocMode(initialStrategy.config.model_alloc_mode || "single");
+      setModelPool(initialStrategy.config.model_pool ?? []);
+      if (initialStrategy.config.model_alloc_lookback) setModelAllocLookback(initialStrategy.config.model_alloc_lookback);
+      if (initialStrategy.config.model_alloc_power) setModelAllocPower(initialStrategy.config.model_alloc_power);
+      if (initialStrategy.config.model_alloc_every) setModelAllocEvery(initialStrategy.config.model_alloc_every);
       runMut.mutate(initialStrategy.config);
     }
   }, [initialStrategy]);
@@ -331,7 +356,8 @@ export function StrategyBacktestPage({
       legs,
       rebalance_mode: rebalanceMode,
       rebalance_fee_rate: rebalanceFeePct / 100,
-      ...buildIdleCashFields()
+      ...buildIdleCashFields(),
+      ...buildModelAllocFields()
     });
   };
 
@@ -506,6 +532,146 @@ export function StrategyBacktestPage({
               />
             </div>
           </div>
+        </div>
+
+        {/* 多模型動態調度（模型自身反下行方差風險平價） */}
+        <div className="mb-3 rounded-xl border border-sky-500/20 bg-sky-500/[0.04] p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-medium text-sky-200">
+              多模型動態調度（依各模型自身近 N 日下行波動率自動調整配權：w ∝ 先驗 / (dnVol + 8%)^p）
+            </div>
+            <span className="text-[11px] text-slate-400">
+              無需均線硬切換：牛市自動偏向低跌波主升模型，崩盤自動轉向熊市波段模型與避險池
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">模型調度方式</label>
+              <select
+                className={inputClass}
+                value={modelAllocMode}
+                onChange={(e) => {
+                  const next = e.target.value as ResonanceModelAllocMode;
+                  setModelAllocMode(next);
+                  if (next === "inv_dnvol" && modelPool.length === 0 && savedModels.length >= 2) {
+                    const mU1 = savedModels.find((m) => m.params.trade_mode === "dual_engine_or") ?? savedModels[0];
+                    const mB2 = savedModels.find((m) => m.params.trade_mode === "bear_swing") ?? savedModels[1];
+                    setModelPool([
+                      { label: mU1.name, prior_weight: 2.0, params: { ...mU1.params } },
+                      { label: mB2.name, prior_weight: 1.0, params: { ...mB2.params } }
+                    ]);
+                  }
+                }}
+              >
+                <option value="single">單一模型（各標的固定模型）</option>
+                <option value="inv_dnvol">多模型反下行方差風險平價（自動切換）</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">下行波動回看天數</label>
+              <input
+                type="number"
+                min="10"
+                step="5"
+                className={inputClass}
+                disabled={modelAllocMode !== "inv_dnvol"}
+                value={modelAllocLookback}
+                onChange={(e) => setModelAllocLookback(Math.max(10, Number(e.target.value) || 30))}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">反下行波動次方 p（1.5~2.0）</label>
+              <input
+                type="number"
+                min="0.5"
+                step="0.5"
+                className={inputClass}
+                disabled={modelAllocMode !== "inv_dnvol"}
+                value={modelAllocPower}
+                onChange={(e) => setModelAllocPower(Math.max(0.5, Number(e.target.value) || 2.0))}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">調度頻率（每 N 交易日）</label>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                className={inputClass}
+                disabled={modelAllocMode !== "inv_dnvol"}
+                value={modelAllocEvery}
+                onChange={(e) => setModelAllocEvery(Math.max(1, Number(e.target.value) || 5))}
+              />
+            </div>
+          </div>
+
+          {modelAllocMode === "inv_dnvol" && (
+            <div className="mt-2.5 space-y-2 rounded-lg border border-white/10 bg-slate-950/60 p-2.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>動態模型池（至少 2 組正交模型，例：主升段模型 ×2.0 ＋ 熊市波段模型 ×1.0）</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = savedModels[0];
+                    if (!m) return;
+                    setModelPool((prev) => [...prev, { label: m.name, prior_weight: 1.0, params: { ...m.params } }]);
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-sky-400/30 px-2 py-0.5 text-[11px] text-sky-300 hover:border-sky-400/60"
+                >
+                  <Plus className="h-3 w-3" /> 加入池中模型
+                </button>
+              </div>
+              {modelPool.map((mp, idx) => (
+                <div key={idx} className="grid grid-cols-1 gap-2 md:grid-cols-12">
+                  <div className="md:col-span-8">
+                    <select
+                      className={inputClass}
+                      value={mp.label}
+                      onChange={(e) => {
+                        const found = savedModels.find((m) => m.name === e.target.value);
+                        if (!found) return;
+                        setModelPool((prev) =>
+                          prev.map((x, j) => (j === idx ? { ...x, label: found.name, params: { ...found.params } } : x))
+                        );
+                      }}
+                    >
+                      {!savedModels.some((m) => m.name === mp.label) && <option value={mp.label}>{mp.label}</option>}
+                      {savedModels.map((m) => (
+                        <option key={m.id} value={m.name}>
+                          {formatModelSelectLabel(m)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5 md:col-span-3">
+                    <span className="whitespace-nowrap text-[11px] text-slate-400">先驗權重</span>
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.5"
+                      className={inputClass}
+                      value={mp.prior_weight ?? 1.0}
+                      onChange={(e) =>
+                        setModelPool((prev) =>
+                          prev.map((x, j) => (j === idx ? { ...x, prior_weight: Math.max(0.1, Number(e.target.value) || 1) } : x))
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-end md:col-span-1">
+                    <button
+                      type="button"
+                      disabled={modelPool.length <= 2}
+                      onClick={() => setModelPool((prev) => prev.filter((_, j) => j !== idx))}
+                      className="rounded p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* 成分標的清單（支援新增任意標的，預留未來加入黃金/美債） */}
