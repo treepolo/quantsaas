@@ -594,7 +594,14 @@ export type ResonancePortfolioLegSpec = {
 };
 
 export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol";
-export type ResonanceModelAllocMode = "single" | "inv_dnvol" | "active_dnvol" | "global_inv_dnvol" | "norm_global_inv_dnvol" | "active_global_inv_dnvol";
+export type ResonanceModelAllocMode = "single" | "inv_dnvol" | "active_dnvol" | "global_inv_dnvol" | "norm_global_inv_dnvol" | "active_global_inv_dnvol" | "sortino_global" | "multi_sleeve";
+
+export type ResonancePortfolioSleeveSpec = {
+  label: string;
+  weight_pct: number;
+  config?: ResonancePortfolioConfig;
+  single_leg?: ResonancePortfolioLegSpec;
+};
 
 export type ResonancePortfolioModelPoolItem = {
   label: string;
@@ -619,8 +626,12 @@ export type ResonancePortfolioConfig = {
   model_alloc_eps?: number;
   model_alloc_max_slot_w?: number;
   model_alloc_idle_scale?: number;
+  model_alloc_mom_power?: number;
   portfolio_target_vol_pct?: number;
   portfolio_max_lev?: number;
+  dynamic_onboarding?: boolean;
+  use_leg_leverage?: boolean;
+  sleeves?: ResonancePortfolioSleeveSpec[];
 };
 
 export type ResonancePortfolioEquityPoint = {

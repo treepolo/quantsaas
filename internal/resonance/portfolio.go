@@ -28,7 +28,16 @@ const (
 	ModelAllocNormGlobalInvDnVol   = "norm_global_inv_dnvol"   // 資產波動正規化全域多槽反下行調度（以各標的自身252日下行波為基準，高波標的永不被稀釋）
 	ModelAllocActiveGlobalInvDnVol = "active_global_inv_dnvol" // 活躍優先全域多槽調度（閒置模型不瓜分資金，多頭波段由進攻原料滿載，熊市自動切換 B2/避險）
 	ModelAllocSortinoGlobal        = "sortino_global"          // 跨資產 Sortino 動能輪動調度（只配給正動能主升段槽位，依 正報酬^m / 下行波^p 動態集中重倉）
+	ModelAllocMultiSleeve          = "multi_sleeve"            // 跨資產分層子組合引擎（多組獨立子策略/跨資產趨勢腿按風險預算合成，支援晚上市資產動態進場與頂層10d下行波縮放）
 )
+
+// PortfolioSleeveSpec 跨資產分層子組合的單一子策略規格（可以是多標的/多模型子組合，或單標的獨立趨勢腿）。
+type PortfolioSleeveSpec struct {
+	Label     string            `json:"label"`
+	WeightPct float64           `json:"weight_pct"` // 目標權重（自動歸一化；晚上市子組合暖機前權重為0）
+	Config    *PortfolioConfig  `json:"config,omitempty"`
+	SingleLeg *PortfolioLegSpec `json:"single_leg,omitempty"`
+}
 
 type PortfolioModelPoolItem struct {
 	Label       string  `json:"label"`
@@ -68,6 +77,7 @@ type PortfolioConfig struct {
 	PortfolioMaxLev       float64                 `json:"portfolio_max_lev,omitempty"`        // max portfolio scale when vol target is on (1.0..1.5, default 1.35)
 	DynamicOnboarding     bool                    `json:"dynamic_onboarding,omitempty"`       // allow late-listed legs (e.g. GLD/TLT/DBC/BTC) to join seamlessly after warmup without truncating early history
 	UseLegLeverage        bool                    `json:"use_leg_leverage,omitempty"`         // per-leg LongLeverage/ShortLeverage/AnnualDragPct/DividendYieldPct override inside shared ModelPool
+	Sleeves               []PortfolioSleeveSpec   `json:"sleeves,omitempty"`                  // sub-portfolios / independent cross-asset legs when model_alloc_mode == "multi_sleeve"
 }
 
 // PortfolioPrecomp 供參數搜尋重複使用的預算結果（因果引擎對相同 K 線結果恆定，可安全快取）。
@@ -591,6 +601,9 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 // RunPortfolioBacktestPre 與 RunPortfolioBacktestWithSafeHavens 相同，但可帶入預算好的單模型回測（搜尋加速用）。
 func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig, pre *PortfolioPrecomp) (PortfolioBacktestResult, error) {
 	am := strings.TrimSpace(cfg.ModelAllocMode)
+	if am == ModelAllocMultiSleeve && len(cfg.Sleeves) >= 2 {
+		return runMultiSleevePortfolio(legBars, safeHavenBars, cfg)
+	}
 	if (am == ModelAllocGlobalInvDnVol || am == ModelAllocNormGlobalInvDnVol || am == ModelAllocActiveGlobalInvDnVol || am == ModelAllocSortinoGlobal) && len(cfg.ModelPool) >= 2 {
 		return runGlobalInvDnVolPortfolio(legBars, safeHavenBars, cfg, pre)
 	}

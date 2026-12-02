@@ -253,12 +253,14 @@ export function StrategyDepartmentPanel({
               {filtered.map((st) => {
                 const isStd4 = st.benchmark_scope === "standard_4";
                 const cfg = st.config;
+                const isSleeve = cfg?.model_alloc_mode === "multi_sleeve" && (cfg.sleeves?.length ?? 0) >= 2;
                 const isMulti =
                   (cfg?.model_alloc_mode === "inv_dnvol" ||
                     cfg?.model_alloc_mode === "active_dnvol" ||
                     cfg?.model_alloc_mode === "global_inv_dnvol" ||
                     cfg?.model_alloc_mode === "norm_global_inv_dnvol" ||
-                    cfg?.model_alloc_mode === "active_global_inv_dnvol") &&
+                    cfg?.model_alloc_mode === "active_global_inv_dnvol" ||
+                    cfg?.model_alloc_mode === "sortino_global") &&
                   (cfg.model_pool?.length ?? 0) >= 2;
                 const primaryLegParams = cfg?.legs?.[0]?.params;
                 const matchedSingle = !isMulti ? matchLibraryModel(primaryLegParams, libraryModels) : undefined;
@@ -323,7 +325,15 @@ export function StrategyDepartmentPanel({
                         <span className="rounded bg-slate-800 px-1.5 py-0.5">
                           費率={((cfg?.rebalance_fee_rate ?? 0) * 100).toFixed(2)}%
                         </span>
-                        {isMulti ? (
+                        {isSleeve ? (
+                          <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-emerald-200">
+                            跨資產分層子組合 ({cfg.sleeves!.length} 層
+                            {cfg.portfolio_target_vol_pct
+                              ? ` · 頂層10d下行縮放 ${cfg.portfolio_target_vol_pct}%/${cfg.portfolio_max_lev ?? 1.35}x`
+                              : ""}
+                            )
+                          </span>
+                        ) : isMulti ? (
                           <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
                             切換={cfg.model_alloc_mode} (lb={cfg.model_alloc_lookback ?? 30}d, p={cfg.model_alloc_power ?? 2}, 每
                             {cfg.model_alloc_every ?? 5}日, eps={cfg.model_alloc_eps ?? 0.08}
@@ -350,7 +360,23 @@ export function StrategyDepartmentPanel({
 
                       {/* 使用的模型庫模型與參數指紋 */}
                       <div className="space-y-1 border-t border-white/5 pt-1.5">
-                        {isMulti ? (
+                        {isSleeve ? (
+                          cfg.sleeves!.map((sl, idx) => (
+                            <div key={idx} className="font-mono text-[10px] text-slate-300">
+                              <span className="text-emerald-300">分層#{idx + 1} ({sl.weight_pct.toFixed(0)}%)</span>：
+                              <strong className="text-slate-100">{sl.label}</strong>
+                              {sl.single_leg ? (
+                                <span className="ml-1.5 text-slate-400">
+                                  [{sl.single_leg.symbol_label} {sl.single_leg.params.long_leverage}x · {sl.single_leg.params.trade_mode}]
+                                </span>
+                              ) : sl.config?.model_pool ? (
+                                <span className="ml-1.5 text-slate-400">
+                                  [{sl.config.model_alloc_mode} · {sl.config.model_pool.map((m) => m.label).join(" / ")}]
+                                </span>
+                              ) : null}
+                            </div>
+                          ))
+                        ) : isMulti ? (
                           cfg.model_pool!.map((mp, idx) => {
                             const matched = matchLibraryModel(mp.params, libraryModels);
                             return (

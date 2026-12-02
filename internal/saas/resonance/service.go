@@ -1314,12 +1314,24 @@ func (s *Service) loadPortfolioInputs(ctx context.Context, userID uint, req Port
 	var safeHavenBars map[string][]resengine.Bar
 	idleMode := strings.TrimSpace(req.Config.IdleCashMode)
 	cashSym := strings.TrimSpace(req.Config.SafeHavenCashSymbol)
+	symsToLoad := make([]string, 0, len(req.Config.SafeHavenSymbols)+6)
 	if (idleMode == resengine.IdleCashModeSafeHavenTop1 || idleMode == resengine.IdleCashModeSafeHavenEW || idleMode == resengine.IdleCashModeSafeHavenTop2InvVol) && (len(req.Config.SafeHavenSymbols) > 0 || cashSym != "") {
-		symsToLoad := make([]string, 0, len(req.Config.SafeHavenSymbols)+1)
 		symsToLoad = append(symsToLoad, req.Config.SafeHavenSymbols...)
 		if cashSym != "" {
 			symsToLoad = append(symsToLoad, cashSym)
 		}
+	}
+	if strings.TrimSpace(req.Config.ModelAllocMode) == resengine.ModelAllocMultiSleeve {
+		for _, sl := range req.Config.Sleeves {
+			if sl.Config != nil {
+				symsToLoad = append(symsToLoad, sl.Config.SafeHavenSymbols...)
+				if cs := strings.TrimSpace(sl.Config.SafeHavenCashSymbol); cs != "" {
+					symsToLoad = append(symsToLoad, cs)
+				}
+			}
+		}
+	}
+	if len(symsToLoad) > 0 {
 		safeHavenBars = make(map[string][]resengine.Bar, len(symsToLoad))
 		for _, rawSym := range symsToLoad {
 			sym := strings.TrimSpace(rawSym)
