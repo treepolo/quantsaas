@@ -58,10 +58,17 @@ func runMultiSleevePortfolio(
 		lbhMap map[string]float64
 		dayMs  map[string]int64
 		// Standalone summary for LegResults display
-		annPct float64
-		ddPct  float64
-		calmar float64
-		lev    float64
+		totRetPct float64
+		annPct    float64
+		ddPct     float64
+		uwBars    int
+		uwDays    int
+		calmar    float64
+		winRate   float64
+		trades    int
+		bhRetPct  float64
+		bhDDPct   float64
+		lev       float64
 	}
 
 	var allTrades []PortfolioTradeRecord
@@ -146,9 +153,24 @@ func runMultiSleevePortfolio(
 				allTrades = append(allTrades, tr)
 			}
 			ss.active = len(res.Equity) >= 2
+			ss.totRetPct = res.Summary.TotalReturnPct
 			ss.annPct = res.Summary.AnnualizedReturnPct
 			ss.ddPct = res.Summary.MaxDrawdownPct
+			ss.uwBars = res.Summary.MaxUnderwaterBars
+			ss.uwDays = res.Summary.MaxUnderwaterDays
 			ss.calmar = res.Summary.CalmarRatio
+			ss.trades = len(res.Trades)
+			if len(res.Trades) > 0 {
+				wCnt := 0
+				for _, tr := range res.Trades {
+					if tr.ReturnPct > 0 {
+						wCnt++
+					}
+				}
+				ss.winRate = round4(float64(wCnt) / float64(len(res.Trades)))
+			}
+			ss.bhRetPct = res.Summary.BuyHoldReturnPct
+			ss.bhDDPct = res.Summary.BuyHoldMaxDDPct
 			if len(subCfg.Legs) > 0 && subCfg.Legs[0].Params.LongLeverage > 0 {
 				ss.lev = subCfg.Legs[0].Params.LongLeverage
 			}
@@ -196,9 +218,16 @@ func runMultiSleevePortfolio(
 			}
 			allTrades = appendBacktestTrades(allTrades, bt, sym, sp.Label, sp.Label, sl.Params)
 			ss.active = len(ss.eqMap) >= 2
+			ss.totRetPct = bt.Summary.TotalReturnPct
 			ss.annPct = bt.Summary.AnnualizedReturnPct
 			ss.ddPct = bt.Summary.MaxDrawdownPct
+			ss.uwBars = bt.Summary.MaxUnderwaterBars
+			ss.uwDays = bt.Summary.MaxUnderwaterDays
 			ss.calmar = bt.Summary.CalmarRatio
+			ss.winRate = bt.Summary.WinRate
+			ss.trades = bt.Summary.TradeCount
+			ss.bhRetPct = bt.Summary.BuyHoldReturnPct
+			ss.bhDDPct = bt.Summary.BuyHoldMaxDDPct
 			ss.lev = sl.Params.LongLeverage
 		}
 		sleeves[sIdx] = ss
@@ -319,6 +348,36 @@ func runMultiSleevePortfolio(
 	prevRegime := ""
 	prevEvtScale := 1.0
 
+	// Dynamic sleeve allocation state (enabled when ModelAllocLookback > 0)
+	dynLB := cfg.ModelAllocLookback
+	dynEvery := cfg.ModelAllocEvery
+	if dynEvery <= 0 {
+		dynEvery = 5
+	}
+	dynPower := cfg.ModelAllocPower
+	if dynPower <= 0 {
+		dynPower = 2.0
+	}
+	dynMom := cfg.ModelAllocMomPower
+	if dynMom < 0 {
+		dynMom = 0
+	}
+	dynEps := cfg.ModelAllocEps
+	if dynEps <= 0 {
+		dynEps = 0.03
+	}
+	dynCap := cfg.ModelAllocMaxSlotW
+	if dynCap <= 0 {
+		dynCap = 0.65
+	}
+	sleeveHist := make([][]float64, nSleeves)
+	for s := 0; s < nSleeves; s++ {
+		sleeveHist[s] = make([]float64, 0, len(days))
+	}
+	shEqCurve := make([]float64, len(days))
+	shEqCurve[0] = 1.0
+	shPeak, shMaxDD := 1.0, 0.0
+
 	curve := make([]PortfolioEquityPoint, len(days))
 	total := 1.0
 	peak, maxDD := 1.0, 0.0
@@ -381,6 +440,19 @@ func runMultiSleevePortfolio(
 
 		fee := 0.0
 		if i > 0 {
+			shEqCurve[i] = shEqCurve[i-1] * math.Max(0.0001, 1.0+shRet)
+			if shEqCurve[i] > shPeak {
+				shPeak = shEqCurve[i]
+			}
+			if sd := (shEqCurve[i] - shPeak) / shPeak * 100.0; sd < shMaxDD {
+				shMaxDD = sd
+			}
+			for s := 0; s < nSleeves; s++ {
+				if live[s] {
+					sleeveHist[s] = append(sleeveHist[s], sRet[s])
+				}
+			}
+
 			// Causal 10d Fast Downside-Vol portfolio scaling
 			const portDnLB = 10
 			if portTargetVol > 0 && i >= portDnLB+2 {
@@ -421,8 +493,83 @@ func runMultiSleevePortfolio(
 				}
 			}
 
-			// Rebalance on schedule or when a new sleeve comes online
-			if newOnboard || shouldRebalDate(days[i-1], d) {
+			// Rebalance: dynamic sleeve allocation (if dynLB > 0) or scheduled target-weight rebalance
+			if dynLB > 0 && (newOnboard || (i >= 20 && (i-1)%dynEvery == 0)) {
+				tw := make([]float64, nSleeves)
+				sumTW := 0.0
+				for s := 0; s < nSleeves; s++ {
+					if !live[s] || sleeves[s].targetW <= 0 {
+						continue
+					}
+					arr := sleeveHist[s]
+					if len(arr) < 15 {
+						tw[s] = sleeves[s].targetW
+						sumTW += tw[s]
+						continue
+					}
+					st := len(arr) - dynLB
+					if st < 0 {
+						st = 0
+					}
+					winLen := len(arr) - st
+					sumNeg2 := 0.0
+					cumM := 1.0
+					for j := st; j < len(arr); j++ {
+						if arr[j] < 0 {
+							sumNeg2 += arr[j] * arr[j]
+						}
+						cumM *= math.Max(0.01, 1.0+arr[j])
+					}
+					dv := math.Sqrt((sumNeg2/float64(winLen))*252.0) + dynEps
+					annR := math.Pow(cumM, 252.0/float64(winLen)) - 1.0
+					momBoost := 1.0 + dynMom*math.Max(0.0, annR)
+					if annR < -0.15 {
+						momBoost *= 0.5
+					}
+					tw[s] = sleeves[s].targetW * momBoost / math.Pow(dv, dynPower)
+					sumTW += tw[s]
+				}
+				if sumTW > 0 {
+					for iter := 0; iter < 6; iter++ {
+						sw := 0.0
+						for s := range tw {
+							sw += tw[s]
+						}
+						if sw <= 0 {
+							break
+						}
+						over := false
+						for s := range tw {
+							tw[s] /= sw
+							if tw[s] > dynCap {
+								tw[s] = dynCap
+								over = true
+							}
+						}
+						if !over {
+							break
+						}
+					}
+					sw := 0.0
+					for s := range tw {
+						sw += tw[s]
+					}
+					if sw > 0 {
+						for s := range tw {
+							tw[s] /= sw
+						}
+					}
+					turn := 0.0
+					for s := 0; s < nSleeves; s++ {
+						turn += math.Abs(tw[s] - curW[s])
+					}
+					if turn > 0.01 {
+						total *= math.Max(0.0001, 1.0-(turn*0.5)*cfg.RebalanceFeeRate)
+						copy(curW, tw)
+						rebalCount++
+					}
+				}
+			} else if newOnboard || shouldRebalDate(days[i-1], d) {
 				tw := computeTargetW(live)
 				turn := 0.0
 				for s := 0; s < nSleeves; s++ {
@@ -684,16 +831,49 @@ func runMultiSleevePortfolio(
 	}
 	uwBars, uwDays, uwStart, uwEnd, uwOngoing := computeMaxUnderwater(pTimes, pEqs)
 
-	legResults := make([]PortfolioLegResult, nSleeves)
-	for s, ss := range sleeves {
-		legResults[s] = PortfolioLegResult{
+	legResults := make([]PortfolioLegResult, 0, nSleeves+1)
+	for _, ss := range sleeves {
+		legResults = append(legResults, PortfolioLegResult{
 			SymbolLabel:         ss.label,
 			WeightPct:           round2(ss.targetW),
 			LongLeverage:        ss.lev,
+			TotalReturnPct:      ss.totRetPct,
 			AnnualizedReturnPct: ss.annPct,
 			MaxDrawdownPct:      ss.ddPct,
+			MaxUnderwaterBars:   ss.uwBars,
+			MaxUnderwaterDays:   ss.uwDays,
 			CalmarRatio:         ss.calmar,
+			WinRate:             ss.winRate,
+			TradeCount:          ss.trades,
+			BuyHoldReturnPct:    ss.bhRetPct,
+			BuyHoldMaxDDPct:     ss.bhDDPct,
+		})
+	}
+	if useSafeHaven && len(shEqCurve) == len(days) && shSum/float64(nC) > 0.5 {
+		shFinal := shEqCurve[len(shEqCurve)-1]
+		shYrs := math.Max(0.05, float64(sleeves[0].dayMs[days[len(days)-1]]-sleeves[0].dayMs[days[0]])/(365.25*24*3600*1000))
+		shAnn := (math.Pow(math.Max(1e-9, shFinal), 1.0/shYrs) - 1.0) * 100.0
+		shCal := 0.0
+		if math.Abs(shMaxDD) >= 0.01 {
+			shCal = shAnn / math.Abs(shMaxDD)
 		}
+		shTimes := make([]int64, len(days))
+		for i, d := range days {
+			shTimes[i] = sleeves[0].dayMs[d]
+		}
+		shUWB, shUWD, _, _, _ := computeMaxUnderwater(shTimes, shEqCurve)
+		shLabel := fmt.Sprintf("避險資產（閒置停泊：%s）", strings.Join(cfg.SafeHavenSymbols, "/"))
+		legResults = append(legResults, PortfolioLegResult{
+			SymbolLabel:         shLabel,
+			WeightPct:           round2(shSum / float64(nC)),
+			LongLeverage:        1.0,
+			TotalReturnPct:      round2((shFinal - 1.0) * 100.0),
+			AnnualizedReturnPct: round2(shAnn),
+			MaxDrawdownPct:      round2(shMaxDD),
+			MaxUnderwaterBars:   shUWB,
+			MaxUnderwaterDays:   shUWD,
+			CalmarRatio:         round2(shCal),
+		})
 	}
 
 	allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)

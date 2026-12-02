@@ -367,9 +367,9 @@ func runGlobalInvDnVolPortfolio(
 		normByLeg := allocMode == ModelAllocNormGlobalInvDnVol || allocMode == ModelAllocActiveGlobalInvDnVol
 		activeOnly := allocMode == ModelAllocActiveGlobalInvDnVol
 		sortinoMode := allocMode == ModelAllocSortinoGlobal
-		momPower := cfg.ModelAllocMomPower
-		if momPower <= 0 {
-			momPower = 1.5
+		momTilt := cfg.ModelAllocMomPower
+		if sortinoMode && momTilt <= 0 {
+			momTilt = 1.5
 		}
 		if i >= 15 && ((i-1)%every == 0) && len(hist[0]) >= 10 {
 			rawW := make([]float64, nSlots)
@@ -428,7 +428,7 @@ func runGlobalInvDnVolPortfolio(
 					if arr[j] < 0 {
 						sumNeg2 += arr[j] * arr[j]
 					}
-					if sortinoMode {
+					if sortinoMode || momTilt > 0 {
 						cumMult *= math.Max(0.01, 1.0+arr[j])
 					}
 				}
@@ -448,10 +448,14 @@ func runGlobalInvDnVolPortfolio(
 						continue
 					}
 					activeCnt++
-					rawW[s] = effPrior * math.Pow(annRet, momPower) / math.Pow(dv, power)
+					rawW[s] = effPrior * math.Pow(annRet, momTilt) / math.Pow(dv, power)
 				} else {
 					if !isIdle {
 						activeCnt++
+					}
+					if momTilt > 0 {
+						annRet := math.Pow(cumMult, 252.0/float64(winLen)) - 1.0
+						effPrior *= 1.0 + momTilt*math.Max(0.0, annRet)
 					}
 					rawW[s] = effPrior / math.Pow(dv, power)
 				}
