@@ -21,8 +21,10 @@ import {
 import type { MarketChartSource } from "../../shared/services/marketData";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
+import { ChartRangeSlider, type ChartRange } from "../../shared/ui/ChartRangeSlider";
 import { UnderwaterChart } from "./UnderwaterChart";
 import { PortfolioAuditPanel } from "./PortfolioAuditPanel";
+import { PortfolioSymbolChartsPanel } from "./PortfolioSymbolChartsPanel";
 
 const inputClass =
   "h-8 w-full rounded-lg border border-white/10 bg-slate-950/75 px-2.5 text-xs text-slate-100 outline-none focus:border-sky-400/60";
@@ -41,12 +43,16 @@ function fmtDate(ms?: number) {
 
 function StrategyEquityChart({
   equity,
-  scale
+  scale,
+  onZoomRange
 }: {
   equity: ResonancePortfolioEquityPoint[];
   scale: "linear" | "log";
+  onZoomRange?: (startMs: number, endMs: number) => void;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [dragStartIdx, setDragStartIdx] = useState<number | null>(null);
+  const [dragCurrIdx, setDragCurrIdx] = useState<number | null>(null);
   if (equity.length < 2) return null;
 
   const w = 960;
@@ -58,16 +64,22 @@ function StrategyEquityChart({
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
-  const step = Math.max(1, Math.floor(equity.length / 450));
-  const sampled = equity.filter((_, idx) => idx % step === 0 || idx === equity.length - 1);
+  const step = equity.length > 900 ? Math.max(1, Math.floor(equity.length / 900)) : 1;
+  const sampled = step === 1 ? equity : equity.filter((_, idx) => idx % step === 0 || idx === equity.length - 1);
 
   const hasLev = sampled.some((p) => p.lev_buy_hold_equity && Math.abs(p.lev_buy_hold_equity - p.buy_hold_equity) > 0.01);
-  const valOf = (eq: number) => (scale === "log" ? Math.log10(Math.max(0.0001, eq)) : (eq - 1) * 100);
+  const baseStrat = Math.max(0.0001, sampled[0].equity);
+  const baseBH = Math.max(0.0001, sampled[0].buy_hold_equity);
+  const baseLBH = Math.max(0.0001, sampled[0].lev_buy_hold_equity || sampled[0].buy_hold_equity);
+  const valOf = (eq: number, base: number) => {
+    const rel = eq / base;
+    return scale === "log" ? Math.log10(Math.max(0.0001, rel)) : (rel - 1) * 100;
+  };
 
   const allVals: number[] = [];
   for (const p of sampled) {
-    allVals.push(valOf(p.equity), valOf(p.buy_hold_equity));
-    if (hasLev && p.lev_buy_hold_equity) allVals.push(valOf(p.lev_buy_hold_equity));
+    allVals.push(valOf(p.equity, baseStrat), valOf(p.buy_hold_equity, baseBH));
+    if (hasLev && p.lev_buy_hold_equity) allVals.push(valOf(p.lev_buy_hold_equity, baseLBH));
   }
   const minV = Math.min(...allVals);
   const maxV = Math.max(...allVals);
@@ -76,15 +88,23 @@ function StrategyEquityChart({
   const xOf = (idx: number) => padL + (idx / Math.max(1, sampled.length - 1)) * plotW;
   const yOf = (v: number) => padT + ((maxV - v) / span) * plotH;
 
-  const makePath = (getter: (p: ResonancePortfolioEquityPoint) => number) =>
-    sampled.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(valOf(getter(p))).toFixed(1)}`).join(" ");
+  const makePath = (getter: (p: ResonancePortfolioEquityPoint) => number, base: number) =>
+    sampled.map((p, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(valOf(getter(p), base)).toFixed(1)}`).join(" ");
 
-  const stratPath = makePath((p) => p.equity);
-  const bhPath = makePath((p) => p.buy_hold_equity);
-  const lbhPath = hasLev ? makePath((p) => p.lev_buy_hold_equity || p.buy_hold_equity) : "";
+  const stratPath = makePath((p) => p.equity, baseStrat);
+  const bhPath = makePath((p) => p.buy_hold_equity, baseBH);
+  const lbhPath = hasLev ? makePath((p) => p.lev_buy_hold_equity || p.buy_hold_equity, baseLBH) : "";
 
   const hoverPt = hoverIdx !== null && sampled[hoverIdx] ? sampled[hoverIdx] : null;
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => maxV - f * span);
+  const dragMin = dragStartIdx !== null && dragCurrIdx !== null ? Math.min(dragStartIdx, dragCurrIdx) : null;
+  const dragMax = dragStartIdx !== null && dragCurrIdx !== null ? Math.max(dragStartIdx, dragCurrIdx) : null;
+
+  const relIdx = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * w;
+    return Math.max(0, Math.min(sampled.length - 1, Math.round(((relX - padL) / plotW) * (sampled.length - 1))));
+  };
 
   return (
     <div className="space-y-1.5">
@@ -101,25 +121,42 @@ function StrategyEquityChart({
               <span className="h-2 w-2 rounded-full bg-amber-400" /> 槓桿買進持有
             </span>
           )}
+          <span className="text-[10px] text-slate-500">（拖曳框選可全圖連動放大）</span>
         </div>
         {hoverPt && (
           <div className="font-mono text-[11px] text-slate-200">
-            {fmtDate(hoverPt.time_ms)} ・ 策略 {fmtPct((hoverPt.equity - 1) * 100)} ・ 1x買持{" "}
-            {fmtPct((hoverPt.buy_hold_equity - 1) * 100)}
-            {hasLev && hoverPt.lev_buy_hold_equity ? ` ・ 槓桿買持 ${fmtPct((hoverPt.lev_buy_hold_equity - 1) * 100)}` : ""}
+            {fmtDate(hoverPt.time_ms)} ・ 策略 {fmtPct((hoverPt.equity / baseStrat - 1) * 100)} ・ 1x買持{" "}
+            {fmtPct((hoverPt.buy_hold_equity / baseBH - 1) * 100)}
+            {hasLev && hoverPt.lev_buy_hold_equity ? ` ・ 槓桿買持 ${fmtPct((hoverPt.lev_buy_hold_equity / baseLBH - 1) * 100)}` : ""}
+            {hoverPt.scale ? ` ・ 縮放 ${hoverPt.scale.toFixed(2)}x` : ""}
           </div>
         )}
       </div>
 
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        className="w-full select-none rounded-lg border border-white/10 bg-slate-950/60"
-        onMouseLeave={() => setHoverIdx(null)}
+        className="w-full cursor-crosshair select-none rounded-lg border border-white/10 bg-slate-950/60"
+        onMouseLeave={() => {
+          setHoverIdx(null);
+          setDragStartIdx(null);
+          setDragCurrIdx(null);
+        }}
+        onMouseDown={(e) => {
+          const idx = relIdx(e);
+          setDragStartIdx(idx);
+          setDragCurrIdx(idx);
+        }}
         onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = ((e.clientX - rect.left) / rect.width) * w;
-          const idx = Math.round(((relX - padL) / plotW) * (sampled.length - 1));
-          if (idx >= 0 && idx < sampled.length) setHoverIdx(idx);
+          const idx = relIdx(e);
+          setHoverIdx(idx);
+          if (dragStartIdx !== null) setDragCurrIdx(idx);
+        }}
+        onMouseUp={() => {
+          if (dragMin !== null && dragMax !== null && dragMax - dragMin >= 4 && onZoomRange) {
+            onZoomRange(sampled[dragMin].time_ms, sampled[dragMax].time_ms);
+          }
+          setDragStartIdx(null);
+          setDragCurrIdx(null);
         }}
       >
         {yTicks.map((tv, idx) => (
@@ -133,6 +170,17 @@ function StrategyEquityChart({
         <path d={bhPath} fill="none" stroke="#94a3b8" strokeWidth="1.2" strokeDasharray="4 3" />
         {hasLev && <path d={lbhPath} fill="none" stroke="#f59e0b" strokeWidth="1.2" strokeDasharray="2 2" opacity="0.8" />}
         <path d={stratPath} fill="none" stroke="#2dd4bf" strokeWidth="2" />
+        {dragMin !== null && dragMax !== null && dragMax > dragMin && (
+          <rect
+            x={xOf(dragMin)}
+            y={padT}
+            width={xOf(dragMax) - xOf(dragMin)}
+            height={plotH}
+            fill="rgba(45,212,191,0.18)"
+            stroke="#2dd4bf"
+            strokeWidth="1"
+          />
+        )}
         {hoverIdx !== null && sampled[hoverIdx] && (
           <line
             x1={xOf(hoverIdx)}
@@ -193,7 +241,50 @@ export function StrategyBacktestPage({
   const [loadedStrategyName, setLoadedStrategyName] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
   const [result, setResult] = useState<ResonancePortfolioBacktestResponse | null>(null);
+  const [chartRange, setChartRange] = useState<ChartRange | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
+
+  useEffect(() => {
+    const eq = result?.equity ?? [];
+    if (eq.length >= 2) {
+      setChartRange({ start: 0, end: eq.length - 1 });
+    } else {
+      setChartRange(null);
+    }
+  }, [result]);
+
+  const zoomToMsRange = (sMs: number, eMs: number) => {
+    const eq = result?.equity ?? [];
+    if (eq.length < 2) return;
+    let sIdx = 0;
+    let eIdx = eq.length - 1;
+    for (let i = 0; i < eq.length; i++) {
+      if (eq[i].time_ms >= sMs) {
+        sIdx = i;
+        break;
+      }
+    }
+    for (let i = eq.length - 1; i >= 0; i--) {
+      if (eq[i].time_ms <= eMs) {
+        eIdx = i;
+        break;
+      }
+    }
+    if (eIdx - sIdx >= 4) {
+      setChartRange({ start: sIdx, end: eIdx });
+    }
+  };
+
+  const visibleEquity = useMemo(() => {
+    const eq = result?.equity ?? [];
+    if (!chartRange || eq.length < 2) return eq;
+    const s = Math.max(0, Math.min(chartRange.start, eq.length - 2));
+    const e = Math.max(s + 1, Math.min(chartRange.end, eq.length - 1));
+    return eq.slice(s, e + 1);
+  }, [result?.equity, chartRange]);
+
+  const rangeStartMs = visibleEquity.length > 0 ? visibleEquity[0].time_ms : 0;
+  const rangeEndMs = visibleEquity.length > 0 ? visibleEquity[visibleEquity.length - 1].time_ms : 0;
   const [saveName, setSaveName] = useState("");
   const [saveNotes, setSaveNotes] = useState("");
   const [saveDispatchDesc, setSaveDispatchDesc] = useState("");
@@ -1039,43 +1130,82 @@ export function StrategyBacktestPage({
             </Card>
           </div>
 
-          {/* 累積報酬曲線（線性 / 對數 Log） */}
+          {/* 累積報酬曲線（線性 / 對數 Log・全圖連動縮放滑桿） */}
           <Card>
-            <CardHeader className="mb-2">
+            <CardHeader className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-sm">
-                組合累積報酬曲線（{equityScale === "log" ? "對數淨值 Log" : "線性累積報酬 %"}）
+                組合累積報酬曲線（{equityScale === "log" ? "對數淨值 Log" : "線性累積報酬 %"}・全圖連動縮放）
               </CardTitle>
-              <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setEquityScale("linear")}
-                  className={`rounded-md px-2 py-0.5 font-medium ${
-                    equityScale === "linear" ? "bg-teal-500/25 text-teal-200" : "text-slate-400"
-                  }`}
-                >
-                  線性 %
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEquityScale("log")}
-                  className={`rounded-md px-2 py-0.5 font-medium ${
-                    equityScale === "log" ? "bg-teal-500/25 text-teal-200" : "text-slate-400"
-                  }`}
-                >
-                  對數 Log
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-[11px]">
+                  {[
+                    { label: "近 1 年", days: 365 },
+                    { label: "近 3 年", days: 365 * 3 },
+                    { label: "2022 熊市", fixed: [Date.UTC(2021, 9, 1), Date.UTC(2023, 2, 31)] as [number, number] },
+                    { label: "2016~今", fixed: [Date.UTC(2016, 0, 1), Date.UTC(2028, 0, 1)] as [number, number] },
+                    { label: "全區間", days: 0 }
+                  ].map((q) => (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={() => {
+                        const eq = result.equity;
+                        if (eq.length < 2) return;
+                        if (q.fixed) {
+                          zoomToMsRange(q.fixed[0], Math.min(q.fixed[1], eq[eq.length - 1].time_ms));
+                        } else if (q.days && q.days > 0) {
+                          const endT = eq[eq.length - 1].time_ms;
+                          zoomToMsRange(endT - q.days * 86400 * 1000, endT);
+                        } else {
+                          setChartRange({ start: 0, end: eq.length - 1 });
+                        }
+                      }}
+                      className="rounded px-2 py-0.5 text-slate-300 hover:bg-white/10 hover:text-white"
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setEquityScale("linear")}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      equityScale === "linear" ? "bg-teal-500/25 text-teal-200" : "text-slate-400"
+                    }`}
+                  >
+                    線性 %
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEquityScale("log")}
+                    className={`rounded-md px-2 py-0.5 font-medium ${
+                      equityScale === "log" ? "bg-teal-500/25 text-teal-200" : "text-slate-400"
+                    }`}
+                  >
+                    對數 Log
+                  </button>
+                </div>
               </div>
             </CardHeader>
-            <StrategyEquityChart equity={result.equity} scale={equityScale} />
+            <StrategyEquityChart equity={visibleEquity} scale={equityScale} onZoomRange={zoomToMsRange} />
+            <ChartRangeSlider
+              range={chartRange}
+              total={result.equity.length}
+              startLabel={fmtDate(rangeStartMs)}
+              endLabel={fmtDate(rangeEndMs)}
+              onChange={setChartRange}
+              onReset={() => setChartRange({ start: 0, end: Math.max(0, result.equity.length - 1) })}
+            />
           </Card>
 
-          {/* 水下回撤曲線（Underwater Chart） */}
+          {/* 水下回撤曲線（Underwater Chart・連動縮放） */}
           <Card>
             <CardHeader className="mb-2">
               <CardTitle className="text-sm">組合水下回撤曲線（Underwater Chart・琥珀色標示最長水下期）</CardTitle>
             </CardHeader>
             <UnderwaterChart
-              points={result.equity}
+              points={visibleEquity}
               maxUnderwaterDays={result.summary.max_underwater_days}
               maxUnderwaterBars={result.summary.max_underwater_bars}
               maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
@@ -1083,6 +1213,17 @@ export function StrategyBacktestPage({
               maxUnderwaterOngoing={result.summary.max_underwater_ongoing}
             />
           </Card>
+
+          {/* 各成分商品行情與買賣訊號（含部位大小 % 與損益 %・全圖連動縮放） */}
+          {result.symbol_series && result.symbol_series.length > 0 && (
+            <PortfolioSymbolChartsPanel
+              series={result.symbol_series}
+              trades={result.trades ?? []}
+              startMs={rangeStartMs}
+              endMs={rangeEndMs}
+              onZoomRange={zoomToMsRange}
+            />
+          )}
 
           {/* 各成分標的歸因明細表 */}
           <Card>
@@ -1168,8 +1309,13 @@ export function StrategyBacktestPage({
             </Card>
           )}
 
-          {/* 透明化三件套：資金權重與縮放時間軸 / 市場狀態切換日誌 / 跨資產逐筆交易明細 */}
-          <PortfolioAuditPanel result={result} />
+          {/* 透明化三件套：資金權重與縮放時間軸 / 市場狀態切換日誌 / 跨資產逐筆交易明細（全圖連動縮放） */}
+          <PortfolioAuditPanel
+            result={result}
+            startMs={rangeStartMs}
+            endMs={rangeEndMs}
+            onZoomRange={zoomToMsRange}
+          />
         </>
       )}
     </div>

@@ -72,27 +72,23 @@ function ResonanceSignalChart({
   bars,
   signals,
   trades,
+  equity,
   showBoll,
-  preferFullRange = false
+  range,
+  onRangeChange
 }: {
   bars: ResonanceChartBar[];
   signals: ResonanceSignalMarker[];
   trades: ResonanceTradeRecord[];
+  equity: ResonanceBacktestResponse["equity"];
   showBoll: boolean;
-  preferFullRange?: boolean;
+  range: ChartRange | null;
+  onRangeChange: (next: ChartRange) => void;
 }) {
-  const [range, setRange] = useState<ChartRange | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [dragStartIdx, setDragStartIdx] = useState<number | null>(null);
+  const [dragCurrIdx, setDragCurrIdx] = useState<number | null>(null);
   const [markerMode, setMarkerMode] = useState<"trades" | "signals">("trades");
-
-  useEffect(() => {
-    if (bars.length === 0) {
-      setRange(null);
-      return;
-    }
-    const defaultWindow = preferFullRange && bars.length <= 1500 ? bars.length : Math.min(bars.length, 320);
-    setRange({ start: Math.max(0, bars.length - defaultWindow), end: bars.length - 1 });
-  }, [bars, preferFullRange]);
 
   const start = range?.start ?? 0;
   const end = range?.end ?? Math.max(0, bars.length - 1);
@@ -111,18 +107,29 @@ function ResonanceSignalChart({
     return m;
   }, [visibleSignals]);
 
+  const equityWeightByTime = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const pt of equity) {
+      const w = pt.weight_pct && pt.weight_pct > 0 ? pt.weight_pct : pt.position !== 0 ? 100 : 0;
+      m.set(pt.time_ms, w);
+    }
+    return m;
+  }, [equity]);
+
   const tradeMarkers = useMemo(() => {
     const out: TradeChartMarker[] = [];
     for (const tr of trades) {
+      const entryWt = equityWeightByTime.get(tr.entry_time_ms) ?? 100;
+      const wtLabel = `${entryWt.toFixed(0)}%`;
       if (tr.entry_index >= start && tr.entry_index <= end && bars[tr.entry_index]) {
         const eb = bars[tr.entry_index];
         out.push({
           index: tr.entry_index,
           kind: tr.side === "long" ? "long_entry" : "short_entry",
           price: tr.side === "long" ? eb.low : eb.high,
-          short: tr.side === "long" ? "多進" : "空進",
+          short: `${tr.side === "long" ? "多進" : "空進"} ${wtLabel}`,
           color: tr.side === "long" ? "#10b981" : "#a855f7",
-          detail: `#${tr.trade_id} ${tr.side === "long" ? "做多進場" : "做空進場"}（${tr.entry_reason}）`
+          detail: `#${tr.trade_id} ${tr.side === "long" ? "做多進場" : "做空進場"}・部位 ${wtLabel}（${tr.entry_reason}）`
         });
       }
       if (tr.exit_index >= start && tr.exit_index <= end && bars[tr.exit_index]) {
@@ -135,12 +142,12 @@ function ResonanceSignalChart({
           price: tr.side === "long" ? xb.high : xb.low,
           short: isStop ? "停損" : `${tr.return_pct >= 0 ? "+" : ""}${tr.return_pct.toFixed(0)}%`,
           color: isStop ? "#ef4444" : isWin ? "#38bdf8" : "#94a3b8",
-          detail: `#${tr.trade_id} ${tr.exit_reason}・持有 ${tr.hold_bars} 根・損益 ${fmtPct(tr.return_pct)}`
+          detail: `#${tr.trade_id} ${tr.exit_reason}・部位 ${wtLabel}・持有 ${tr.hold_bars} 根・損益 ${fmtPct(tr.return_pct)}`
         });
       }
     }
     return out;
-  }, [trades, bars, start, end]);
+  }, [trades, bars, start, end, equityWeightByTime]);
 
   const tradeMarkerMap = useMemo(() => {
     const m = new Map<number, TradeChartMarker[]>();
@@ -285,13 +292,36 @@ function ResonanceSignalChart({
       <div className="overflow-x-auto">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="h-[340px] w-full min-w-[600px] select-none rounded-xl border border-white/10 bg-[#070d1b] sm:h-[400px]"
-          onMouseLeave={() => setHoverIdx(null)}
+          className="h-[340px] w-full min-w-[600px] cursor-crosshair select-none rounded-xl border border-white/10 bg-[#070d1b] sm:h-[400px]"
+          onMouseLeave={() => {
+            setHoverIdx(null);
+            setDragStartIdx(null);
+            setDragCurrIdx(null);
+          }}
+          onMouseDown={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = ((e.clientX - rect.left) / rect.width) * width;
+            const idx = Math.max(0, Math.min(visibleBars.length - 1, Math.round(((relX - left) / Math.max(1, plotW)) * Math.max(0, visibleBars.length - 1))));
+            setDragStartIdx(idx);
+            setDragCurrIdx(idx);
+          }}
           onMouseMove={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const relX = ((e.clientX - rect.left) / rect.width) * width;
-            const idx = Math.round(((relX - left) / Math.max(1, plotW)) * Math.max(0, visibleBars.length - 1));
-            if (idx >= 0 && idx < visibleBars.length) setHoverIdx(idx);
+            const idx = Math.max(0, Math.min(visibleBars.length - 1, Math.round(((relX - left) / Math.max(1, plotW)) * Math.max(0, visibleBars.length - 1))));
+            setHoverIdx(idx);
+            if (dragStartIdx !== null) setDragCurrIdx(idx);
+          }}
+          onMouseUp={() => {
+            if (dragStartIdx !== null && dragCurrIdx !== null) {
+              const lo = Math.min(dragStartIdx, dragCurrIdx);
+              const hi = Math.max(dragStartIdx, dragCurrIdx);
+              if (hi - lo >= 4) {
+                onRangeChange({ start: start + lo, end: start + hi });
+              }
+            }
+            setDragStartIdx(null);
+            setDragCurrIdx(null);
           }}
         >
           {/* Horizontal grid & Y axis */}
@@ -419,6 +449,19 @@ function ResonanceSignalChart({
                 );
               })}
 
+          {/* Drag zoom selection overlay */}
+          {dragStartIdx !== null && dragCurrIdx !== null && dragCurrIdx !== dragStartIdx && (
+            <rect
+              x={xAt(Math.min(dragStartIdx, dragCurrIdx))}
+              y={top}
+              width={xAt(Math.max(dragStartIdx, dragCurrIdx)) - xAt(Math.min(dragStartIdx, dragCurrIdx))}
+              height={height - top - bottom}
+              fill="rgba(45,212,191,0.16)"
+              stroke="#2dd4bf"
+              strokeWidth="1"
+            />
+          )}
+
           {/* Crosshair */}
           {hoverIdx !== null && visibleBars[hoverIdx] && (
             <line
@@ -451,8 +494,8 @@ function ResonanceSignalChart({
           total={bars.length}
           startLabel={fmtDate(bars[range.start]?.time_ms ?? bars[0].time_ms)}
           endLabel={fmtDate(bars[range.end]?.time_ms ?? bars[bars.length - 1].time_ms)}
-          onChange={setRange}
-          onReset={() => setRange({ start: 0, end: bars.length - 1 })}
+          onChange={onRangeChange}
+          onReset={() => onRangeChange({ start: 0, end: bars.length - 1 })}
         />
       )}
     </div>
@@ -665,10 +708,54 @@ export function ResonanceSwingPage() {
     }
   };
 
+  const [modelChartRange, setModelChartRange] = useState<ChartRange | null>(null);
+
+  useEffect(() => {
+    if (!result || result.bars.length === 0) {
+      setModelChartRange(null);
+      return;
+    }
+    const preferFull = Boolean(startDate || endDate);
+    const defaultWindow = preferFull && result.bars.length <= 1500 ? result.bars.length : Math.min(result.bars.length, 320);
+    setModelChartRange({
+      start: Math.max(0, result.bars.length - defaultWindow),
+      end: result.bars.length - 1
+    });
+  }, [result, startDate, endDate]);
+
+  const modelRangeStartMs = useMemo(() => {
+    if (!result || result.bars.length === 0) return 0;
+    const s = modelChartRange ? Math.max(0, Math.min(modelChartRange.start, result.bars.length - 1)) : 0;
+    return result.bars[s]?.time_ms ?? result.bars[0].time_ms;
+  }, [result, modelChartRange]);
+
+  const modelRangeEndMs = useMemo(() => {
+    if (!result || result.bars.length === 0) return 0;
+    const e = modelChartRange ? Math.max(0, Math.min(modelChartRange.end, result.bars.length - 1)) : result.bars.length - 1;
+    return result.bars[e]?.time_ms ?? result.bars[result.bars.length - 1].time_ms;
+  }, [result, modelChartRange]);
+
+  const visibleModelEquity = useMemo(() => {
+    if (!result) return [];
+    if (!modelRangeStartMs || !modelRangeEndMs) return result.equity;
+    const sliced = result.equity.filter((pt) => pt.time_ms >= modelRangeStartMs && pt.time_ms <= modelRangeEndMs);
+    return sliced.length >= 2 ? sliced : result.equity;
+  }, [result, modelRangeStartMs, modelRangeEndMs]);
+
+  const modelTradeWeightMap = useMemo(() => {
+    const m = new Map<number, number>();
+    if (!result) return m;
+    for (const pt of result.equity) {
+      const w = pt.weight_pct !== undefined && pt.weight_pct > 0 ? pt.weight_pct : pt.position !== 0 ? 100 : 0;
+      m.set(pt.time_ms, w);
+    }
+    return m;
+  }, [result]);
+
   const equityChartData = useMemo(() => {
     if (!result) return [];
-    const eq = result.equity;
-    const step = Math.max(1, Math.floor(eq.length / 400));
+    const eq = visibleModelEquity;
+    const step = eq.length > 800 ? Math.max(1, Math.floor(eq.length / 800)) : 1;
     const compMaps = comparisons.map((c) => {
       const m = new Map<number, number>();
       for (const pt of c.result.equity) {
@@ -712,7 +799,7 @@ export function ResonanceSwingPage() {
         });
         return row;
       });
-  }, [result, comparisons, equityScale]);
+  }, [result, visibleModelEquity, comparisons, equityScale]);
 
   const yearlyBreakdown = useMemo(() => {
     if (!result || result.equity.length < 2) return [];
@@ -1258,8 +1345,10 @@ export function ResonanceSwingPage() {
               bars={result.bars}
               signals={result.signals}
               trades={result.trades}
+              equity={result.equity}
               showBoll={showBoll}
-              preferFullRange={Boolean(startDate || endDate)}
+              range={modelChartRange}
+              onRangeChange={setModelChartRange}
             />
           </Card>
 
@@ -1339,7 +1428,7 @@ export function ResonanceSwingPage() {
 
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <RechartsLineChart data={equityChartData}>
+                <RechartsLineChart data={equityChartData} syncId="model-backtest">
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
                   <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={40} />
                   <YAxis
@@ -1401,7 +1490,7 @@ export function ResonanceSwingPage() {
               </div>
               <div className="h-28 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={equityChartData}>
+                  <AreaChart data={equityChartData} syncId="model-backtest">
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.10)" />
                     <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={40} />
                     <YAxis
@@ -1429,13 +1518,13 @@ export function ResonanceSwingPage() {
             </div>
           </Card>
 
-          {/* 水下回撤曲線（Underwater Chart） */}
+          {/* 水下回撤曲線（Underwater Chart・與主圖連動縮放） */}
           <Card>
             <CardHeader className="mb-2">
-              <CardTitle className="text-sm">水下回撤曲線（Underwater Chart・琥珀色標示最長水下期）</CardTitle>
+              <CardTitle className="text-sm">水下回撤曲線（Underwater Chart・琥珀色標示最長水下期・全圖連動縮放）</CardTitle>
             </CardHeader>
             <UnderwaterChart
-              points={result.equity}
+              points={visibleModelEquity}
               maxUnderwaterDays={result.summary.max_underwater_days}
               maxUnderwaterBars={result.summary.max_underwater_bars}
               maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
@@ -1494,6 +1583,7 @@ export function ResonanceSwingPage() {
                   <tr>
                     <th className="py-2 pr-2">#</th>
                     <th className="py-2 pr-2">方向</th>
+                    <th className="py-2 pr-2 text-right">部位大小</th>
                     <th className="py-2 pr-2">進場日期</th>
                     <th className="py-2 pr-2">進場價 / 訊號</th>
                     <th className="py-2 pr-2">出場日期</th>
@@ -1519,6 +1609,9 @@ export function ResonanceSwingPage() {
                           >
                             {tr.side === "long" ? "做多" : "做空"}
                           </span>
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono text-amber-300">
+                          {(modelTradeWeightMap.get(tr.entry_time_ms) ?? 100).toFixed(0)}%
                         </td>
                         <td className="py-2 pr-2 font-mono">{fmtDate(tr.entry_time_ms)}</td>
                         <td className="py-2 pr-2 font-mono">

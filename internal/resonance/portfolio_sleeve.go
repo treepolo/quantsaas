@@ -72,6 +72,15 @@ func runMultiSleevePortfolio(
 	}
 
 	var allTrades []PortfolioTradeRecord
+	seenSeries := make(map[string]bool)
+	var symbolSeries []PortfolioSymbolSeries
+	addSeries := func(s PortfolioSymbolSeries) {
+		if s.Symbol == "" || len(s.Bars) == 0 || seenSeries[s.Symbol] {
+			return
+		}
+		seenSeries[s.Symbol] = true
+		symbolSeries = append(symbolSeries, s)
+	}
 	sleeves := make([]sleeveSeries, nSleeves)
 	for sIdx, sp := range cfg.Sleeves {
 		ss := sleeveSeries{
@@ -152,6 +161,9 @@ func runMultiSleevePortfolio(
 				tr.SleeveLabel = sp.Label
 				allTrades = append(allTrades, tr)
 			}
+			for _, ssItem := range res.SymbolSeries {
+				addSeries(ssItem)
+			}
 			ss.active = len(res.Equity) >= 2
 			ss.totRetPct = res.Summary.TotalReturnPct
 			ss.annPct = res.Summary.AnnualizedReturnPct
@@ -216,6 +228,7 @@ func runMultiSleevePortfolio(
 			if sym == "" {
 				sym = sl.InstrumentID
 			}
+			addSeries(buildPortfolioSymbolSeries(b, sym, sym, sl.Params.LongLeverage, 0, 0))
 			allTrades = appendBacktestTrades(allTrades, bt, sym, sp.Label, sp.Label, sl.Params)
 			ss.active = len(ss.eqMap) >= 2
 			ss.totRetPct = bt.Summary.TotalReturnPct
@@ -629,6 +642,15 @@ func runMultiSleevePortfolio(
 		if shPct > 0.5 {
 			buckets["避險資產"] = math.Min(100.0, shPct)
 		}
+		if tot := longPct + shortPct + shPct; tot > 100.0 {
+			ratio := 100.0 / tot
+			longPct *= ratio
+			shortPct *= ratio
+			shPct *= ratio
+			for bk := range buckets {
+				buckets[bk] *= ratio
+			}
+		}
 		cashPct := math.Max(0, 100.0-longPct-shortPct-shPct)
 		dayRegime := classifyPortfolioRegime(longPct, shortPct, shPct)
 		scaleChanged := math.Abs(curScale-prevEvtScale) >= 0.25
@@ -668,22 +690,21 @@ func runMultiSleevePortfolio(
 			prevRegime = dayRegime
 			prevEvtScale = curScale
 		}
-		if i == 0 || i == len(days)-1 || i%5 == 0 || regimeChanged || scaleChanged || newOnboard {
-			cleanB := make(map[string]float64, len(buckets))
-			for bk, bv := range buckets {
-				cleanB[bk] = round2(bv)
-			}
-			allocTimeline = append(allocTimeline, PortfolioAllocPoint{
-				TimeMs:        sleeves[0].dayMs[d],
-				Regime:        dayRegime,
-				Scale:         round2(curScale),
-				LongPct:       round2(longPct),
-				ShortPct:      round2(shortPct),
-				SafeHavenPct:  round2(math.Min(100.0, shPct)),
-				CashPct:       round2(cashPct),
-				BucketWeights: cleanB,
-			})
+		// Record EVERY trading day for exact daily zoom & signal alignment
+		cleanB := make(map[string]float64, len(buckets))
+		for bk, bv := range buckets {
+			cleanB[bk] = round2(bv)
 		}
+		allocTimeline = append(allocTimeline, PortfolioAllocPoint{
+			TimeMs:        sleeves[0].dayMs[d],
+			Regime:        dayRegime,
+			Scale:         round2(curScale),
+			LongPct:       round2(longPct),
+			ShortPct:      round2(shortPct),
+			SafeHavenPct:  round2(math.Min(100.0, shPct)),
+			CashPct:       round2(cashPct),
+			BucketWeights: cleanB,
+		})
 
 		curve[i] = PortfolioEquityPoint{
 			TimeMs:           sleeves[0].dayMs[d],
@@ -915,5 +936,6 @@ func runMultiSleevePortfolio(
 		Trades:        allTrades,
 		AllocTimeline: allocTimeline,
 		RegimeEvents:  regimeEvents,
+		SymbolSeries:  symbolSeries,
 	}, nil
 }

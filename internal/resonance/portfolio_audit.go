@@ -57,7 +57,11 @@ func describeRegimeTransition(fromR, toR string, longPct, shortPct, shPct, prevS
 	return ""
 }
 
-func appendBacktestTrades(dst []PortfolioTradeRecord, bt BacktestResult, symbol, modelLabel, sleeveLabel string, p Params) []PortfolioTradeRecord {
+func appendBacktestTrades(dst []PortfolioTradeRecord, bt BacktestResult, symbol, modelLabel, sleeveLabel string, p Params, weightLookup ...func(entryTimeMs int64) float64) []PortfolioTradeRecord {
+	var lookup func(int64) float64
+	if len(weightLookup) > 0 {
+		lookup = weightLookup[0]
+	}
 	for _, tr := range bt.Trades {
 		lev := p.LongLeverage
 		if tr.Side == "short" {
@@ -66,12 +70,23 @@ func appendBacktestTrades(dst []PortfolioTradeRecord, bt BacktestResult, symbol,
 		if lev <= 0 {
 			lev = 1.0
 		}
+		wtPct := 0.0
+		if lookup != nil {
+			wtPct = lookup(tr.EntryTimeMs)
+		}
+		if wtPct <= 0 && tr.EntryIndex >= 0 && tr.EntryIndex < len(bt.Equity) {
+			wtPct = math.Abs(bt.Equity[tr.EntryIndex].WeightPct)
+			if wtPct <= 0 {
+				wtPct = 100.0
+			}
+		}
 		dst = append(dst, PortfolioTradeRecord{
 			Symbol:      symbol,
 			ModelLabel:  modelLabel,
 			SleeveLabel: sleeveLabel,
 			Side:        tr.Side,
 			Leverage:    round2(lev),
+			WeightPct:   round2(wtPct),
 			EntryTimeMs: tr.EntryTimeMs,
 			EntryPrice:  tr.EntryPrice,
 			EntryReason: tr.EntryReason,
@@ -83,6 +98,34 @@ func appendBacktestTrades(dst []PortfolioTradeRecord, bt BacktestResult, symbol,
 		})
 	}
 	return dst
+}
+
+func buildPortfolioSymbolSeries(bars []Bar, symbol, label string, lev float64, minMs, maxMs int64) PortfolioSymbolSeries {
+	if lev <= 0 {
+		lev = 1.0
+	}
+	pts := make([]PortfolioSymbolPoint, 0, len(bars))
+	for _, b := range bars {
+		if minMs > 0 && b.TimeMs < minMs {
+			continue
+		}
+		if maxMs > 0 && b.TimeMs > maxMs {
+			continue
+		}
+		pts = append(pts, PortfolioSymbolPoint{
+			TimeMs: b.TimeMs,
+			Open:   b.Open,
+			High:   b.High,
+			Low:    b.Low,
+			Close:  b.Close,
+		})
+	}
+	return PortfolioSymbolSeries{
+		Symbol:   symbol,
+		Label:    label,
+		Leverage: round2(lev),
+		Bars:     pts,
+	}
 }
 
 func finalizePortfolioTrades(trades []PortfolioTradeRecord, evalStartMs int64) []PortfolioTradeRecord {

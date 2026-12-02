@@ -3,8 +3,9 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ComposedChart,
   Line,
-  LineChart,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -16,6 +17,9 @@ import type { ResonancePortfolioBacktestResponse } from "../../shared/services/r
 
 type Props = {
   result: ResonancePortfolioBacktestResponse;
+  startMs?: number;
+  endMs?: number;
+  onZoomRange?: (nextStartMs: number, nextEndMs: number) => void;
 };
 
 const fmtDate = (ms: number) => {
@@ -41,7 +45,7 @@ const BUCKET_COLORS = [
   "#64748b"  // slate
 ];
 
-export function PortfolioAuditPanel({ result }: Props) {
+export function PortfolioAuditPanel({ result, startMs, endMs, onZoomRange }: Props) {
   const [tab, setTab] = useState<"alloc" | "regime" | "trades">("alloc");
   const [symbolFilter, setSymbolFilter] = useState<string>("ALL");
   const [sideFilter, setSideFilter] = useState<string>("ALL");
@@ -49,19 +53,28 @@ export function PortfolioAuditPanel({ result }: Props) {
   const [regimeFilter, setRegimeFilter] = useState<string>("ALL");
   const [tradePage, setTradePage] = useState(0);
   const [eventPage, setEventPage] = useState(0);
+  const [dragStartDate, setDragStartDate] = useState<string | null>(null);
+  const [dragEndDate, setDragEndDate] = useState<string | null>(null);
 
   const allocData = useMemo(() => {
-    const raw = result.alloc_timeline ?? [];
-    // Downsample gently if > 600 points for smooth chart interaction
-    const step = raw.length > 600 ? Math.ceil(raw.length / 600) : 1;
+    const rawAll = result.alloc_timeline ?? [];
+    const raw =
+      startMs !== undefined && endMs !== undefined
+        ? rawAll.filter((pt) => pt.time_ms >= startMs && pt.time_ms <= endMs)
+        : rawAll;
+    // Render 100% exact daily bars when visible slice <= 1200 trading days (~5 years); gently thin only when viewing 20+ years
+    const step = raw.length > 1200 ? Math.ceil(raw.length / 1200) : 1;
     const out: Array<Record<string, number | string>> = [];
     for (let i = 0; i < raw.length; i += step) {
       const pt = raw[i];
+      const sc = pt.scale || 1;
+      const marginPct = Math.max(0, Number(((sc - 1) * 100).toFixed(1)));
       const row: Record<string, number | string> = {
         date: fmtDate(pt.time_ms),
         time_ms: pt.time_ms,
         regime: pt.regime,
-        scale: pt.scale || 1,
+        scale: sc,
+        融資借入: marginPct,
         多頭倉位: pt.long_pct,
         做空倉位: pt.short_pct,
         避險資產: pt.safe_haven_pct,
@@ -75,7 +88,66 @@ export function PortfolioAuditPanel({ result }: Props) {
       out.push(row);
     }
     return out;
-  }, [result.alloc_timeline]);
+  }, [result.alloc_timeline, startMs, endMs]);
+
+  const marginSummary = useMemo(() => {
+    const rawAll = result.alloc_timeline ?? [];
+    const raw =
+      startMs !== undefined && endMs !== undefined
+        ? rawAll.filter((pt) => pt.time_ms >= startMs && pt.time_ms <= endMs)
+        : rawAll;
+    if (raw.length === 0) return { avgScale: 1, maxScale: 1, avgMarginPct: 0, marginDaysPct: 0 };
+    let sumS = 0;
+    let maxS = 1;
+    let sumM = 0;
+    let mDays = 0;
+    for (const pt of raw) {
+      const s = pt.scale || 1;
+      sumS += s;
+      if (s > maxS) maxS = s;
+      if (s > 1.01) {
+        sumM += (s - 1) * 100;
+        mDays++;
+      }
+    }
+    return {
+      avgScale: sumS / raw.length,
+      maxScale: maxS,
+      avgMarginPct: sumM / raw.length,
+      marginDaysPct: (mDays / raw.length) * 100
+    };
+  }, [result.alloc_timeline, startMs, endMs]);
+
+  const dateToMs = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const row of allocData) {
+      m.set(String(row.date), Number(row.time_ms));
+    }
+    return m;
+  }, [allocData]);
+
+  const handleDragMouseDown = (state: { activeLabel?: string | number }) => {
+    if (state?.activeLabel) {
+      setDragStartDate(String(state.activeLabel));
+      setDragEndDate(String(state.activeLabel));
+    }
+  };
+  const handleDragMouseMove = (state: { activeLabel?: string | number }) => {
+    if (dragStartDate && state?.activeLabel) {
+      setDragEndDate(String(state.activeLabel));
+    }
+  };
+  const handleDragMouseUp = () => {
+    if (dragStartDate && dragEndDate && onZoomRange) {
+      const t1 = dateToMs.get(dragStartDate);
+      const t2 = dateToMs.get(dragEndDate);
+      if (t1 && t2 && Math.abs(t2 - t1) >= 4 * 86400 * 1000) {
+        onZoomRange(Math.min(t1, t2), Math.max(t1, t2));
+      }
+    }
+    setDragStartDate(null);
+    setDragEndDate(null);
+  };
 
   const bucketKeys = useMemo(() => {
     const set = new Set<string>();
@@ -192,11 +264,11 @@ export function PortfolioAuditPanel({ result }: Props) {
 
       {tab === "alloc" && (
         <div className="space-y-4">
-          {/* 1. 多空與避險結構堆疊圖 */}
+          {/* 1. 自有本金 100% 多空與避險結構堆疊圖 */}
           <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-medium text-slate-200">
-                資金配置時間軸（多頭倉位 / 熊市做空 / 避險資產 / 閒置現金 %）
+                自有本金 100% 資金配置時間軸（多頭 / 做空 / 避險 / 閒置，合計嚴格 100%・拖曳可連動放大）
               </span>
               <div className="flex flex-wrap gap-3 text-[11px]">
                 <span className="text-emerald-300">■ 多頭倉位</span>
@@ -205,23 +277,41 @@ export function PortfolioAuditPanel({ result }: Props) {
                 <span className="text-slate-400">■ 現金閒置</span>
               </div>
             </div>
-            <div className="h-56 w-full">
+            <div className="h-56 w-full select-none">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={allocData} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
+                <AreaChart
+                  data={allocData}
+                  syncId="portfolio-audit"
+                  margin={{ top: 6, right: 12, left: 4, bottom: 0 }}
+                  onMouseDown={handleDragMouseDown}
+                  onMouseMove={handleDragMouseMove}
+                  onMouseUp={handleDragMouseUp}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
                   <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#94a3b8" }} minTickGap={45} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#94a3b8" }} unit="%" width={42} />
+                  <YAxis
+                    domain={[0, 100]}
+                    ticks={[0, 25, 50, 75, 100]}
+                    allowDataOverflow
+                    tick={{ fontSize: 10, fill: "#94a3b8" }}
+                    tickFormatter={(v) => `${v}%`}
+                    width={46}
+                  />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: "#0f172a",
                       border: "1px solid rgba(148,163,184,0.25)",
                       fontSize: 11
                     }}
+                    formatter={(v: number) => `${Number(v).toFixed(1)}%`}
                   />
-                  <Area type="monotone" dataKey="多頭倉位" stackId="1" stroke="#10b981" fill="#10b981" fillOpacity={0.55} />
-                  <Area type="monotone" dataKey="做空倉位" stackId="1" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.6} />
-                  <Area type="monotone" dataKey="避險資產" stackId="1" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.55} />
-                  <Area type="monotone" dataKey="現金閒置" stackId="1" stroke="#475569" fill="#475569" fillOpacity={0.35} />
+                  <Area type="stepAfter" dataKey="多頭倉位" stackId="1" stroke="#10b981" fill="#10b981" fillOpacity={0.55} isAnimationActive={false} />
+                  <Area type="stepAfter" dataKey="做空倉位" stackId="1" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.6} isAnimationActive={false} />
+                  <Area type="stepAfter" dataKey="避險資產" stackId="1" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.55} isAnimationActive={false} />
+                  <Area type="stepAfter" dataKey="現金閒置" stackId="1" stroke="#475569" fill="#475569" fillOpacity={0.35} isAnimationActive={false} />
+                  {dragStartDate && dragEndDate && (
+                    <ReferenceArea x1={dragStartDate} x2={dragEndDate} fill="rgba(45,212,191,0.2)" stroke="#2dd4bf" />
+                  )}
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -231,7 +321,7 @@ export function PortfolioAuditPanel({ result }: Props) {
           {bucketKeys.length > 1 && (
             <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-slate-200">各分層／模型池實際資金權重分配 (%)</span>
+                <span className="font-medium text-slate-200">各分層／模型池自有資金權重分配（合計 ≤ 100%）</span>
                 <div className="flex flex-wrap gap-2.5 text-[10px]">
                   {bucketKeys.map((k, idx) => (
                     <span key={k} style={{ color: BUCKET_COLORS[idx % BUCKET_COLORS.length] }}>
@@ -240,59 +330,134 @@ export function PortfolioAuditPanel({ result }: Props) {
                   ))}
                 </div>
               </div>
-              <div className="h-52 w-full">
+              <div className="h-52 w-full select-none">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={allocData} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
+                  <AreaChart
+                    data={allocData}
+                    syncId="portfolio-audit"
+                    margin={{ top: 6, right: 12, left: 4, bottom: 0 }}
+                    onMouseDown={handleDragMouseDown}
+                    onMouseMove={handleDragMouseMove}
+                    onMouseUp={handleDragMouseUp}
+                  >
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
                     <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#94a3b8" }} minTickGap={45} />
-                    <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: "#94a3b8" }} unit="%" width={42} />
+                    <YAxis
+                      domain={[0, 100]}
+                      ticks={[0, 25, 50, 75, 100]}
+                      allowDataOverflow
+                      tick={{ fontSize: 10, fill: "#94a3b8" }}
+                      tickFormatter={(v) => `${v}%`}
+                      width={46}
+                    />
                     <Tooltip
                       contentStyle={{
                         backgroundColor: "#0f172a",
                         border: "1px solid rgba(148,163,184,0.25)",
                         fontSize: 11
                       }}
+                      formatter={(v: number) => `${Number(v).toFixed(1)}%`}
                     />
                     {bucketKeys.map((k, idx) => (
                       <Area
                         key={k}
-                        type="monotone"
+                        type="stepAfter"
                         dataKey={`b_${k}`}
                         name={k}
                         stackId="b"
                         stroke={BUCKET_COLORS[idx % BUCKET_COLORS.length]}
                         fill={BUCKET_COLORS[idx % BUCKET_COLORS.length]}
                         fillOpacity={0.5}
+                        isAnimationActive={false}
                       />
                     ))}
+                    {dragStartDate && dragEndDate && (
+                      <ReferenceArea x1={dragStartDate} x2={dragEndDate} fill="rgba(45,212,191,0.2)" stroke="#2dd4bf" />
+                    )}
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
             </div>
           )}
 
-          {/* 3. 10 日下行波縮放倍率曲線 */}
+          {/* 3. 組合 10 日下行波縮放倍率與融資借入比例 */}
           <div className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-200">組合 10 日下行波動縮放倍率（總油門／緊急煞車）</span>
-              <span className="text-[11px] text-slate-400">1.0x = 原始倉位；&gt;1.0x = 順風放大（扣5%息）；&lt;1.0x = 下行波急煞減倉</span>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-200">
+                組合 10 日下行波動縮放倍率與融資借入比例（總曝險 = 自有 100% + 融資借入 %）
+              </span>
+              <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                <span className="font-mono text-sky-300">
+                  均倍 {marginSummary.avgScale.toFixed(2)}x（峰值 {marginSummary.maxScale.toFixed(2)}x）
+                </span>
+                <span className="font-mono text-amber-300">
+                  均融資 +{marginSummary.avgMarginPct.toFixed(1)}%（動用 {marginSummary.marginDaysPct.toFixed(0)}% 天數・年息 5%）
+                </span>
+              </div>
             </div>
-            <div className="h-40 w-full">
+            <div className="h-44 w-full select-none">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={allocData} margin={{ top: 6, right: 12, left: 0, bottom: 0 }}>
+                <ComposedChart
+                  data={allocData}
+                  syncId="portfolio-audit"
+                  margin={{ top: 6, right: 12, left: 4, bottom: 0 }}
+                  onMouseDown={handleDragMouseDown}
+                  onMouseMove={handleDragMouseMove}
+                  onMouseUp={handleDragMouseUp}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
                   <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#94a3b8" }} minTickGap={45} />
-                  <YAxis domain={[0.3, 1.65]} tick={{ fontSize: 10, fill: "#94a3b8" }} unit="x" width={42} />
-                  <ReferenceLine y={1.0} stroke="#64748b" strokeDasharray="4 4" />
+                  <YAxis
+                    yAxisId="scale"
+                    domain={[0.3, Math.max(1.65, Number((marginSummary.maxScale + 0.1).toFixed(2)))]}
+                    tick={{ fontSize: 10, fill: "#38bdf8" }}
+                    tickFormatter={(v) => `${Number(v).toFixed(1)}x`}
+                    width={46}
+                  />
+                  <YAxis
+                    yAxisId="margin"
+                    orientation="right"
+                    domain={[0, Math.max(60, Math.ceil((marginSummary.maxScale - 1) * 100 / 20) * 20)]}
+                    tick={{ fontSize: 10, fill: "#f59e0b" }}
+                    tickFormatter={(v) => `+${v}%`}
+                    width={46}
+                  />
+                  <ReferenceLine yAxisId="scale" y={1.0} stroke="#64748b" strokeDasharray="4 4" />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: "#0f172a",
                       border: "1px solid rgba(148,163,184,0.25)",
                       fontSize: 11
                     }}
+                    formatter={(v: number, name: string) =>
+                      name === "融資借入" ? [`+${Number(v).toFixed(1)}%`, "融資借入部位 (5%/年)"] : [`${Number(v).toFixed(2)}x`, "縮放倍率"]
+                    }
                   />
-                  <Line type="stepAfter" dataKey="scale" name="縮放倍率" stroke="#38bdf8" dot={false} strokeWidth={1.6} />
-                </LineChart>
+                  <Area
+                    yAxisId="margin"
+                    type="stepAfter"
+                    dataKey="融資借入"
+                    name="融資借入"
+                    stroke="#f59e0b"
+                    fill="#f59e0b"
+                    fillOpacity={0.22}
+                    strokeWidth={1.2}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    yAxisId="scale"
+                    type="stepAfter"
+                    dataKey="scale"
+                    name="縮放倍率"
+                    stroke="#38bdf8"
+                    dot={false}
+                    strokeWidth={1.8}
+                    isAnimationActive={false}
+                  />
+                  {dragStartDate && dragEndDate && (
+                    <ReferenceArea yAxisId="scale" x1={dragStartDate} x2={dragEndDate} fill="rgba(45,212,191,0.2)" stroke="#2dd4bf" />
+                  )}
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
           </div>
@@ -486,6 +651,7 @@ export function PortfolioAuditPanel({ result }: Props) {
                   <th className="px-2.5 py-2">標的</th>
                   <th className="px-2.5 py-2">分層／模型</th>
                   <th className="px-2.5 py-2">方向</th>
+                  <th className="px-2.5 py-2 text-right">部位大小</th>
                   <th className="px-2.5 py-2">進場 → 出場價</th>
                   <th className="px-2.5 py-2 text-right">天數</th>
                   <th className="px-2.5 py-2 text-right">單筆報酬</th>
@@ -520,6 +686,9 @@ export function PortfolioAuditPanel({ result }: Props) {
                       >
                         {tr.side === "short" ? `做空 ${tr.leverage}x` : `做多 ${tr.leverage}x`}
                       </span>
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-1.5 text-right text-amber-300">
+                      {tr.weight_pct && tr.weight_pct > 0 ? `${tr.weight_pct.toFixed(1)}%` : "-"}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-1.5 text-slate-300">
                       {tr.entry_price.toFixed(2)} → {tr.exit_price.toFixed(2)}

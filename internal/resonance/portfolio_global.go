@@ -347,11 +347,16 @@ func runGlobalInvDnVolPortfolio(
 	collectAudit := pre == nil
 	var allocTimeline []PortfolioAllocPoint
 	var regimeEvents []PortfolioRegimeEvent
+	var slotDayAlloc []map[string]float64
 	prevRegime := ""
 	prevEvtScale := 1.0
 	if collectAudit {
-		allocTimeline = make([]PortfolioAllocPoint, 0, len(days)/5+8)
+		allocTimeline = make([]PortfolioAllocPoint, 0, len(days))
 		regimeEvents = make([]PortfolioRegimeEvent, 0, 128)
+		slotDayAlloc = make([]map[string]float64, nSlots)
+		for s := 0; s < nSlots; s++ {
+			slotDayAlloc[s] = make(map[string]float64, len(days))
+		}
 	}
 
 	for i, d := range days {
@@ -482,6 +487,16 @@ func runGlobalInvDnVolPortfolio(
 			copy(curW, rawW)
 			rebalCount++
 			rebalOnDay[i] = true
+		}
+
+		// Snapshot pre-update weights & positions for consistent 100%-sum audit accounting on day i
+		dayHoldW := make([]float64, nSlots)
+		dayPriorWt := make([]float64, nSlots)
+		dayPriorPos := make([]int, nSlots)
+		if collectAudit {
+			copy(dayHoldW, curW)
+			copy(dayPriorWt, lastSlotWt)
+			copy(dayPriorPos, lastSlotPos)
 		}
 
 		// Compute each slot's day i return (causal prior weight determines idle safe-haven share)
@@ -637,12 +652,16 @@ func runGlobalInvDnVolPortfolio(
 		if collectAudit {
 			longPct, shortPct := 0.0, 0.0
 			buckets := make(map[string]float64, mCnt+1)
+			sumHoldW := 0.0
 			for s := 0; s < nSlots; s++ {
-				wActive := curW[s] * lastSlotWt[s]
+				sumHoldW += dayHoldW[s]
+				effWt := math.Min(100.0, math.Max(0.0, dayPriorWt[s]))
+				wActive := dayHoldW[s] * effWt
 				if wActive <= 0 {
 					continue
 				}
-				if lastSlotPos[s] < 0 {
+				slotDayAlloc[s][d] = wActive * curScale
+				if dayPriorPos[s] < 0 {
 					shortPct += wActive
 				} else {
 					longPct += wActive
@@ -654,11 +673,34 @@ func runGlobalInvDnVolPortfolio(
 				}
 				buckets[lbl] += wActive
 			}
-			if safeHavenPct > 0.5 {
-				buckets["避險資產"] = safeHavenPct
+			// Recompute consistent safeHavenPct from the exact same dayHoldW & dayPriorWt so total == 100.0%
+			auditSHPct := 0.0
+			if useSafeHaven && shActive != "" {
+				for s := 0; s < nSlots; s++ {
+					idle := 1.0 - math.Min(100.0, math.Max(0.0, dayPriorWt[s]))/100.0
+					if idle > 0 {
+						auditSHPct += dayHoldW[s] * idle * 100.0
+					}
+				}
+				if sumHoldW < 1.0-1e-9 {
+					auditSHPct += (1.0 - sumHoldW) * 100.0
+				}
 			}
-			cashPct := math.Max(0, 100.0-longPct-shortPct-safeHavenPct)
-			dayRegime = classifyPortfolioRegime(longPct, shortPct, safeHavenPct)
+			if tot := longPct + shortPct + auditSHPct; tot > 100.0 {
+				ratio := 100.0 / tot
+				longPct *= ratio
+				shortPct *= ratio
+				auditSHPct *= ratio
+				for bk := range buckets {
+					buckets[bk] *= ratio
+				}
+			}
+			if auditSHPct > 0.5 {
+				buckets["避險資產"] = auditSHPct
+			}
+			cashPct := math.Max(0, 100.0-longPct-shortPct-auditSHPct)
+			safeHavenPct = auditSHPct
+			dayRegime = classifyPortfolioRegime(longPct, shortPct, auditSHPct)
 
 			scaleChanged := math.Abs(curScale-prevEvtScale) >= 0.25
 			regimeChanged := prevRegime != "" && dayRegime != prevRegime
@@ -666,7 +708,7 @@ func runGlobalInvDnVolPortfolio(
 				prevRegime = dayRegime
 				prevEvtScale = curScale
 			} else if regimeChanged || scaleChanged {
-				reason := describeRegimeTransition(prevRegime, dayRegime, longPct, shortPct, safeHavenPct, prevEvtScale, curScale, shActive)
+				reason := describeRegimeTransition(prevRegime, dayRegime, longPct, shortPct, auditSHPct, prevEvtScale, curScale, shActive)
 				if reason != "" {
 					regimeEvents = append(regimeEvents, PortfolioRegimeEvent{
 						TimeMs:       dayTime[d],
@@ -675,7 +717,7 @@ func runGlobalInvDnVolPortfolio(
 						Scale:        round2(curScale),
 						InvestedPct:  round2(longPct + shortPct),
 						SafeHaven:    shActive,
-						SafeHavenPct: round2(safeHavenPct),
+						SafeHavenPct: round2(auditSHPct),
 						Reason:       reason,
 						TopHoldings:  formatTopBuckets(buckets, 3),
 					})
@@ -683,22 +725,21 @@ func runGlobalInvDnVolPortfolio(
 				prevRegime = dayRegime
 				prevEvtScale = curScale
 			}
-			if i == 0 || i == len(days)-1 || i%5 == 0 || regimeChanged || scaleChanged {
-				cleanB := make(map[string]float64, len(buckets))
-				for bk, bv := range buckets {
-					cleanB[bk] = round2(bv)
-				}
-				allocTimeline = append(allocTimeline, PortfolioAllocPoint{
-					TimeMs:        dayTime[d],
-					Regime:        dayRegime,
-					Scale:         round2(curScale),
-					LongPct:       round2(longPct),
-					ShortPct:      round2(shortPct),
-					SafeHavenPct:  round2(safeHavenPct),
-					CashPct:       round2(cashPct),
-					BucketWeights: cleanB,
-				})
+			// Record EVERY trading day (daily resolution) so user can zoom to exact daily signals!
+			cleanB := make(map[string]float64, len(buckets))
+			for bk, bv := range buckets {
+				cleanB[bk] = round2(bv)
 			}
+			allocTimeline = append(allocTimeline, PortfolioAllocPoint{
+				TimeMs:        dayTime[d],
+				Regime:        dayRegime,
+				Scale:         round2(curScale),
+				LongPct:       round2(longPct),
+				ShortPct:      round2(shortPct),
+				SafeHavenPct:  round2(auditSHPct),
+				CashPct:       round2(cashPct),
+				BucketWeights: cleanB,
+			})
 		}
 
 		curve[i] = PortfolioEquityPoint{
@@ -900,7 +941,9 @@ func runGlobalInvDnVolPortfolio(
 	}
 
 	var allTrades []PortfolioTradeRecord
+	var symbolSeries []PortfolioSymbolSeries
 	if collectAudit {
+		symbolSeries = make([]PortfolioSymbolSeries, 0, nLegs)
 		for k := 0; k < nLegs; k++ {
 			if !legActive[k] {
 				continue
@@ -909,6 +952,11 @@ func runGlobalInvDnVolPortfolio(
 			if sym == "" {
 				sym = cfg.Legs[k].InstrumentID
 			}
+			legLev := cfg.Legs[k].Params.LongLeverage
+			if legLev <= 0 {
+				legLev = cfg.ModelPool[0].Params.LongLeverage
+			}
+			symbolSeries = append(symbolSeries, buildPortfolioSymbolSeries(legBars[k], sym, sym, legLev, startMs, endMs))
 			for m := 0; m < mCnt; m++ {
 				mp := cfg.ModelPool[m].Params
 				if cfg.UseLegLeverage {
@@ -920,7 +968,20 @@ func runGlobalInvDnVolPortfolio(
 						mp.ShortLeverage = lp.ShortLeverage
 					}
 				}
-				allTrades = appendBacktestTrades(allTrades, poolBT[k][m], sym, cfg.ModelPool[m].Label, "", mp)
+				sIdx := m*nLegs + k
+				wtLookup := func(entryMs int64) float64 {
+					dStr := time.UnixMilli(entryMs).UTC().Format("2006-01-02")
+					if w := slotDayAlloc[sIdx][dStr]; w > 0 {
+						return w
+					}
+					// Check next day (entry executed at close -> active next day)
+					dNext := time.UnixMilli(entryMs + 86400*1000).UTC().Format("2006-01-02")
+					if w := slotDayAlloc[sIdx][dNext]; w > 0 {
+						return w
+					}
+					return 0
+				}
+				allTrades = appendBacktestTrades(allTrades, poolBT[k][m], sym, cfg.ModelPool[m].Label, "", mp, wtLookup)
 			}
 		}
 		allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
@@ -963,5 +1024,6 @@ func runGlobalInvDnVolPortfolio(
 		Trades:        allTrades,
 		AllocTimeline: allocTimeline,
 		RegimeEvents:  regimeEvents,
+		SymbolSeries:  symbolSeries,
 	}, nil
 }
