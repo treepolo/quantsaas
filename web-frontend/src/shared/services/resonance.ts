@@ -618,6 +618,8 @@ export type ResonancePortfolioConfig = {
   model_alloc_every?: number;
   model_alloc_eps?: number;
   model_alloc_max_slot_w?: number;
+  portfolio_target_vol_pct?: number;
+  portfolio_max_lev?: number;
 };
 
 export type ResonancePortfolioEquityPoint = {

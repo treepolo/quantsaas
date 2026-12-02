@@ -252,6 +252,19 @@ func runGlobalInvDnVolPortfolio(
 	lbhPeak, lbhMaxDD := 1.0, 0.0
 	rebalCount := 0
 
+	// Optional strictly-causal 20d Portfolio Volatility Target scaling (with realistic 5%/yr margin financing cost when scale > 1.0)
+	portTargetVol := cfg.PortfolioTargetVolPct
+	portMaxLev := cfg.PortfolioMaxLev
+	if portMaxLev <= 0 {
+		portMaxLev = 1.35
+	}
+	if portMaxLev > 1.50 {
+		portMaxLev = 1.50
+	}
+	const marginDailyCost = 0.05 / 252.0
+	unscaledRets := make([]float64, len(days))
+	curScale := 1.0
+
 	for i, d := range days {
 		shRet := 0.0
 		shActive := ""
@@ -345,11 +358,36 @@ func runGlobalInvDnVolPortfolio(
 
 		// Portfolio & benchmark updates
 		if i > 0 {
+			// Causal 20d portfolio vol targeting using unscaled returns up to i-1
+			if portTargetVol > 0 && i >= 22 {
+				sv := 0.0
+				for j := i - 20; j < i; j++ {
+					sv += unscaledRets[j] * unscaledRets[j]
+				}
+				pVol := math.Max(8.0, math.Sqrt((sv/20.0)*252.0)*100.0)
+				desired := portTargetVol / pVol
+				if desired < 0.35 {
+					desired = 0.35
+				}
+				if desired > portMaxLev {
+					desired = portMaxLev
+				}
+				if math.Abs(desired-curScale) >= 0.10 {
+					fee += math.Abs(desired-curScale) * cfg.RebalanceFeeRate
+					curScale = desired
+				}
+			}
+
 			pr := 0.0
 			for s := 0; s < nSlots; s++ {
 				pr += curW[s] * slotDayRet[s]
 			}
-			total *= math.Max(0.0001, 1.0+pr-fee)
+			unscaledRets[i] = pr
+			borrowCost := 0.0
+			if curScale > 1.0 {
+				borrowCost = (curScale - 1.0) * marginDailyCost
+			}
+			total *= math.Max(0.0001, 1.0+curScale*pr-borrowCost-fee)
 
 			// Drift curW
 			sw := 0.0

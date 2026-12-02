@@ -58,8 +58,10 @@ type PortfolioConfig struct {
 	ModelAllocLookback  int                      `json:"model_alloc_lookback,omitempty"`   // default 30 trading days
 	ModelAllocPower     float64                  `json:"model_alloc_power,omitempty"`      // default 2.0 (inverse downside variance)
 	ModelAllocEvery     int                      `json:"model_alloc_every,omitempty"`      // default 5 trading days
-	ModelAllocEps       float64                  `json:"model_alloc_eps,omitempty"`        // downside-vol floor, default 0.08
-	ModelAllocMaxSlotW  float64                  `json:"model_alloc_max_slot_w,omitempty"` // per-slot cap in global_inv_dnvol (0.20..0.70, default 0.40)
+	ModelAllocEps        float64                  `json:"model_alloc_eps,omitempty"`        // downside-vol floor, default 0.08
+	ModelAllocMaxSlotW   float64                  `json:"model_alloc_max_slot_w,omitempty"` // per-slot cap in global_inv_dnvol (0.20..0.70, default 0.40)
+	PortfolioTargetVolPct float64                 `json:"portfolio_target_vol_pct,omitempty"` // optional causal 20d portfolio vol target % (0 = off, e.g. 55)
+	PortfolioMaxLev       float64                 `json:"portfolio_max_lev,omitempty"`        // max portfolio scale when vol target is on (1.0..1.5, default 1.35)
 }
 
 // PortfolioPrecomp 供參數搜尋重複使用的預算結果（因果引擎對相同 K 線結果恆定，可安全快取）。

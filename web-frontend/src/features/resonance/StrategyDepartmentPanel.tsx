@@ -326,7 +326,11 @@ export function StrategyDepartmentPanel({
                           <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
                             切換={cfg.model_alloc_mode} (lb={cfg.model_alloc_lookback ?? 30}d, p={cfg.model_alloc_power ?? 2}, 每
                             {cfg.model_alloc_every ?? 5}日, eps={cfg.model_alloc_eps ?? 0.08}
-                            {cfg.model_alloc_max_slot_w ? `, maxW=${cfg.model_alloc_max_slot_w}` : ""})
+                            {cfg.model_alloc_max_slot_w ? `, maxW=${cfg.model_alloc_max_slot_w}` : ""}
+                            {cfg.portfolio_target_vol_pct
+                              ? `, 組合TV=${cfg.portfolio_target_vol_pct}%/${cfg.portfolio_max_lev ?? 1.35}x`
+                              : ""}
+                            )
                           </span>
                         ) : (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">切換=單一模型</span>

@@ -186,6 +186,8 @@ export function StrategyBacktestPage({
   const [modelAllocEvery, setModelAllocEvery] = useState(5);
   const [modelAllocEps, setModelAllocEps] = useState(0.08);
   const [modelAllocMaxSlotW, setModelAllocMaxSlotW] = useState(0.4);
+  const [portTargetVolPct, setPortTargetVolPct] = useState(0);
+  const [portMaxLev, setPortMaxLev] = useState(1.35);
   const [selectedBulkModelId, setSelectedBulkModelId] = useState<string>("");
   const [loadedStrategyName, setLoadedStrategyName] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
@@ -287,7 +289,9 @@ export function StrategyBacktestPage({
       model_alloc_power: Math.max(0.5, modelAllocPower),
       model_alloc_every: Math.max(1, modelAllocEvery),
       model_alloc_eps: Math.max(0.005, modelAllocEps),
-      model_alloc_max_slot_w: Math.max(0.2, Math.min(0.85, modelAllocMaxSlotW))
+      model_alloc_max_slot_w: Math.max(0.2, Math.min(0.85, modelAllocMaxSlotW)),
+      portfolio_target_vol_pct: portTargetVolPct > 0 ? portTargetVolPct : undefined,
+      portfolio_max_lev: portTargetVolPct > 0 ? Math.max(1.0, Math.min(1.5, portMaxLev)) : undefined
     };
   };
 
@@ -315,6 +319,8 @@ export function StrategyBacktestPage({
       if (initialStrategy.config.model_alloc_every) setModelAllocEvery(initialStrategy.config.model_alloc_every);
       if (initialStrategy.config.model_alloc_eps) setModelAllocEps(initialStrategy.config.model_alloc_eps);
       if (initialStrategy.config.model_alloc_max_slot_w) setModelAllocMaxSlotW(initialStrategy.config.model_alloc_max_slot_w);
+      setPortTargetVolPct(initialStrategy.config.portfolio_target_vol_pct ?? 0);
+      setPortMaxLev(initialStrategy.config.portfolio_max_lev ?? 1.35);
       setSelectedBulkModelId("");
       setLoadedStrategyName(initialStrategy.name || "");
       runMut.mutate(initialStrategy.config);
@@ -661,6 +667,39 @@ export function StrategyBacktestPage({
 
           {isMultiAlloc(modelAllocMode) && (
             <div className="mt-2.5 space-y-2 rounded-lg border border-white/10 bg-slate-950/60 p-2.5">
+              {(modelAllocMode === "global_inv_dnvol" || modelAllocMode === "norm_global_inv_dnvol") && (
+                <div className="grid grid-cols-1 gap-2 border-b border-white/10 pb-2 md:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      組合波動率目標 %（0=純1.0x不放大；例 60%=低波牛市自動放大、高波自動縮倉）
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="80"
+                      step="5"
+                      className={inputClass}
+                      value={portTargetVolPct}
+                      onChange={(e) => setPortTargetVolPct(Math.max(0, Math.min(80, Number(e.target.value) || 0)))}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-400">
+                      組合最大槓桿上限（1.0~1.5x；超過 1.0x 部分自動扣 5%/年融資息）
+                    </label>
+                    <input
+                      type="number"
+                      min="1.0"
+                      max="1.5"
+                      step="0.05"
+                      className={inputClass}
+                      disabled={portTargetVolPct <= 0}
+                      value={portMaxLev}
+                      onChange={(e) => setPortMaxLev(Math.max(1.0, Math.min(1.5, Number(e.target.value) || 1.35)))}
+                    />
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>動態模型池（至少 2 組正交模型，例：主升段模型 ×2.0 ＋ 熊市波段模型 ×1.0）</span>
                 <button
