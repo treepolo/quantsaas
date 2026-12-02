@@ -254,7 +254,10 @@ export function StrategyDepartmentPanel({
                 const isStd4 = st.benchmark_scope === "standard_4";
                 const cfg = st.config;
                 const isMulti =
-                  (cfg?.model_alloc_mode === "inv_dnvol" || cfg?.model_alloc_mode === "active_dnvol") &&
+                  (cfg?.model_alloc_mode === "inv_dnvol" ||
+                    cfg?.model_alloc_mode === "active_dnvol" ||
+                    cfg?.model_alloc_mode === "global_inv_dnvol" ||
+                    cfg?.model_alloc_mode === "norm_global_inv_dnvol") &&
                   (cfg.model_pool?.length ?? 0) >= 2;
                 const primaryLegParams = cfg?.legs?.[0]?.params;
                 const matchedSingle = !isMulti ? matchLibraryModel(primaryLegParams, libraryModels) : undefined;
@@ -322,7 +325,8 @@ export function StrategyDepartmentPanel({
                         {isMulti ? (
                           <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
                             切換={cfg.model_alloc_mode} (lb={cfg.model_alloc_lookback ?? 30}d, p={cfg.model_alloc_power ?? 2}, 每
-                            {cfg.model_alloc_every ?? 5}日, eps={cfg.model_alloc_eps ?? 0.08})
+                            {cfg.model_alloc_every ?? 5}日, eps={cfg.model_alloc_eps ?? 0.08}
+                            {cfg.model_alloc_max_slot_w ? `, maxW=${cfg.model_alloc_max_slot_w}` : ""})
                           </span>
                         ) : (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">切換=單一模型</span>

@@ -21,9 +21,11 @@ const (
 	IdleCashModeSafeHavenEW         = "safe_haven_ew"          // 閒置現金轉趨勢避險等權 (All Close>SMA)
 	IdleCashModeSafeHavenTop2InvVol = "safe_haven_top2_invvol" // 閒置現金轉前二強 Sharpe 反波動配權 (Top2 InvVol + SHY 保底)
 
-	ModelAllocSingle      = "single"       // 各標的單一固定模型
-	ModelAllocInvDnVol    = "inv_dnvol"    // 多模型自身反下行方差風險平價動態切換
-	ModelAllocActiveDnVol = "active_dnvol" // 活躍優先反下行波動切換（空倉模型不搶活躍模型資金，同時持倉才依反下行波分倉）
+	ModelAllocSingle             = "single"                // 各標的單一固定模型
+	ModelAllocInvDnVol           = "inv_dnvol"             // 單腿多模型反下行方差風險平價動態切換
+	ModelAllocActiveDnVol        = "active_dnvol"          // 單腿活躍優先反下行波動切換
+	ModelAllocGlobalInvDnVol     = "global_inv_dnvol"      // 全域多槽反下行波動調度（所有 標的×模型 同場競爭配權，含單槽上限）
+	ModelAllocNormGlobalInvDnVol = "norm_global_inv_dnvol" // 資產波動正規化全域多槽反下行調度（以各標的自身252日下行波為基準，高波標的永不被稀釋）
 )
 
 type PortfolioModelPoolItem struct {
@@ -57,6 +59,7 @@ type PortfolioConfig struct {
 	ModelAllocPower     float64                  `json:"model_alloc_power,omitempty"`      // default 2.0 (inverse downside variance)
 	ModelAllocEvery     int                      `json:"model_alloc_every,omitempty"`      // default 5 trading days
 	ModelAllocEps       float64                  `json:"model_alloc_eps,omitempty"`        // downside-vol floor, default 0.08
+	ModelAllocMaxSlotW  float64                  `json:"model_alloc_max_slot_w,omitempty"` // per-slot cap in global_inv_dnvol (0.20..0.70, default 0.40)
 }
 
 // PortfolioPrecomp 供參數搜尋重複使用的預算結果（因果引擎對相同 K 線結果恆定，可安全快取）。
@@ -579,6 +582,10 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 
 // RunPortfolioBacktestPre 與 RunPortfolioBacktestWithSafeHavens 相同，但可帶入預算好的單模型回測（搜尋加速用）。
 func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig, pre *PortfolioPrecomp) (PortfolioBacktestResult, error) {
+	am := strings.TrimSpace(cfg.ModelAllocMode)
+	if (am == ModelAllocGlobalInvDnVol || am == ModelAllocNormGlobalInvDnVol) && len(cfg.ModelPool) >= 2 {
+		return runGlobalInvDnVolPortfolio(legBars, safeHavenBars, cfg, pre)
+	}
 	nLegs := len(cfg.Legs)
 	if nLegs == 0 || len(legBars) != nLegs {
 		return PortfolioBacktestResult{}, fmt.Errorf("組合標的數量與行情資料不符")

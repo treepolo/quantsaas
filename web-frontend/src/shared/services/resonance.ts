@@ -594,7 +594,7 @@ export type ResonancePortfolioLegSpec = {
 };
 
 export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol";
-export type ResonanceModelAllocMode = "single" | "inv_dnvol" | "active_dnvol";
+export type ResonanceModelAllocMode = "single" | "inv_dnvol" | "active_dnvol" | "global_inv_dnvol" | "norm_global_inv_dnvol";
 
 export type ResonancePortfolioModelPoolItem = {
   label: string;
@@ -617,6 +617,7 @@ export type ResonancePortfolioConfig = {
   model_alloc_power?: number;
   model_alloc_every?: number;
   model_alloc_eps?: number;
+  model_alloc_max_slot_w?: number;
 };
 
 export type ResonancePortfolioEquityPoint = {

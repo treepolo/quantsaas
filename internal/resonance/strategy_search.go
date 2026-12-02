@@ -48,6 +48,7 @@ type ssGenome struct {
 	every     int
 	eps       float64
 	logRatio  float64
+	maxSlotW  float64
 	rebal     string
 	idle      string
 	mask      int
@@ -57,12 +58,12 @@ type ssGenome struct {
 }
 
 func (g ssGenome) key() string {
-	return fmt.Sprintf("%d|%d|%s|%d|%.2f|%d|%.3f|%.2f|%s|%s|%d|%d|%d|%v",
-		g.up, g.bear, g.allocMode, g.lookback, g.power, g.every, g.eps, g.logRatio, g.rebal, g.idle, g.mask, g.trendMA, g.momDays, g.cashFloor)
+	return fmt.Sprintf("%d|%d|%s|%d|%.2f|%d|%.3f|%.2f|%.2f|%s|%s|%d|%d|%d|%v",
+		g.up, g.bear, g.allocMode, g.lookback, g.power, g.every, g.eps, g.logRatio, g.maxSlotW, g.rebal, g.idle, g.mask, g.trendMA, g.momDays, g.cashFloor)
 }
 
 var (
-	ssAllocChoices = []string{ModelAllocInvDnVol, ModelAllocActiveDnVol}
+	ssAllocChoices = []string{ModelAllocNormGlobalInvDnVol, ModelAllocGlobalInvDnVol, ModelAllocInvDnVol, ModelAllocActiveDnVol}
 	ssEveryChoices = []int{1, 2, 3, 5, 10, 21}
 	ssRebalChoices = []string{RebalanceQuarterly, RebalanceMonthly, RebalanceYearly}
 	ssIdleChoices  = []string{IdleCashModeCash, IdleCashModeSafeHavenTop1, IdleCashModeSafeHavenEW, IdleCashModeSafeHavenTop2InvVol}
@@ -91,10 +92,11 @@ func ssRandom(r *rand.Rand, nUp, nBear, nHaven int, hasCash bool) ssGenome {
 		bear:      r.Intn(nBear),
 		allocMode: ssAllocChoices[r.Intn(len(ssAllocChoices))],
 		lookback:  10 + r.Intn(141),
-		power:     0.5 + r.Float64()*3.5,
+		power:     0.8 + r.Float64()*3.7,
 		every:     ssEveryChoices[r.Intn(len(ssEveryChoices))],
-		eps:       0.02 + r.Float64()*0.38,
-		logRatio:  math.Log(0.25) + r.Float64()*(math.Log(8)-math.Log(0.25)),
+		eps:       math.Exp(math.Log(0.005) + r.Float64()*(math.Log(0.35)-math.Log(0.005))),
+		logRatio:  math.Log(0.5) + r.Float64()*(math.Log(120)-math.Log(0.5)),
+		maxSlotW:  0.25 + r.Float64()*0.40,
 		rebal:     ssRebalChoices[r.Intn(len(ssRebalChoices))],
 		idle:      ssIdleChoices[r.Intn(len(ssIdleChoices))],
 		mask:      1 + r.Intn((1<<uint(nHaven))-1),
@@ -126,10 +128,13 @@ func ssMutate(r *rand.Rand, g ssGenome, nUp, nBear, nHaven int, hasCash bool) ss
 		m.every = ssEveryChoices[r.Intn(len(ssEveryChoices))]
 	}
 	if r.Float64() < 0.4 {
-		m.eps = math.Max(0.02, math.Min(0.40, m.eps*(0.7+r.Float64()*0.7)))
+		m.eps = math.Max(0.005, math.Min(0.40, m.eps*(0.7+r.Float64()*0.7)))
 	}
 	if r.Float64() < 0.5 {
-		m.logRatio = math.Max(math.Log(0.25), math.Min(math.Log(8), m.logRatio+(r.Float64()-0.5)*1.0))
+		m.logRatio = math.Max(math.Log(0.5), math.Min(math.Log(150), m.logRatio+(r.Float64()-0.5)*1.2))
+	}
+	if r.Float64() < 0.3 {
+		m.maxSlotW = math.Max(0.25, math.Min(0.65, m.maxSlotW+(r.Float64()-0.5)*0.15))
 	}
 	if r.Float64() < 0.2 {
 		m.rebal = ssRebalChoices[r.Intn(len(ssRebalChoices))]
@@ -171,6 +176,7 @@ func ssBuildConfig(spec StrategySearchSpec, g ssGenome) PortfolioConfig {
 		ModelAllocPower:    math.Round(g.power*100) / 100,
 		ModelAllocEvery:    g.every,
 		ModelAllocEps:      math.Round(g.eps*1000) / 1000,
+		ModelAllocMaxSlotW: math.Round(g.maxSlotW*100) / 100,
 	}
 	if g.idle != IdleCashModeCash {
 		syms := make([]string, 0, len(spec.HavenSymbols))
