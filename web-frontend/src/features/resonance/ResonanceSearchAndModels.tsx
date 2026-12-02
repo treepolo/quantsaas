@@ -1145,61 +1145,61 @@ export function ResonanceSearchPanel({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-            <span className="text-slate-400">快速預設：</span>
-            <button
-              type="button"
-              onClick={() => applyPreset("adaptive_swing")}
-              className="rounded-md border border-cyan-400/50 bg-cyan-500/20 px-2 py-1 text-[11px] font-semibold text-cyan-100 hover:border-cyan-300"
-            >
-              波動自適應短波段 (IBS+5/10)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("trend_verified")}
-              className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-200 hover:border-emerald-400/70"
-            >
-              順大勢防過擬合版
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("full")}
-              className="rounded-md border border-white/10 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-200 hover:border-teal-400/50"
-            >
-              全空間探索
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("fast_swing")}
-              className="rounded-md border border-teal-400/30 bg-teal-500/10 px-2 py-1 text-[11px] text-teal-200 hover:border-teal-400/60"
-            >
-              短中波段快線
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("swing")}
-              className="rounded-md border border-white/10 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-200 hover:border-teal-400/50"
-            >
-              大波段低雜訊
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("pure_indicator")}
-              className="rounded-md border border-white/10 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-200 hover:border-teal-400/50"
-            >
-              純指標不停損
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("lev3x")}
-              className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 hover:border-amber-400/60"
-            >
-              3x 槓桿風控版
-            </button>
+        <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-slate-400">
+              搜尋空間範本（點選即套用下方對應的實際機制參數，右側皆可再手動微調）：
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2 xl:grid-cols-3">
+              {[
+                {
+                  key: "adaptive_swing" as const,
+                  mech: "模式=波動自適應｜純多｜MA 5/20/60~120｜IBS＋波動上限｜無停損",
+                  purpose: "目的：搜尋「低波順勢＋高波 IBS 低點買進」參數，避免固定停損在洗盤被掃出場"
+                },
+                {
+                  key: "trend_verified" as const,
+                  mech: "模式=純右側｜純多｜開啟慢線濾網＋出場確認 1~3 根｜僅 MA 權重｜無停損",
+                  purpose: "目的：壓縮參數自由度以防過擬合，專找純右側順大勢波段"
+                },
+                {
+                  key: "full" as const,
+                  mech: "模式=左右合一/右側/左側｜多空雙向｜全指標權重 0~2｜預設全區間｜無停損",
+                  purpose: "目的：不做先驗限制，讓搜尋引擎探索完整指標共鳴參數空間"
+                },
+                {
+                  key: "fast_swing" as const,
+                  mech: "均線縮短為 3~10 / 8~25 / 15~60｜同步縮短 RSI(5~14) / KDJ(5~12) / BOLL(8~22)",
+                  purpose: "目的：加快訊號反應並提高交易次數，專攻短中波段進出"
+                },
+                {
+                  key: "swing" as const,
+                  mech: "均線拉長為 8~20 / 18~45 / 45~150｜左右共鳴門檻提高至 3~6 分",
+                  purpose: "目的：濾除短線雜訊與頻繁換手，專抓大週期主波段"
+                },
+                {
+                  key: "lev3x" as const,
+                  mech: "槓桿=3x｜啟用固定/移動/ATR 寬停損 (8%~30%)｜樣本內回撤上限 60%",
+                  purpose: "目的：直接以 3x 槓桿淨值尋優，並強制加上硬止損與最大回撤約束"
+                }
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => applyPreset(item.key)}
+                  className="rounded-lg border border-white/10 bg-slate-950/70 px-2.5 py-2 text-left transition hover:border-teal-400/50 hover:bg-slate-900/90"
+                >
+                  <div className="font-mono text-[11px] font-medium text-teal-200">{item.mech}</div>
+                  <div className="mt-0.5 text-[10px] text-slate-400">{item.purpose}</div>
+                </button>
+              ))}
+            </div>
+          </div>
 
-            <span className="ml-2 text-slate-400">模式：</span>
-            {(["adaptive_swing", "combined", "right_only", "left_only"] as ResonanceTradeMode[]).map((m) => (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+            <span className="text-slate-400">訊號引擎：</span>
+            {(["tri_core", "dual_engine", "adaptive_swing", "combined", "right_only", "left_only"] as ResonanceTradeMode[]).map((m) => (
               <label key={m} className="inline-flex cursor-pointer items-center gap-1">
                 <input
                   type="checkbox"
@@ -1284,6 +1284,7 @@ export function ResonanceSearchPanel({
             {showSpace ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             {showSpace ? "收起全參數搜尋區間" : "展開全參數搜尋區間（最小～最大）"}
           </button>
+          </div>
         </div>
 
         {/* 跨市場聯合尋優選擇列 */}
@@ -1303,17 +1304,17 @@ export function ResonanceSearchPanel({
             </button>
             <button
               type="button"
-              onClick={() => applyCrossMarketBundle(["^NDX", "^SOX"])}
+              onClick={() => applyCrossMarketBundle(["QQQ", "^SOX"])}
               className="rounded border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-cyan-100 hover:bg-cyan-500/25"
             >
-              費半 + 那指100
+              QQQ + 費半
             </button>
             <button
               type="button"
-              onClick={() => applyCrossMarketBundle(["^NDX", "^SOX", "^GSPC", "^TWII"])}
+              onClick={() => applyCrossMarketBundle(["0050.TW", "QQQ", "SPY", "^SOX"])}
               className="rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-100 hover:bg-emerald-500/25"
             >
-              四大指數全聯測 (NDX+SOX+GSPC+TWII)
+              標準四市全聯測 (0050+QQQ+SPY+^SOX)
             </button>
             <span className="mx-1 text-slate-600">|</span>
             {dailySources.map((s) => {
