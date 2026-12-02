@@ -21,6 +21,7 @@ import { marketSourceKey } from "../../shared/lib/marketChartSources";
 import { marketDataApi, type MarketChartSource } from "../../shared/services/marketData";
 import {
   defaultResonanceParams,
+  formatModelSelectLabel,
   formatUnderwaterDuration,
   resonanceApi,
   type ResonanceBacktestResponse,
@@ -1014,7 +1015,7 @@ export function ResonanceSwingPage() {
               </option>
               {savedModels.map((m) => (
                 <option key={m.id} value={String(m.id)}>
-                  {m.name}
+                  {formatModelSelectLabel(m)}
                 </option>
               ))}
             </select>

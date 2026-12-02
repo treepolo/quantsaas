@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Award, CheckCircle2, Database, FlaskConical, Layers, Play, RefreshCw, Sparkles, Trash2, Trophy } from "lucide-react";
 import {
   formatUnderwaterDuration,
+  loadStoredStd4Cache,
   resonanceApi,
+  saveStoredStd4Cache,
   STANDARD_4_BENCHMARKS,
   type ResonanceParams,
   type ResonanceSavedModel,
@@ -116,11 +118,15 @@ export function ModelDepartmentPanel({
   const [editStrategyNeed, setEditStrategyNeed] = useState("");
   const [ingredientGoal, setIngredientGoal] = useState("高進攻滿載型（單標的盡可能賺滿，交由策略層統一削減風險）");
 
-  // Standard 4-market live benchmark evaluation state (for Terminal Promotion)
-  const [fourMarketEvals, setFourMarketEvals] = useState<Record<number, ModelFourMarketEval>>({});
+  // Standard 4-market live benchmark evaluation state (persisted in localStorage — zero redundant recompute!)
+  const [fourMarketEvals, setFourMarketEvals] = useState<Record<number, ModelFourMarketEval>>(() => {
+    const cached = loadStoredStd4Cache();
+    return (cached?.evals as Record<number, ModelFourMarketEval>) ?? {};
+  });
   const [evalRunning, setEvalRunning] = useState(false);
   const [evalProgress, setEvalProgress] = useState("");
-  const [championId, setChampionId] = useState<number | null>(null);
+  const [championId, setChampionId] = useState<number | null>(() => loadStoredStd4Cache()?.championId ?? null);
+  const [cachedAt, setCachedAt] = useState<string | null>(() => loadStoredStd4Cache()?.updatedAt ?? null);
   const autoRanRef = useRef(false);
 
   const modelsQuery = useQuery({
@@ -266,16 +272,17 @@ export function ModelDepartmentPanel({
       const rankedIds = Object.entries(out)
         .sort((a, b) => (b[1].avgTrainAnn + b[1].avgTestAnn) - (a[1].avgTrainAnn + a[1].avgTestAnn))
         .map(([idStr]) => Number(idStr));
-      if (rankedIds.length > 0) {
-        setChampionId(rankedIds[0]);
-      }
+      const nextChamp = rankedIds.length > 0 ? rankedIds[0] : null;
+      setChampionId(nextChamp);
+      saveStoredStd4Cache(out, nextChamp);
+      setCachedAt(new Date().toISOString());
     } finally {
       setEvalRunning(false);
       setEvalProgress("");
     }
   };
 
-  // Auto-run Standard-4 benchmark ranking on first entry into Terminal Library so Champion is immediately visible
+  // Auto-run ONLY if cache is missing any current terminal model (never recompute on tab switch if cached!)
   useEffect(() => {
     if (
       department === "terminal" &&
@@ -285,10 +292,13 @@ export function ModelDepartmentPanel({
       visibleModels.length > 0 &&
       benchmarkSources.every((b) => b.source !== null)
     ) {
-      autoRanRef.current = true;
-      void handleRunStandard4Benchmark();
+      const hasAllCached = visibleModels.every((m) => Boolean(fourMarketEvals[m.id]));
+      if (!hasAllCached) {
+        autoRanRef.current = true;
+        void handleRunStandard4Benchmark();
+      }
     }
-  }, [department, subTab, visibleModels.length, benchmarkSources]);
+  }, [department, subTab, visibleModels, benchmarkSources, fourMarketEvals, evalRunning]);
 
   const rankedModels = useMemo(() => {
     if (department !== "terminal" || Object.keys(fourMarketEvals).length === 0) {
@@ -329,7 +339,7 @@ export function ModelDepartmentPanel({
             </div>
             <p className="mt-1 text-xs text-slate-400">
               {isTerminal
-                ? "此部門專注於「單一標的直接實戰」的終端成品與產出方法。晉級基準：0050.TW / QQQ / SPY / ^SOX 四市在訓練集 (<2016) 與測驗集 (2016~今) 年化皆勝過當前冠軍。"
+                ? "此部門專注於「單一標的直接實戰」的終端成品與產出方法。晉級基準：EWT / QQQ / SPY / ^SOX 四市（2000~今完整無時差）在訓練集 (<2016) 與測驗集 (2016~今) 年化皆勝過當前冠軍。"
                 : "此部門專注於「供給跨標的策略調度」的原料模型（含專用原料與兼任終端模型）。不套用終端晉級門檻，重點標明來源方法、單標的原始表現與服務的策略需求。"}
             </p>
           </div>
@@ -434,9 +444,9 @@ export function ModelDepartmentPanel({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" onClick={handleRunStandard4Benchmark} disabled={evalRunning || visibleModels.length === 0}>
+                    <Button size="sm" onClick={handleRunStandard4Benchmark} disabled={evalRunning || visibleModels.length === 0}>
                     <Play className="mr-1 h-3.5 w-3.5" />
-                    {evalRunning ? "四市驗收中..." : "一鍵四市訓練＋測驗集實測比對"}
+                    {evalRunning ? "四市驗收中..." : cachedAt ? "重新計算四市排行" : "一鍵四市訓練＋測驗集實測比對"}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => modelsQuery.refetch()}>
                     <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -558,7 +568,7 @@ export function ModelDepartmentPanel({
                   >
                     <CardHeader className="mb-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {isTerminal && Object.keys(fourMarketEvals).length > 0 && (
+                        {(isTerminal ? Object.keys(fourMarketEvals).length > 0 : championId === m.id) && (
                           <span
                             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
                               championId === m.id
@@ -566,7 +576,7 @@ export function ModelDepartmentPanel({
                                 : "bg-slate-800 text-slate-300"
                             }`}
                           >
-                            {championId === m.id ? "🏆 #1 冠軍" : `#${rankIdx + 1}`}
+                            {championId === m.id ? "🏆 #1 四市冠軍" : `#${rankIdx + 1}`}
                           </span>
                         )}
                         <CardTitle className="text-sm">{m.name}</CardTitle>
@@ -585,7 +595,10 @@ export function ModelDepartmentPanel({
                         {isTerminal && ev && championId !== m.id && (
                           <button
                             type="button"
-                            onClick={() => setChampionId(m.id)}
+                            onClick={() => {
+                              setChampionId(m.id);
+                              saveStoredStd4Cache(fourMarketEvals, m.id);
+                            }}
                             className="rounded border border-white/10 px-2 py-0.5 text-[11px] text-slate-300 hover:border-teal-400/50 hover:text-teal-200"
                           >
                             設為對照冠軍

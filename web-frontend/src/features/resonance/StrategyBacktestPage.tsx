@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookmarkPlus, Layers, Play, Plus, Trash2 } from "lucide-react";
 import {
   defaultResonanceParams,
+  formatModelSelectLabel,
   formatUnderwaterDuration,
   resonanceApi,
   STANDARD_4_BENCHMARKS,
@@ -324,7 +325,7 @@ export function StrategyBacktestPage({
                   isStandard4 ? "bg-sky-500/20 text-sky-200" : "bg-slate-800 text-slate-400"
                 }`}
               >
-                {isStandard4 ? "標準四市基準 (0050+QQQ+SPY+^SOX)" : `自訂成分 (${legs.length} 檔)`}
+                {isStandard4 ? "標準四市基準 (EWT+QQQ+SPY+^SOX)" : `自訂成分 (${legs.length} 檔)`}
               </span>
             </CardTitle>
             <CardDescription>
@@ -378,7 +379,7 @@ export function StrategyBacktestPage({
               <option value="">-- 選擇模型庫（終端／原料）批次套用 --</option>
               {savedModels.map((m) => (
                 <option key={m.id} value={String(m.id)}>
-                  {m.name}
+                  {formatModelSelectLabel(m)}
                 </option>
               ))}
             </select>
@@ -484,7 +485,7 @@ export function StrategyBacktestPage({
                     </option>
                     {savedModels.map((m) => (
                       <option key={m.id} value={String(m.id)}>
-                        套用：{m.name}
+                        套用：{formatModelSelectLabel(m)}
                       </option>
                     ))}
                   </select>

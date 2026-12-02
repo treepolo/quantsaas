@@ -51,7 +51,7 @@ function classifyRegion(s: MarketChartSource): Exclude<RegionKey, "all"> {
   }
   if (
     mkt.includes("us") ||
-    ["NDX", "SOX", "GSPC", "SP500TR", "DJI", "RUT", "DIA", "IWM", "XLF", "XLRE", "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "UPRO", "DRN", "FAS", "SPHB", "HIBL", "MU", "QQQ", "SPY", "SOXX"].includes(id) ||
+    ["NDX", "SOX", "GSPC", "SP500TR", "DJI", "RUT", "DIA", "IWM", "XLF", "XLRE", "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "UPRO", "DRN", "FAS", "SPHB", "HIBL", "MU", "QQQ", "SPY", "SOXX", "EWT"].includes(id) ||
     sym === "^NDX" ||
     sym === "^SOX" ||
     sym === "^GSPC" ||

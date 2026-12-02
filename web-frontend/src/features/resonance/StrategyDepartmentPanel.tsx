@@ -104,7 +104,7 @@ export function StrategyDepartmentPanel({
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
               <Compass className="h-4 w-4 text-sky-400" />
-              跨標的策略部門（暫定統一基準：0050.TW ＋ QQQ ＋ SPY ＋ ^SOX）
+              跨標的策略部門（暫定統一基準：EWT ＋ QQQ ＋ SPY ＋ ^SOX）
             </div>
             <p className="mt-1 text-xs text-slate-400">
               將「調度方法（怎麼跨標的控風與再平衡）」與「策略成品（固定四市基準實測結果）」清楚分開；未來擴充黃金、美債等低相關商品時可直接對照。

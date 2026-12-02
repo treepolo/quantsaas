@@ -661,11 +661,53 @@ export type ResonancePortfolioStrategy = {
 };
 
 export const STANDARD_4_BENCHMARKS = [
-  { key: "0050.TW", label: "0050 台灣50", match: (sym: string, id: string) => /0050\.TW/i.test(sym) || /0050\.TW/i.test(id) },
+  { key: "EWT", label: "EWT 台灣MSCI", match: (sym: string, id: string) => /^EWT$/i.test(sym) || /^EWT$/i.test(id) },
   { key: "QQQ", label: "QQQ 那斯達克100", match: (sym: string, id: string) => /^QQQ$/i.test(sym) || /^QQQ$/i.test(id) },
   { key: "SPY", label: "SPY 標普500", match: (sym: string, id: string) => /^SPY$/i.test(sym) || /^SPY$/i.test(id) },
   { key: "^SOX", label: "^SOX 費城半導體", match: (sym: string, id: string) => /^\^?SOX$/i.test(sym) || /^SOX$/i.test(id) }
 ] as const;
+
+export const STD4_EVAL_CACHE_KEY = "quantsaas:resonance-std4-evals:v3";
+
+export type StoredStd4Cache = {
+  updatedAt: string;
+  championId: number | null;
+  evals: Record<number, unknown>;
+};
+
+export function loadStoredStd4Cache(): StoredStd4Cache | null {
+  try {
+    const raw = window.localStorage.getItem(STD4_EVAL_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredStd4Cache;
+    if (!parsed || typeof parsed !== "object" || !parsed.evals) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredStd4Cache(evals: Record<number, unknown>, championId: number | null): void {
+  try {
+    const payload: StoredStd4Cache = {
+      updatedAt: new Date().toISOString(),
+      championId,
+      evals
+    };
+    window.localStorage.setItem(STD4_EVAL_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function getStoredChampionId(): number | null {
+  return loadStoredStd4Cache()?.championId ?? null;
+}
+
+export function formatModelSelectLabel(m: { id: number; name: string }, champId?: number | null): string {
+  const cid = champId !== undefined ? champId : getStoredChampionId();
+  return cid && m.id === cid ? `🏆 [四市冠軍] ${m.name}` : m.name;
+}
 
 export function formatUnderwaterDuration(days?: number, bars?: number, ongoing?: boolean): string {
   if (!days && !bars) return "-";

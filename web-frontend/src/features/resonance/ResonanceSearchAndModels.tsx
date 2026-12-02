@@ -1311,10 +1311,10 @@ export function ResonanceSearchPanel({
             </button>
             <button
               type="button"
-              onClick={() => applyCrossMarketBundle(["0050.TW", "QQQ", "SPY", "^SOX"])}
+              onClick={() => applyCrossMarketBundle(["EWT", "QQQ", "SPY", "^SOX"])}
               className="rounded border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-100 hover:bg-emerald-500/25"
             >
-              標準四市全聯測 (0050+QQQ+SPY+^SOX)
+              標準四市全聯測 (EWT+QQQ+SPY+^SOX)
             </button>
             <span className="mx-1 text-slate-600">|</span>
             {dailySources.map((s) => {
