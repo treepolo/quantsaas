@@ -35,6 +35,8 @@ const modeLabelMap: Record<string, string> = {
   tri_core: "三核多空(S3/S5)",
   bear_swing: "熊市波段多空(B2)",
   swing_2way: "高靈敏雙向波段(S5)",
+  wave_hunter: "高靈敏快攻波段(H6)",
+  wave_hunter_v: "高上漲V轉波段(H6V)",
   dual_engine_shield: "低回撤盾(實驗)",
   universal_shield: "普適波動熊盾"
 };

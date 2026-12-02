@@ -24,8 +24,9 @@ const (
 	ModelAllocSingle             = "single"                // 各標的單一固定模型
 	ModelAllocInvDnVol           = "inv_dnvol"             // 單腿多模型反下行方差風險平價動態切換
 	ModelAllocActiveDnVol        = "active_dnvol"          // 單腿活躍優先反下行波動切換
-	ModelAllocGlobalInvDnVol     = "global_inv_dnvol"      // 全域多槽反下行波動調度（所有 標的×模型 同場競爭配權，含單槽上限）
-	ModelAllocNormGlobalInvDnVol = "norm_global_inv_dnvol" // 資產波動正規化全域多槽反下行調度（以各標的自身252日下行波為基準，高波標的永不被稀釋）
+	ModelAllocGlobalInvDnVol       = "global_inv_dnvol"        // 全域多槽反下行波動調度（所有 標的×模型 同場競爭配權，含單槽上限）
+	ModelAllocNormGlobalInvDnVol   = "norm_global_inv_dnvol"   // 資產波動正規化全域多槽反下行調度（以各標的自身252日下行波為基準，高波標的永不被稀釋）
+	ModelAllocActiveGlobalInvDnVol = "active_global_inv_dnvol" // 活躍優先全域多槽調度（閒置模型不瓜分資金，多頭波段由進攻原料滿載，熊市自動切換 B2/避險）
 )
 
 type PortfolioModelPoolItem struct {
@@ -60,6 +61,7 @@ type PortfolioConfig struct {
 	ModelAllocEvery     int                      `json:"model_alloc_every,omitempty"`      // default 5 trading days
 	ModelAllocEps        float64                  `json:"model_alloc_eps,omitempty"`        // downside-vol floor, default 0.08
 	ModelAllocMaxSlotW   float64                  `json:"model_alloc_max_slot_w,omitempty"` // per-slot cap in global_inv_dnvol (0.20..0.70, default 0.40)
+	ModelAllocIdleScale  float64                  `json:"model_alloc_idle_scale,omitempty"` // idle-slot prior multiplier in active_global_inv_dnvol (0=exclude idle, 0.05..0.5=soft cushion)
 	PortfolioTargetVolPct float64                 `json:"portfolio_target_vol_pct,omitempty"` // optional causal 20d portfolio vol target % (0 = off, e.g. 55)
 	PortfolioMaxLev       float64                 `json:"portfolio_max_lev,omitempty"`        // max portfolio scale when vol target is on (1.0..1.5, default 1.35)
 }
@@ -585,7 +587,7 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 // RunPortfolioBacktestPre 與 RunPortfolioBacktestWithSafeHavens 相同，但可帶入預算好的單模型回測（搜尋加速用）。
 func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig, pre *PortfolioPrecomp) (PortfolioBacktestResult, error) {
 	am := strings.TrimSpace(cfg.ModelAllocMode)
-	if (am == ModelAllocGlobalInvDnVol || am == ModelAllocNormGlobalInvDnVol) && len(cfg.ModelPool) >= 2 {
+	if (am == ModelAllocGlobalInvDnVol || am == ModelAllocNormGlobalInvDnVol || am == ModelAllocActiveGlobalInvDnVol) && len(cfg.ModelPool) >= 2 {
 		return runGlobalInvDnVolPortfolio(legBars, safeHavenBars, cfg, pre)
 	}
 	nLegs := len(cfg.Legs)

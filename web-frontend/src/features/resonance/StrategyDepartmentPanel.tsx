@@ -257,7 +257,8 @@ export function StrategyDepartmentPanel({
                   (cfg?.model_alloc_mode === "inv_dnvol" ||
                     cfg?.model_alloc_mode === "active_dnvol" ||
                     cfg?.model_alloc_mode === "global_inv_dnvol" ||
-                    cfg?.model_alloc_mode === "norm_global_inv_dnvol") &&
+                    cfg?.model_alloc_mode === "norm_global_inv_dnvol" ||
+                    cfg?.model_alloc_mode === "active_global_inv_dnvol") &&
                   (cfg.model_pool?.length ?? 0) >= 2;
                 const primaryLegParams = cfg?.legs?.[0]?.params;
                 const matchedSingle = !isMulti ? matchLibraryModel(primaryLegParams, libraryModels) : undefined;

@@ -274,7 +274,9 @@ func runGlobalInvDnVolPortfolio(
 
 		// Recompute global slot weights strictly causally from history up to i-1
 		fee := 0.0
-		normByLeg := strings.TrimSpace(cfg.ModelAllocMode) == ModelAllocNormGlobalInvDnVol
+		allocMode := strings.TrimSpace(cfg.ModelAllocMode)
+		normByLeg := allocMode == ModelAllocNormGlobalInvDnVol || allocMode == ModelAllocActiveGlobalInvDnVol
+		activeOnly := allocMode == ModelAllocActiveGlobalInvDnVol
 		if i >= 15 && ((i-1)%every == 0) && len(hist[0]) >= 10 {
 			rawW := make([]float64, nSlots)
 			legBaseDV := make([]float64, nLegs)
@@ -294,7 +296,23 @@ func runGlobalInvDnVolPortfolio(
 					legBaseDV[k] = math.Max(0.10, math.Sqrt((sumB/float64(len(arr)-stB))*252.0))
 				}
 			}
+			idleScale := cfg.ModelAllocIdleScale
+			if idleScale < 0 {
+				idleScale = 0
+			}
+			if idleScale > 1.0 {
+				idleScale = 1.0
+			}
+			activeCnt := 0
 			for s := 0; s < nSlots; s++ {
+				isIdle := lastSlotWt[s] <= 5.0
+				if activeOnly && isIdle && idleScale <= 0 {
+					rawW[s] = 0
+					continue
+				}
+				if !isIdle {
+					activeCnt++
+				}
 				arr := hist[s]
 				st := len(arr) - lookback
 				if st < 0 {
@@ -311,9 +329,26 @@ func runGlobalInvDnVolPortfolio(
 					dv = dv / legBaseDV[s%nLegs]
 				}
 				dv += eps
-				rawW[s] = slotPrior[s] / math.Pow(dv, power)
+				effPrior := slotPrior[s]
+				if activeOnly && isIdle {
+					effPrior *= idleScale
+				}
+				rawW[s] = effPrior / math.Pow(dv, power)
 			}
-			capAndNorm(rawW, maxSlotW)
+			if activeOnly && idleScale <= 0 {
+				if activeCnt > 0 {
+					capAndNorm(rawW, maxSlotW)
+					if float64(activeCnt)*maxSlotW < 1.0 {
+						for s := range rawW {
+							if rawW[s] > maxSlotW {
+								rawW[s] = maxSlotW
+							}
+						}
+					}
+				}
+			} else {
+				capAndNorm(rawW, maxSlotW)
+			}
 			turn := 0.0
 			for s := 0; s < nSlots; s++ {
 				turn += math.Abs(rawW[s] - curW[s])
@@ -383,8 +418,15 @@ func runGlobalInvDnVolPortfolio(
 			}
 
 			pr := 0.0
+			sumW := 0.0
 			for s := 0; s < nSlots; s++ {
 				pr += curW[s] * slotDayRet[s]
+				sumW += curW[s]
+			}
+			if sumW < 1.0-1e-9 && useSafeHaven && shActive != "" {
+				unalloc := 1.0 - sumW
+				pr += unalloc * shRet
+				safeHavenPct += unalloc * 100.0
 			}
 			unscaledRets[i] = pr
 			borrowCost := 0.0
@@ -393,15 +435,22 @@ func runGlobalInvDnVolPortfolio(
 			}
 			total *= math.Max(0.0001, 1.0+curScale*pr-borrowCost-fee)
 
-			// Drift curW
-			sw := 0.0
-			for s := 0; s < nSlots; s++ {
-				curW[s] *= math.Max(0.0001, 1.0+slotDayRet[s])
-				sw += curW[s]
-			}
-			if sw > 0 {
+			// Drift curW (preserving unallocated safe-haven share when sumW < 1.0)
+			if sumW > 0 {
+				sw := 0.0
 				for s := 0; s < nSlots; s++ {
-					curW[s] /= sw
+					curW[s] *= math.Max(0.0001, 1.0+slotDayRet[s])
+					sw += curW[s]
+				}
+				unallocDrift := 0.0
+				if sumW < 1.0-1e-9 {
+					unallocDrift = (1.0 - sumW) * math.Max(0.0001, 1.0+shRet)
+				}
+				totDrift := sw + unallocDrift
+				if totDrift > 0 {
+					for s := 0; s < nSlots; s++ {
+						curW[s] /= totDrift
+					}
 				}
 			}
 		}

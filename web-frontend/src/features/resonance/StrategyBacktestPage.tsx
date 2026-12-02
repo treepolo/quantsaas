@@ -276,7 +276,7 @@ export function StrategyBacktestPage({
   };
 
   const isMultiAlloc = (m: ResonanceModelAllocMode) =>
-    m === "inv_dnvol" || m === "active_dnvol" || m === "global_inv_dnvol" || m === "norm_global_inv_dnvol";
+    m === "inv_dnvol" || m === "active_dnvol" || m === "global_inv_dnvol" || m === "norm_global_inv_dnvol" || m === "active_global_inv_dnvol";
 
   const buildModelAllocFields = (): Partial<ResonancePortfolioConfig> => {
     if (!isMultiAlloc(modelAllocMode) || modelPool.length < 2) {
@@ -596,6 +596,7 @@ export function StrategyBacktestPage({
                 <option value="single">單一模型（各標的固定模型）</option>
                 <option value="global_inv_dnvol">全域多槽反下行調度（所有 標的×模型 同場競爭，推薦）</option>
                 <option value="norm_global_inv_dnvol">資產波動正規化全域多槽（高波標的永不被稀釋）</option>
+                <option value="active_global_inv_dnvol">活躍優先全域多槽（閒置模型不稀釋多頭波段）</option>
                 <option value="inv_dnvol">單腿反下行方差風險平價（各市獨立切換）</option>
                 <option value="active_dnvol">單腿活躍優先反下行切換（空倉不搶資金）</option>
               </select>
@@ -656,7 +657,7 @@ export function StrategyBacktestPage({
                   max="0.85"
                   step="0.05"
                   className={inputClass}
-                  disabled={modelAllocMode !== "global_inv_dnvol" && modelAllocMode !== "norm_global_inv_dnvol"}
+                  disabled={modelAllocMode !== "global_inv_dnvol" && modelAllocMode !== "norm_global_inv_dnvol" && modelAllocMode !== "active_global_inv_dnvol"}
                   value={modelAllocMaxSlotW}
                   onChange={(e) => setModelAllocMaxSlotW(Math.max(0.2, Math.min(0.85, Number(e.target.value) || 0.4)))}
                   title="全域多槽單槽權重上限"
@@ -667,7 +668,7 @@ export function StrategyBacktestPage({
 
           {isMultiAlloc(modelAllocMode) && (
             <div className="mt-2.5 space-y-2 rounded-lg border border-white/10 bg-slate-950/60 p-2.5">
-              {(modelAllocMode === "global_inv_dnvol" || modelAllocMode === "norm_global_inv_dnvol") && (
+              {(modelAllocMode === "global_inv_dnvol" || modelAllocMode === "norm_global_inv_dnvol" || modelAllocMode === "active_global_inv_dnvol") && (
                 <div className="grid grid-cols-1 gap-2 border-b border-white/10 pb-2 md:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[11px] text-slate-400">

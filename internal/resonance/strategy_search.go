@@ -63,7 +63,7 @@ func (g ssGenome) key() string {
 }
 
 var (
-	ssAllocChoices = []string{ModelAllocNormGlobalInvDnVol, ModelAllocGlobalInvDnVol, ModelAllocInvDnVol, ModelAllocActiveDnVol}
+	ssAllocChoices = []string{ModelAllocActiveGlobalInvDnVol, ModelAllocNormGlobalInvDnVol, ModelAllocGlobalInvDnVol, ModelAllocInvDnVol, ModelAllocActiveDnVol}
 	ssEveryChoices = []int{1, 2, 3, 5, 10, 21}
 	ssRebalChoices = []string{RebalanceQuarterly, RebalanceMonthly, RebalanceYearly}
 	ssIdleChoices  = []string{IdleCashModeCash, IdleCashModeSafeHavenTop1, IdleCashModeSafeHavenEW, IdleCashModeSafeHavenTop2InvVol}
