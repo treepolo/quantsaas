@@ -553,7 +553,33 @@ export const resonanceApi = {
     }),
 
   deletePortfolioStrategy: (id: number) =>
-    apiFetch<{ status: string }>(`/lab/resonance/portfolio/strategies/${id}`, { method: "DELETE" })
+    apiFetch<{ status: string }>(`/lab/resonance/portfolio/strategies/${id}`, { method: "DELETE" }),
+
+  refreshPortfolioStrategies: () =>
+    apiFetch<{ updated: number }>("/lab/resonance/portfolio/strategies/refresh", { method: "POST" }),
+
+  startStrategySearch: (payload: {
+    name?: string;
+    legs: ResonancePortfolioLegSpec[];
+    upside_model_ids: number[];
+    bear_model_ids: number[];
+    haven_symbols?: string[];
+    haven_cash?: string;
+    rebalance_fee_pct?: number;
+    trials: number;
+    seed?: number;
+    top_n?: number;
+  }) =>
+    apiFetch<ResonanceStrategySearchJob>("/lab/resonance/portfolio/search", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  getStrategySearch: (id: string) =>
+    apiFetch<ResonanceStrategySearchJob>(`/lab/resonance/portfolio/search/${id}`),
+
+  cancelStrategySearch: (id: string) =>
+    apiFetch<{ status: string }>(`/lab/resonance/portfolio/search/${id}`, { method: "DELETE" })
 };
 
 export type ResonanceRebalanceMode = "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol";
@@ -568,7 +594,7 @@ export type ResonancePortfolioLegSpec = {
 };
 
 export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol";
-export type ResonanceModelAllocMode = "single" | "inv_dnvol";
+export type ResonanceModelAllocMode = "single" | "inv_dnvol" | "active_dnvol";
 
 export type ResonancePortfolioModelPoolItem = {
   label: string;
@@ -590,6 +616,7 @@ export type ResonancePortfolioConfig = {
   model_alloc_lookback?: number;
   model_alloc_power?: number;
   model_alloc_every?: number;
+  model_alloc_eps?: number;
 };
 
 export type ResonancePortfolioEquityPoint = {
@@ -650,6 +677,60 @@ export type ResonancePortfolioSummary = {
   start_time_ms: number;
   end_time_ms: number;
   trading_days: number;
+  splits?: ResonancePortfolioSplitStats;
+};
+
+/** 單一區間績效（全區間／訓練集／測驗集），由伺服端正式引擎實算 */
+export type ResonancePortfolioPeriodStats = {
+  start_time_ms: number;
+  end_time_ms: number;
+  trading_days: number;
+  total_return_pct: number;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  calmar_ratio: number;
+  max_underwater_bars?: number;
+  max_underwater_days?: number;
+  max_underwater_ongoing?: boolean;
+  yearly_win_rate_pct: number;
+  up_wave_capture_pct: number;
+  down_wave_ret_pct: number;
+  invested_pct: number;
+  in_market_cagr_pct: number;
+  buy_hold_annualized_pct: number;
+  lev_buy_hold_annualized_pct: number;
+};
+
+export type ResonancePortfolioSplitStats = {
+  full: ResonancePortfolioPeriodStats;
+  train: ResonancePortfolioPeriodStats;
+  test: ResonancePortfolioPeriodStats;
+};
+
+export type ResonanceStrategySearchItem = {
+  rank: number;
+  upside_label: string;
+  bear_label: string;
+  config: ResonancePortfolioConfig;
+  score: number;
+  qualified: boolean;
+  calmar_half_a: number;
+  calmar_half_b: number;
+  splits?: ResonancePortfolioSplitStats;
+  baseline?: ResonancePortfolioSplitStats;
+};
+
+export type ResonanceStrategySearchJob = {
+  id: string;
+  name: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  done: number;
+  total: number;
+  phase: string;
+  error?: string;
+  started_at: string;
+  finished_at?: string;
+  items?: ResonanceStrategySearchItem[];
 };
 
 export type ResonancePortfolioYearlyStat = {
@@ -695,7 +776,7 @@ export const STANDARD_4_BENCHMARKS = [
   { key: "^SOX", label: "^SOX 費城半導體", match: (sym: string, id: string) => /^\^?SOX$/i.test(sym) || /^SOX$/i.test(id) }
 ] as const;
 
-export const STD4_EVAL_CACHE_KEY = "quantsaas:resonance-std4-evals:v4";
+export const STD4_EVAL_CACHE_KEY = "quantsaas:resonance-std4-evals:v5";
 
 export type StoredStd4Cache = {
   updatedAt: string;

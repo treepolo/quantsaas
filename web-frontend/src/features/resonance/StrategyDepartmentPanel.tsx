@@ -1,19 +1,23 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Compass, Database, FlaskConical, Play, RefreshCw, Trash2 } from "lucide-react";
+import { Compass, Database, FlaskConical, Play, RefreshCw, Search, Trash2 } from "lucide-react";
 import {
-  formatUnderwaterDuration,
   resonanceApi,
   type ResonancePortfolioStrategy,
   type ResonanceRebalanceMode
 } from "../../shared/services/resonance";
+import type { MarketChartSource } from "../../shared/services/marketData";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
-
-function fmtPct(v?: number, signed = true) {
-  if (v === undefined || !Number.isFinite(v)) return "-";
-  return `${signed && v > 0 ? "+" : ""}${v.toFixed(2)}%`;
-}
+import {
+  fmtPct,
+  matchLibraryModel,
+  ModelSpecChips,
+  SPLIT_LABELS,
+  SplitMetricsTable,
+  type SplitRowData
+} from "./PerformanceSplit";
+import { StrategySearchPanel } from "./StrategySearchPanel";
 
 const rebalanceLabels: Record<string, string> = {
   quarterly: "每季等權再平衡",
@@ -69,19 +73,25 @@ const DISPATCH_METHODS: Array<{
 ];
 
 export function StrategyDepartmentPanel({
+  availableSources,
   onLoadStrategyToBacktest,
   onStartMethodInBacktest
 }: {
+  availableSources: MarketChartSource[];
   onLoadStrategyToBacktest: (strategy: ResonancePortfolioStrategy) => void;
   onStartMethodInBacktest: (mode: ResonanceRebalanceMode) => void;
 }) {
   const qc = useQueryClient();
-  const [subTab, setSubTab] = useState<"library" | "method">("library");
+  const [subTab, setSubTab] = useState<"library" | "search" | "method">("library");
   const [scopeFilter, setScopeFilter] = useState<"all" | "standard_4" | "custom">("all");
 
   const strategiesQuery = useQuery({
     queryKey: ["resonance-portfolio-strategies"],
     queryFn: () => resonanceApi.listPortfolioStrategies()
+  });
+  const modelsQuery = useQuery({
+    queryKey: ["resonance-models"],
+    queryFn: () => resonanceApi.listModels()
   });
 
   const deleteMut = useMutation({
@@ -89,7 +99,13 @@ export function StrategyDepartmentPanel({
     onSuccess: () => qc.invalidateQueries({ queryKey: ["resonance-portfolio-strategies"] })
   });
 
+  const refreshAllMut = useMutation({
+    mutationFn: () => resonanceApi.refreshPortfolioStrategies(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["resonance-portfolio-strategies"] })
+  });
+
   const allStrategies = strategiesQuery.data?.items ?? [];
+  const libraryModels = modelsQuery.data?.items ?? [];
   const filtered = useMemo(() => {
     if (scopeFilter === "all") return allStrategies;
     return allStrategies.filter((s) => (s.benchmark_scope || "custom") === scopeFilter);
@@ -104,10 +120,10 @@ export function StrategyDepartmentPanel({
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
               <Compass className="h-4 w-4 text-sky-400" />
-              跨標的策略部門（暫定統一基準：EWT ＋ QQQ ＋ SPY ＋ ^SOX）
+              跨標的策略部門（統一基準：EWT ＋ QQQ ＋ SPY ＋ ^SOX）
             </div>
             <p className="mt-1 text-xs text-slate-400">
-              將「調度方法（怎麼跨標的控風與再平衡）」與「策略成品（固定四市基準實測結果）」清楚分開；未來擴充黃金、美債等低相關商品時可直接對照。
+              策略成品卡與模型卡採用完全相同的三段績效表（全區間／訓練集 &lt;2016／測驗集 2016~今），數值一律由伺服端正式引擎實算並直接對應模型庫規格。
             </p>
           </div>
           <div className="inline-flex rounded-xl border border-white/10 bg-slate-950/75 p-1">
@@ -125,6 +141,18 @@ export function StrategyDepartmentPanel({
             </button>
             <button
               type="button"
+              onClick={() => setSubTab("search")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                subTab === "search"
+                  ? "bg-sky-500/20 text-sky-200 border border-sky-400/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Search className="h-3.5 w-3.5" />
+              策略參數搜尋
+            </button>
+            <button
+              type="button"
               onClick={() => setSubTab("method")}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                 subTab === "method"
@@ -138,6 +166,13 @@ export function StrategyDepartmentPanel({
           </div>
         </div>
       </Card>
+
+      {subTab === "search" && (
+        <StrategySearchPanel
+          availableSources={availableSources}
+          onLoadStrategyToBacktest={onLoadStrategyToBacktest}
+        />
+      )}
 
       {subTab === "method" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -190,22 +225,61 @@ export function StrategyDepartmentPanel({
                 </button>
               ))}
             </div>
-            <Button size="sm" variant="secondary" onClick={() => strategiesQuery.refetch()}>
-              <RefreshCw className="mr-1 h-3.5 w-3.5" />
-              重新整理
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={refreshAllMut.isPending}
+                onClick={() => refreshAllMut.mutate()}
+              >
+                <RefreshCw className={`mr-1 h-3.5 w-3.5 ${refreshAllMut.isPending ? "animate-spin" : ""}`} />
+                {refreshAllMut.isPending ? "引擎重算中..." : "引擎重算全部三段績效"}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => strategiesQuery.refetch()}>
+                <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                重新整理
+              </Button>
+            </div>
           </div>
 
           {filtered.length === 0 ? (
             <Card>
               <div className="py-10 text-center text-sm text-slate-400">
-                尚無符合條件的策略成品，請至「5. 策略回測」建構並存入。
+                尚無符合條件的策略成品，請至「策略參數搜尋」或「5. 策略回測」建構並存入。
               </div>
             </Card>
           ) : (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               {filtered.map((st) => {
                 const isStd4 = st.benchmark_scope === "standard_4";
+                const cfg = st.config;
+                const isMulti =
+                  (cfg?.model_alloc_mode === "inv_dnvol" || cfg?.model_alloc_mode === "active_dnvol") &&
+                  (cfg.model_pool?.length ?? 0) >= 2;
+                const primaryLegParams = cfg?.legs?.[0]?.params;
+                const matchedSingle = !isMulti ? matchLibraryModel(primaryLegParams, libraryModels) : undefined;
+                const splits = st.summary?.splits;
+                const splitRows: SplitRowData[] = splits
+                  ? (["full", "train", "test"] as const).map((k) => {
+                      const p = splits[k];
+                      return {
+                        key: k,
+                        ...SPLIT_LABELS[k],
+                        ann: p.annualized_return_pct,
+                        dd: p.max_drawdown_pct,
+                        calmar: p.calmar_ratio,
+                        uwDays: p.max_underwater_days,
+                        uwBars: p.max_underwater_bars,
+                        uwOngoing: p.max_underwater_ongoing,
+                        upWave: p.up_wave_capture_pct,
+                        downWave: p.down_wave_ret_pct,
+                        invested: p.invested_pct,
+                        yearlyWin: p.yearly_win_rate_pct,
+                        refText: `${fmtPct(p.buy_hold_annualized_pct)} / ${fmtPct(p.lev_buy_hold_annualized_pct)}`
+                      };
+                    })
+                  : [];
+
                 return (
                   <Card
                     key={st.id}
@@ -216,9 +290,7 @@ export function StrategyDepartmentPanel({
                         <CardTitle className="text-sm">{st.name}</CardTitle>
                         <span
                           className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                            isStd4
-                              ? "bg-sky-500/25 text-sky-200"
-                              : "bg-slate-800 text-slate-400"
+                            isStd4 ? "bg-sky-500/25 text-sky-200" : "bg-slate-800 text-slate-400"
                           }`}
                         >
                           {isStd4 ? "標準四市基準" : "歷史／自訂成分"}
@@ -238,77 +310,95 @@ export function StrategyDepartmentPanel({
                       </button>
                     </CardHeader>
 
-                    <div className="mb-2 text-[11px] text-slate-400">
-                      調度方法：<strong className="text-slate-200">{st.dispatch_method || rebalanceLabels[st.rebalance_mode] || st.rebalance_mode}</strong>
-                      {" ・ "}
-                      {st.leg_count} 檔標的 ・ 費率 {((st.config?.rebalance_fee_rate ?? 0) * 100).toFixed(2)}%
-                      {st.config?.model_alloc_mode === "inv_dnvol" && (st.config.model_pool?.length ?? 0) >= 2 && (
-                        <span className="ml-1.5 inline-flex items-center rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
-                          多模型反下行方差({st.config.model_alloc_lookback ?? 30}d, p={st.config.model_alloc_power ?? 2}):{" "}
-                          {st.config.model_pool!.map((mp) => `${mp.label}×${mp.prior_weight ?? 1}`).join(" ↔ ")}
+                    {/* 結構化策略規格（全部從 st.config 與模型庫自動讀取，不依賴手寫文字） */}
+                    <div className="mb-2.5 space-y-1.5 rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-200">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-200">
+                          再平衡={rebalanceLabels[st.rebalance_mode] || st.rebalance_mode}
                         </span>
-                      )}
-                      {st.config?.idle_cash_mode && st.config.idle_cash_mode !== "cash" && (
-                        <span className="ml-1.5 inline-flex items-center rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
-                          閒置轉避險: {(st.config.safe_haven_symbols ?? []).join("/")}
-                          {st.config.safe_haven_cash_symbol ? ` (+${st.config.safe_haven_cash_symbol}保底)` : ""} SMA
-                          {st.config.safe_haven_trend_ma ?? 150} (
-                          {st.config.idle_cash_mode === "safe_haven_top2_invvol"
-                            ? `Top2反波/${st.config.safe_haven_mom_days ?? 63}d`
-                            : st.config.idle_cash_mode === "safe_haven_top1"
-                              ? `Top1/${st.config.safe_haven_mom_days ?? 63}d`
-                              : "等權"}
-                          )
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5">
+                          費率={((cfg?.rebalance_fee_rate ?? 0) * 100).toFixed(2)}%
                         </span>
-                      )}
-                    </div>
-                    {st.notes && <CardDescription className="mb-2.5 text-[11px]">{st.notes}</CardDescription>}
+                        {isMulti ? (
+                          <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
+                            切換={cfg.model_alloc_mode} (lb={cfg.model_alloc_lookback ?? 30}d, p={cfg.model_alloc_power ?? 2}, 每
+                            {cfg.model_alloc_every ?? 5}日, eps={cfg.model_alloc_eps ?? 0.08})
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">切換=單一模型</span>
+                        )}
+                        {cfg?.idle_cash_mode && cfg.idle_cash_mode !== "cash" ? (
+                          <span className="rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-amber-200">
+                            避險={cfg.idle_cash_mode} [{(cfg.safe_haven_symbols ?? []).join("/")}
+                            {cfg.safe_haven_cash_symbol ? `+${cfg.safe_haven_cash_symbol}` : ""}] SMA
+                            {(cfg.safe_haven_trend_ma ?? 150) < 0 ? "無" : cfg.safe_haven_trend_ma ?? 150}/
+                            {cfg.safe_haven_mom_days ?? 63}d
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">避險=純現金(0%)</span>
+                        )}
+                      </div>
 
-                    {/* 成分摘要 */}
-                    <div className="mb-2.5 flex flex-wrap gap-1.5">
-                      {(st.config?.legs ?? []).map((leg, i) => (
-                        <span
-                          key={i}
-                          className="rounded border border-white/10 bg-slate-950/70 px-2 py-0.5 font-mono text-[10px] text-slate-300"
-                        >
-                          {leg.symbol_label || leg.instrument_id} {leg.weight_pct}% ({leg.params?.long_leverage ?? 1}x)
-                        </span>
-                      ))}
+                      {/* 使用的模型庫模型與參數指紋 */}
+                      <div className="space-y-1 border-t border-white/5 pt-1.5">
+                        {isMulti ? (
+                          cfg.model_pool!.map((mp, idx) => {
+                            const matched = matchLibraryModel(mp.params, libraryModels);
+                            return (
+                              <div key={idx} className="space-y-1">
+                                <div className="font-mono text-[10px] text-slate-300">
+                                  <span className="text-sky-300">模型#{idx + 1}</span>：
+                                  <strong className="text-slate-100">
+                                    {matched ? `#${matched.id} ${matched.name}` : mp.label}
+                                  </strong>
+                                  <span className="ml-1.5 text-amber-200">先驗×{mp.prior_weight ?? 1}</span>
+                                  {!matched && (
+                                    <span className="ml-1.5 rounded bg-rose-500/20 px-1 text-[9px] text-rose-200">
+                                      模型庫未匹配
+                                    </span>
+                                  )}
+                                </div>
+                                <ModelSpecChips params={mp.params} />
+                              </div>
+                            );
+                          })
+                        ) : primaryLegParams ? (
+                          <div className="space-y-1">
+                            <div className="font-mono text-[10px] text-slate-300">
+                              <span className="text-teal-300">使用模型</span>：
+                              <strong className="text-slate-100">
+                                {matchedSingle ? `#${matchedSingle.id} ${matchedSingle.name}` : "自訂參數（模型庫未匹配）"}
+                              </strong>
+                            </div>
+                            <ModelSpecChips params={primaryLegParams} />
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {/* 成分標的 */}
+                      <div className="flex flex-wrap gap-1 border-t border-white/5 pt-1.5">
+                        {(cfg?.legs ?? []).map((leg, i) => (
+                          <span
+                            key={i}
+                            className="rounded border border-white/10 bg-slate-900/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+                          >
+                            {leg.symbol_label || leg.instrument_id} {leg.weight_pct}%
+                          </span>
+                        ))}
+                      </div>
                     </div>
 
-                    {/* KPI 條（含最長水下期！） */}
-                    <div className="mb-3 grid grid-cols-5 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2 text-center text-xs">
-                      <div>
-                        <div className="text-[10px] text-slate-500">年化報酬</div>
-                        <div className="font-mono font-semibold text-emerald-300">{fmtPct(st.annualized_return_pct)}</div>
+                    {st.notes && <CardDescription className="mb-2 text-[11px]">{st.notes}</CardDescription>}
+
+                    {/* 三段績效（全區間／訓練集／測驗集）：與模型卡完全一致的欄位與版面 */}
+                    {splitRows.length > 0 ? (
+                      <SplitMetricsTable rows={splitRows} showWin showRef />
+                    ) : (
+                      <div className="mb-2.5 rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-[11px] text-amber-200">
+                        此舊策略尚未計算訓練集／測驗集分段績效（全區間年化 {fmtPct(st.annualized_return_pct)} / 回撤{" "}
+                        {fmtPct(st.max_drawdown_pct, false)} / Calmar {(st.calmar_ratio ?? 0).toFixed(2)}）。請點上方「引擎重算全部三段績效」。
                       </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">最大回撤</div>
-                        <div className="font-mono font-semibold text-rose-300">{fmtPct(st.max_drawdown_pct, false)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">最長水下期</div>
-                        <div className="font-mono text-[11px] font-semibold text-amber-300">
-                          {formatUnderwaterDuration(
-                            st.summary?.max_underwater_days,
-                            st.summary?.max_underwater_bars,
-                            st.summary?.max_underwater_ongoing
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">Calmar</div>
-                        <div className="font-mono font-semibold text-teal-300">{(st.calmar_ratio ?? 0).toFixed(2)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500">年度勝率</div>
-                        <div className="font-mono font-semibold text-sky-300">
-                          {st.summary?.yearly_win_rate_pct !== undefined
-                            ? `${Math.min(100, st.summary.yearly_win_rate_pct).toFixed(0)}%`
-                            : "-"}
-                        </div>
-                      </div>
-                    </div>
+                    )}
 
                     <div className="flex justify-end">
                       <Button size="sm" onClick={() => onLoadStrategyToBacktest(st)}>

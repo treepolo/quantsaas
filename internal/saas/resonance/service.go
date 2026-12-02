@@ -1,4 +1,4 @@
-package resonance
+﻿package resonance
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1171,9 +1172,73 @@ type CreatePortfolioStrategyRequest struct {
 	Legs           []resengine.PortfolioLegResult `json:"legs,omitempty"`
 }
 
+// portfolioInputs 為一次載入完成的組合回測輸入（K 線 + 避險 K 線 + 已調整暖機起點的設定）。
+type portfolioInputs struct {
+	legBars       [][]resengine.Bar
+	safeHavenBars map[string][]resengine.Bar
+	cfg           resengine.PortfolioConfig
+}
+
+func truncateBarsUntil(bars []resengine.Bar, endMs int64) []resengine.Bar {
+	n := sort.Search(len(bars), func(i int) bool { return bars[i].TimeMs > endMs })
+	return bars[:n]
+}
+
+func (in portfolioInputs) truncated(endMs int64) portfolioInputs {
+	out := portfolioInputs{cfg: in.cfg}
+	out.legBars = make([][]resengine.Bar, len(in.legBars))
+	for i, b := range in.legBars {
+		out.legBars[i] = truncateBarsUntil(b, endMs)
+	}
+	out.safeHavenBars = make(map[string][]resengine.Bar, len(in.safeHavenBars))
+	for k, b := range in.safeHavenBars {
+		out.safeHavenBars[k] = truncateBarsUntil(b, endMs)
+	}
+	return out
+}
+
 func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req PortfolioBacktestRequest) (*resengine.PortfolioBacktestResult, error) {
+	in, err := s.loadPortfolioInputs(ctx, userID, req)
+	if err != nil {
+		return nil, err
+	}
+	res, err := resengine.RunPortfolioBacktestWithSafeHavens(in.legBars, in.safeHavenBars, in.cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// ComputePortfolioSplits 一次載入全部行情，分別實算「全區間／訓練集(<2016)／測驗集(2016~今)」三段績效。
+// 訓練集以截斷 K 線計算（因果引擎，與逐日重播結果一致）；測驗集以 EvalStartMs 重新起算。
+func (s *Service) ComputePortfolioSplits(ctx context.Context, userID uint, cfg resengine.PortfolioConfig) (*resengine.PortfolioBacktestResult, *resengine.PortfolioSplitStats, error) {
+	cfg.EvalStartMs = 0
+	in, err := s.loadPortfolioInputs(ctx, userID, PortfolioBacktestRequest{Config: cfg})
+	if err != nil {
+		return nil, nil, err
+	}
+	full, err := resengine.RunPortfolioBacktestWithSafeHavens(in.legBars, in.safeHavenBars, in.cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	splits := &resengine.PortfolioSplitStats{Full: resengine.PeriodStatsFromResult(full)}
+
+	trIn := in.truncated(resengine.StrategyTrainEndMs)
+	if train, terr := resengine.RunPortfolioBacktestWithSafeHavens(trIn.legBars, trIn.safeHavenBars, trIn.cfg); terr == nil {
+		splits.Train = resengine.PeriodStatsFromResult(train)
+	}
+	teCfg := in.cfg
+	teCfg.EvalStartMs = resengine.StrategyTestStartMs
+	if test, eerr := resengine.RunPortfolioBacktestWithSafeHavens(in.legBars, in.safeHavenBars, teCfg); eerr == nil {
+		splits.Test = resengine.PeriodStatsFromResult(test)
+	}
+	full.Summary.Splits = splits
+	return &full, splits, nil
+}
+
+func (s *Service) loadPortfolioInputs(ctx context.Context, userID uint, req PortfolioBacktestRequest) (portfolioInputs, error) {
 	if len(req.Config.Legs) == 0 {
-		return nil, fmt.Errorf("請至少加入一個組合標的")
+		return portfolioInputs{}, fmt.Errorf("請至少加入一個組合標的")
 	}
 	const warmupDurationMs int64 = 400 * 24 * 3600 * 1000 // ~270 trading days for MA/HV/126d momentum warmup
 	startMs := req.StartTimeMs
@@ -1195,7 +1260,7 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 	legBars := make([][]resengine.Bar, len(req.Config.Legs))
 	for i, leg := range req.Config.Legs {
 		if strings.TrimSpace(leg.InstrumentID) == "" && leg.VersionID == 0 {
-			return nil, fmt.Errorf("第 %d 檔標的未指定行情來源", i+1)
+			return portfolioInputs{}, fmt.Errorf("第 %d 檔標的未指定行情來源", i+1)
 		}
 		interval := strings.TrimSpace(leg.Interval)
 		if interval == "" {
@@ -1213,10 +1278,10 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 			50000,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("讀取標的 %s 行情失敗: %w", leg.SymbolLabel, err)
+			return portfolioInputs{}, fmt.Errorf("讀取標的 %s 行情失敗: %w", leg.SymbolLabel, err)
 		}
 		if len(rawBars) < 30 {
-			return nil, fmt.Errorf("標的 %s K 線不足（僅 %d 根）", leg.SymbolLabel, len(rawBars))
+			return portfolioInputs{}, fmt.Errorf("標的 %s K 線不足（僅 %d 根）", leg.SymbolLabel, len(rawBars))
 		}
 		bars := make([]resengine.Bar, len(rawBars))
 		for j, b := range rawBars {
@@ -1276,7 +1341,7 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 				50000,
 			)
 			if err != nil || len(rawSH) < 20 {
-				return nil, fmt.Errorf("讀取避險標的 %s 行情失敗（請確認行情資料已入庫）: %v", sym, err)
+				return portfolioInputs{}, fmt.Errorf("讀取避險標的 %s 行情失敗（請確認行情資料已入庫）: %v", sym, err)
 			}
 			shBars := make([]resengine.Bar, len(rawSH))
 			for j, b := range rawSH {
@@ -1293,11 +1358,7 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 		}
 	}
 
-	res, err := resengine.RunPortfolioBacktestWithSafeHavens(legBars, safeHavenBars, req.Config)
-	if err != nil {
-		return nil, err
-	}
-	return &res, nil
+	return portfolioInputs{legBars: legBars, safeHavenBars: safeHavenBars, cfg: req.Config}, nil
 }
 
 func (s *Service) ListPortfolioStrategies(ctx context.Context, userID uint) ([]PortfolioStrategyDTO, error) {
@@ -1328,6 +1389,14 @@ func (s *Service) CreatePortfolioStrategy(ctx context.Context, userID uint, req 
 		mode = resengine.RebalanceQuarterly
 		req.Config.RebalanceMode = mode
 	}
+	req.Config.EvalStartMs = 0
+	// 績效一律由正式引擎在伺服端實算（全區間／訓練集／測驗集），不採用前端傳入的數字，杜絕手填或口徑不一。
+	fullRes, _, calcErr := s.ComputePortfolioSplits(ctx, userID, req.Config)
+	if calcErr != nil {
+		return nil, fmt.Errorf("策略績效實算失敗: %w", calcErr)
+	}
+	req.Summary = fullRes.Summary
+	req.Legs = fullRes.Legs
 	cfgBytes, _ := json.Marshal(req.Config)
 	sumBytes, _ := json.Marshal(req.Summary)
 	legsJSON := ""

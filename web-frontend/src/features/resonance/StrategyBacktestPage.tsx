@@ -184,6 +184,7 @@ export function StrategyBacktestPage({
   const [modelAllocLookback, setModelAllocLookback] = useState(30);
   const [modelAllocPower, setModelAllocPower] = useState(2.0);
   const [modelAllocEvery, setModelAllocEvery] = useState(5);
+  const [modelAllocEps, setModelAllocEps] = useState(0.08);
   const [selectedBulkModelId, setSelectedBulkModelId] = useState<string>("");
   const [loadedStrategyName, setLoadedStrategyName] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
@@ -272,15 +273,16 @@ export function StrategyBacktestPage({
   };
 
   const buildModelAllocFields = (): Partial<ResonancePortfolioConfig> => {
-    if (modelAllocMode !== "inv_dnvol" || modelPool.length < 2) {
+    if ((modelAllocMode !== "inv_dnvol" && modelAllocMode !== "active_dnvol") || modelPool.length < 2) {
       return { model_alloc_mode: "single" };
     }
     return {
-      model_alloc_mode: "inv_dnvol",
+      model_alloc_mode: modelAllocMode,
       model_pool: modelPool,
       model_alloc_lookback: Math.max(10, modelAllocLookback),
       model_alloc_power: Math.max(0.5, modelAllocPower),
-      model_alloc_every: Math.max(1, modelAllocEvery)
+      model_alloc_every: Math.max(1, modelAllocEvery),
+      model_alloc_eps: Math.max(0.01, modelAllocEps)
     };
   };
 
@@ -306,6 +308,7 @@ export function StrategyBacktestPage({
       if (initialStrategy.config.model_alloc_lookback) setModelAllocLookback(initialStrategy.config.model_alloc_lookback);
       if (initialStrategy.config.model_alloc_power) setModelAllocPower(initialStrategy.config.model_alloc_power);
       if (initialStrategy.config.model_alloc_every) setModelAllocEvery(initialStrategy.config.model_alloc_every);
+      if (initialStrategy.config.model_alloc_eps) setModelAllocEps(initialStrategy.config.model_alloc_eps);
       setSelectedBulkModelId("");
       setLoadedStrategyName(initialStrategy.name || "");
       runMut.mutate(initialStrategy.config);
@@ -559,7 +562,7 @@ export function StrategyBacktestPage({
               無需均線硬切換：牛市自動偏向低跌波主升模型，崩盤自動轉向熊市波段模型與避險池
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">模型調度方式</label>
               <select
@@ -568,7 +571,7 @@ export function StrategyBacktestPage({
                 onChange={(e) => {
                   const next = e.target.value as ResonanceModelAllocMode;
                   setModelAllocMode(next);
-                  if (next === "inv_dnvol" && modelPool.length === 0 && savedModels.length >= 2) {
+                  if ((next === "inv_dnvol" || next === "active_dnvol") && modelPool.length === 0 && savedModels.length >= 2) {
                     const mU1 = savedModels.find((m) => m.params.trade_mode === "dual_engine_or") ?? savedModels[0];
                     const mB2 = savedModels.find((m) => m.params.trade_mode === "bear_swing") ?? savedModels[1];
                     setModelPool([
@@ -579,7 +582,8 @@ export function StrategyBacktestPage({
                 }}
               >
                 <option value="single">單一模型（各標的固定模型）</option>
-                <option value="inv_dnvol">多模型反下行方差風險平價（自動切換）</option>
+                <option value="active_dnvol">活躍優先反下行切換（空倉不搶資金，雙持倉才分倉）</option>
+                <option value="inv_dnvol">多模型反下行方差風險平價（全時分倉切換）</option>
               </select>
             </div>
             <div>
@@ -589,19 +593,19 @@ export function StrategyBacktestPage({
                 min="10"
                 step="5"
                 className={inputClass}
-                disabled={modelAllocMode !== "inv_dnvol"}
+                disabled={modelAllocMode !== "inv_dnvol" && modelAllocMode !== "active_dnvol"}
                 value={modelAllocLookback}
                 onChange={(e) => setModelAllocLookback(Math.max(10, Number(e.target.value) || 30))}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">反下行波動次方 p（1.5~2.0）</label>
+              <label className="mb-1 block text-[11px] text-slate-400">反下行波動次方 p</label>
               <input
                 type="number"
                 min="0.5"
-                step="0.5"
+                step="0.1"
                 className={inputClass}
-                disabled={modelAllocMode !== "inv_dnvol"}
+                disabled={modelAllocMode !== "inv_dnvol" && modelAllocMode !== "active_dnvol"}
                 value={modelAllocPower}
                 onChange={(e) => setModelAllocPower(Math.max(0.5, Number(e.target.value) || 2.0))}
               />
@@ -613,14 +617,27 @@ export function StrategyBacktestPage({
                 min="1"
                 step="1"
                 className={inputClass}
-                disabled={modelAllocMode !== "inv_dnvol"}
+                disabled={modelAllocMode !== "inv_dnvol" && modelAllocMode !== "active_dnvol"}
                 value={modelAllocEvery}
                 onChange={(e) => setModelAllocEvery(Math.max(1, Number(e.target.value) || 5))}
               />
             </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">下行波動下限 eps</label>
+              <input
+                type="number"
+                min="0.01"
+                max="0.5"
+                step="0.01"
+                className={inputClass}
+                disabled={modelAllocMode !== "inv_dnvol" && modelAllocMode !== "active_dnvol"}
+                value={modelAllocEps}
+                onChange={(e) => setModelAllocEps(Math.max(0.01, Number(e.target.value) || 0.08))}
+              />
+            </div>
           </div>
 
-          {modelAllocMode === "inv_dnvol" && (
+          {(modelAllocMode === "inv_dnvol" || modelAllocMode === "active_dnvol") && (
             <div className="mt-2.5 space-y-2 rounded-lg border border-white/10 bg-slate-950/60 p-2.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>動態模型池（至少 2 組正交模型，例：主升段模型 ×2.0 ＋ 熊市波段模型 ×1.0）</span>

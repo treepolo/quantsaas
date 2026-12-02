@@ -16,13 +16,14 @@ const (
 	RebalanceMomentum  = "momentum" // monthly risk-adjusted momentum tilt (63d/126d Sharpe rank)
 	RebalanceInvVol    = "inv_vol"  // monthly 60d inverse-volatility risk parity
 
-	IdleCashModeCash                = "cash"                  // 閒置現金留現金 (0% 報酬)
-	IdleCashModeSafeHavenTop1       = "safe_haven_top1"       // 閒置現金轉最強趨勢避險 (Top1 Close>SMA)
-	IdleCashModeSafeHavenEW         = "safe_haven_ew"         // 閒置現金轉趨勢避險等權 (All Close>SMA)
-	IdleCashModeSafeHavenTop2InvVol = "safe_haven_top2_invvol"// 閒置現金轉前二強 Sharpe 反波動配權 (Top2 InvVol + SHY 保底)
+	IdleCashModeCash                = "cash"                   // 閒置現金留現金 (0% 報酬)
+	IdleCashModeSafeHavenTop1       = "safe_haven_top1"        // 閒置現金轉最強趨勢避險 (Top1 Close>SMA)
+	IdleCashModeSafeHavenEW         = "safe_haven_ew"          // 閒置現金轉趨勢避險等權 (All Close>SMA)
+	IdleCashModeSafeHavenTop2InvVol = "safe_haven_top2_invvol" // 閒置現金轉前二強 Sharpe 反波動配權 (Top2 InvVol + SHY 保底)
 
-	ModelAllocSingle   = "single"    // 各標的單一固定模型
-	ModelAllocInvDnVol = "inv_dnvol" // 多模型自身反下行方差風險平價動態切換
+	ModelAllocSingle      = "single"       // 各標的單一固定模型
+	ModelAllocInvDnVol    = "inv_dnvol"    // 多模型自身反下行方差風險平價動態切換
+	ModelAllocActiveDnVol = "active_dnvol" // 活躍優先反下行波動切換（空倉模型不搶活躍模型資金，同時持倉才依反下行波分倉）
 )
 
 type PortfolioModelPoolItem struct {
@@ -41,13 +42,13 @@ type PortfolioLegSpec struct {
 }
 
 type PortfolioConfig struct {
-	Legs             []PortfolioLegSpec `json:"legs"`
-	RebalanceMode    string             `json:"rebalance_mode"`               // "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol"
-	RebalanceFeeRate float64            `json:"rebalance_fee_rate"`           // e.g. 0.0007 (US) or 0.0014 (TW)
-	EvalStartMs      int64              `json:"eval_start_ms,omitempty"`
-	IdleCashMode        string             `json:"idle_cash_mode,omitempty"`         // "" | "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol"
-	SafeHavenSymbols    []string           `json:"safe_haven_symbols,omitempty"`     // e.g. ["GLD", "TLT", "UUP", "DBC"]
-	SafeHavenCashSymbol string             `json:"safe_haven_cash_symbol,omitempty"` // optional T-bill floor & hurdle, e.g. "SHY"
+	Legs                []PortfolioLegSpec       `json:"legs"`
+	RebalanceMode       string                   `json:"rebalance_mode"`     // "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol"
+	RebalanceFeeRate    float64                  `json:"rebalance_fee_rate"` // e.g. 0.0007 (US) or 0.0014 (TW)
+	EvalStartMs         int64                    `json:"eval_start_ms,omitempty"`
+	IdleCashMode        string                   `json:"idle_cash_mode,omitempty"`         // "" | "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol"
+	SafeHavenSymbols    []string                 `json:"safe_haven_symbols,omitempty"`     // e.g. ["GLD", "TLT", "UUP", "DBC"]
+	SafeHavenCashSymbol string                   `json:"safe_haven_cash_symbol,omitempty"` // optional T-bill floor & hurdle, e.g. "SHY"
 	SafeHavenTrendMA    int                      `json:"safe_haven_trend_ma,omitempty"`    // default 150 (Close > SMA(N); 0 = no trend filter)
 	SafeHavenMomDays    int                      `json:"safe_haven_mom_days,omitempty"`    // default 63 (momentum/Sharpe lookback)
 	ModelAllocMode      string                   `json:"model_alloc_mode,omitempty"`       // "" | "single" | "inv_dnvol"
@@ -55,6 +56,31 @@ type PortfolioConfig struct {
 	ModelAllocLookback  int                      `json:"model_alloc_lookback,omitempty"`   // default 30 trading days
 	ModelAllocPower     float64                  `json:"model_alloc_power,omitempty"`      // default 2.0 (inverse downside variance)
 	ModelAllocEvery     int                      `json:"model_alloc_every,omitempty"`      // default 5 trading days
+	ModelAllocEps       float64                  `json:"model_alloc_eps,omitempty"`        // downside-vol floor, default 0.08
+}
+
+// PortfolioPrecomp 供參數搜尋重複使用的預算結果（因果引擎對相同 K 線結果恆定，可安全快取）。
+type PortfolioPrecomp struct {
+	PoolBT [][]BacktestResult // [leg][poolIdx]：模型池各模型的單標的回測
+	LegBT  []BacktestResult   // [leg]：single 模式下 cfg.Legs[i].Params 的單標的回測
+}
+
+// alignTailBacktests 將多個以相同 K 線、不同暖機長度產生的回測對齊到共同尾段，避免索引錯位。
+func alignTailBacktests(bts []BacktestResult) []BacktestResult {
+	minLen := -1
+	for _, b := range bts {
+		if minLen < 0 || len(b.Equity) < minLen {
+			minLen = len(b.Equity)
+		}
+	}
+	out := make([]BacktestResult, len(bts))
+	for i, b := range bts {
+		if len(b.Equity) > minLen {
+			b.Equity = b.Equity[len(b.Equity)-minLen:]
+		}
+		out[i] = b
+	}
+	return out
 }
 
 type PortfolioEquityPoint struct {
@@ -86,32 +112,33 @@ type PortfolioLegResult struct {
 }
 
 type PortfolioSummary struct {
-	TotalReturnPct        float64 `json:"total_return_pct"`
-	AnnualizedReturnPct   float64 `json:"annualized_return_pct"`
-	MaxDrawdownPct          float64 `json:"max_drawdown_pct"`
-	MaxUnderwaterBars       int     `json:"max_underwater_bars"`
-	MaxUnderwaterDays       int     `json:"max_underwater_days"`
-	MaxUnderwaterStartMs    int64   `json:"max_underwater_start_ms,omitempty"`
-	MaxUnderwaterEndMs      int64   `json:"max_underwater_end_ms,omitempty"`
-	MaxUnderwaterOngoing    bool    `json:"max_underwater_ongoing,omitempty"`
-	CalmarRatio             float64 `json:"calmar_ratio"`
-	BuyHoldReturnPct        float64 `json:"buy_hold_return_pct"`
-	BuyHoldAnnualizedPct    float64 `json:"buy_hold_annualized_pct"`
-	BuyHoldMaxDDPct         float64 `json:"buy_hold_max_drawdown_pct"`
-	LevBuyHoldReturnPct     float64 `json:"lev_buy_hold_return_pct,omitempty"`
-	LevBuyHoldAnnualizedPct float64 `json:"lev_buy_hold_annualized_pct,omitempty"`
-	LevBuyHoldMaxDDPct      float64 `json:"lev_buy_hold_max_drawdown_pct,omitempty"`
-	ExcessReturnPct         float64 `json:"excess_return_pct"`
-	RebalanceCount        int     `json:"rebalance_count"`
-	WinYears              int     `json:"win_years"`
-	TotalYears            int     `json:"total_years"`
-	YearlyWinRatePct      float64 `json:"yearly_win_rate_pct"`
-	WorstYearAlphaPct       float64 `json:"worst_year_alpha_pct"`
-	SafeHavenAvgPct         float64 `json:"safe_haven_avg_pct,omitempty"`
-	SafeHavenDaysPct        float64 `json:"safe_haven_days_pct,omitempty"`
-	StartTimeMs             int64   `json:"start_time_ms"`
-	EndTimeMs             int64   `json:"end_time_ms"`
-	TradingDays           int     `json:"trading_days"`
+	TotalReturnPct          float64              `json:"total_return_pct"`
+	AnnualizedReturnPct     float64              `json:"annualized_return_pct"`
+	MaxDrawdownPct          float64              `json:"max_drawdown_pct"`
+	MaxUnderwaterBars       int                  `json:"max_underwater_bars"`
+	MaxUnderwaterDays       int                  `json:"max_underwater_days"`
+	MaxUnderwaterStartMs    int64                `json:"max_underwater_start_ms,omitempty"`
+	MaxUnderwaterEndMs      int64                `json:"max_underwater_end_ms,omitempty"`
+	MaxUnderwaterOngoing    bool                 `json:"max_underwater_ongoing,omitempty"`
+	CalmarRatio             float64              `json:"calmar_ratio"`
+	BuyHoldReturnPct        float64              `json:"buy_hold_return_pct"`
+	BuyHoldAnnualizedPct    float64              `json:"buy_hold_annualized_pct"`
+	BuyHoldMaxDDPct         float64              `json:"buy_hold_max_drawdown_pct"`
+	LevBuyHoldReturnPct     float64              `json:"lev_buy_hold_return_pct,omitempty"`
+	LevBuyHoldAnnualizedPct float64              `json:"lev_buy_hold_annualized_pct,omitempty"`
+	LevBuyHoldMaxDDPct      float64              `json:"lev_buy_hold_max_drawdown_pct,omitempty"`
+	ExcessReturnPct         float64              `json:"excess_return_pct"`
+	RebalanceCount          int                  `json:"rebalance_count"`
+	WinYears                int                  `json:"win_years"`
+	TotalYears              int                  `json:"total_years"`
+	YearlyWinRatePct        float64              `json:"yearly_win_rate_pct"`
+	WorstYearAlphaPct       float64              `json:"worst_year_alpha_pct"`
+	SafeHavenAvgPct         float64              `json:"safe_haven_avg_pct,omitempty"`
+	SafeHavenDaysPct        float64              `json:"safe_haven_days_pct,omitempty"`
+	StartTimeMs             int64                `json:"start_time_ms"`
+	EndTimeMs               int64                `json:"end_time_ms"`
+	TradingDays             int                  `json:"trading_days"`
+	Splits                  *PortfolioSplitStats `json:"splits,omitempty"` // 全區間／訓練集／測驗集三段績效（由服務層實算後附上）
 }
 
 type PortfolioYearlyStat struct {
@@ -306,7 +333,9 @@ func resolveSafeHavenDay(
 
 // synthesizeInvDnVolLegBacktest runs each model in cfg.ModelPool on a single asset's bars
 // and dynamically allocates across them using strictly-causal rolling Model Inverse-Downside-Vol Risk Parity:
-//   w_m ~ prior_m / (dnVol_m + 0.08)^power (rebalanced every ModelAllocEvery trading days).
+//
+//	w_m ~ prior_m / (dnVol_m + 0.08)^power (rebalanced every ModelAllocEvery trading days).
+//
 // Idle cash inside each model optionally earns the safe-haven basket return (strictly causal).
 func synthesizeInvDnVolLegBacktest(
 	bars []Bar,
@@ -314,16 +343,22 @@ func synthesizeInvDnVolLegBacktest(
 	useSafeHaven bool,
 	shSignals map[string]map[string]safeHavenDayState,
 	cashSignals map[string]safeHavenDayState,
+	pre []BacktestResult,
 ) (BacktestResult, error) {
 	mCnt := len(cfg.ModelPool)
 	subBTs := make([]BacktestResult, mCnt)
 	for m := 0; m < mCnt; m++ {
+		if len(pre) == mCnt && len(pre[m].Equity) > 0 {
+			subBTs[m] = pre[m]
+			continue
+		}
 		bt, err := RunBacktest(bars, cfg.ModelPool[m].Params)
 		if err != nil {
 			return BacktestResult{}, fmt.Errorf("模型池 %s 回測失敗: %w", cfg.ModelPool[m].Label, err)
 		}
 		subBTs[m] = bt
 	}
+	subBTs = alignTailBacktests(subBTs)
 	n := len(subBTs[0].Equity)
 	if n < 2 {
 		return BacktestResult{}, fmt.Errorf("模型池淨值點數不足")
@@ -354,7 +389,10 @@ func synthesizeInvDnVolLegBacktest(
 		priors[m] = pr
 	}
 
-	const eps = 0.08
+	eps := cfg.ModelAllocEps
+	if eps <= 0 {
+		eps = 0.08
+	}
 	hist := make([][]float64, mCnt)
 	for m := 0; m < mCnt; m++ {
 		hist[m] = make([]float64, 0, n)
@@ -381,6 +419,9 @@ func synthesizeInvDnVolLegBacktest(
 		WeightPct:        0,
 	}
 
+	activeOnly := strings.TrimSpace(cfg.ModelAllocMode) == ModelAllocActiveDnVol
+	prevEffW := make([]float64, mCnt)
+	copy(prevEffW, curW)
 	for i := 1; i < n; i++ {
 		pt0 := subBTs[0].Equity[i]
 		d := time.UnixMilli(pt0.TimeMs).UTC().Format("2006-01-02")
@@ -389,9 +430,9 @@ func synthesizeInvDnVolLegBacktest(
 			shRet, _ = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
 		}
 
-		// Rebalance model weights every rebalEvery days using strictly causal returns up to i-1
+		// Rebalance base model weights every rebalEvery days using strictly causal returns up to i-1
 		turnFee := 0.0
-		if i%rebalEvery == 1 && len(hist[0]) >= 10 {
+		if (i-1)%rebalEvery == 0 && len(hist[0]) >= 10 {
 			newW := make([]float64, mCnt)
 			sw := 0.0
 			for m := 0; m < mCnt; m++ {
@@ -417,9 +458,39 @@ func synthesizeInvDnVolLegBacktest(
 					newW[m] /= sw
 					turn += math.Abs(newW[m] - curW[m])
 				}
-				turnFee = (turn * 0.5) * feeRate
+				if !activeOnly {
+					turnFee = (turn * 0.5) * feeRate
+				}
 				curW = newW
 			}
+		}
+
+		// Effective weights for day i: in active_dnvol mode, only models with an active causal position
+		// (entering day i from bar i-1) compete for capital; flat models release their share to active ones.
+		effW := curW
+		if activeOnly {
+			actSum := 0.0
+			for m := 0; m < mCnt; m++ {
+				prevPt := subBTs[m].Equity[i-1]
+				if prevPt.Position != 0 || math.Abs(prevPt.WeightPct) > 0.01 {
+					actSum += curW[m]
+				}
+			}
+			if actSum > 0 {
+				effW = make([]float64, mCnt)
+				for m := 0; m < mCnt; m++ {
+					prevPt := subBTs[m].Equity[i-1]
+					if prevPt.Position != 0 || math.Abs(prevPt.WeightPct) > 0.01 {
+						effW[m] = curW[m] / actSum
+					}
+				}
+			}
+			turn := 0.0
+			for m := 0; m < mCnt; m++ {
+				turn += math.Abs(effW[m] - prevEffW[m])
+			}
+			turnFee = (turn * 0.5) * feeRate
+			copy(prevEffW, effW)
 		}
 
 		dayRet := 0.0
@@ -431,22 +502,22 @@ func synthesizeInvDnVolLegBacktest(
 			if prevPt.Equity > 0 {
 				sr = curPt.Equity/prevPt.Equity - 1.0
 			}
-			priorW := prevPt.WeightPct
+			priorW := math.Abs(prevPt.WeightPct)
 			if priorW == 0 && prevPt.Position != 0 {
 				priorW = 100.0
 			}
-			idle := 1.0 - math.Min(100.0, math.Max(0.0, priorW))/100.0
+			idle := 1.0 - math.Min(100.0, priorW)/100.0
 			totMRet := sr
 			if useSafeHaven && idle > 0 {
 				totMRet += idle * shRet
 			}
 			hist[m] = append(hist[m], totMRet)
-			dayRet += curW[m] * totMRet
-			cw := curPt.WeightPct
+			dayRet += effW[m] * totMRet
+			cw := math.Abs(curPt.WeightPct)
 			if cw == 0 && curPt.Position != 0 {
 				cw = 100.0
 			}
-			effStockWt += curW[m] * cw
+			effStockWt += effW[m] * cw
 		}
 
 		eq *= math.Max(0.0001, 1.0+dayRet-turnFee)
@@ -503,6 +574,11 @@ func synthesizeInvDnVolLegBacktest(
 // idle-cash deployment into 1x trend-filtered safe-haven assets (e.g., GLD / TLT above SMA150)
 // and optional multi-model Inverse-Downside-Vol Risk Parity switching.
 func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig) (PortfolioBacktestResult, error) {
+	return RunPortfolioBacktestPre(legBars, safeHavenBars, cfg, nil)
+}
+
+// RunPortfolioBacktestPre 與 RunPortfolioBacktestWithSafeHavens 相同，但可帶入預算好的單模型回測（搜尋加速用）。
+func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cfg PortfolioConfig, pre *PortfolioPrecomp) (PortfolioBacktestResult, error) {
 	nLegs := len(cfg.Legs)
 	if nLegs == 0 || len(legBars) != nLegs {
 		return PortfolioBacktestResult{}, fmt.Errorf("組合標的數量與行情資料不符")
@@ -562,7 +638,8 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 		}
 	}
 
-	multiModelActive := strings.TrimSpace(cfg.ModelAllocMode) == ModelAllocInvDnVol && len(cfg.ModelPool) >= 2
+	allocMode := strings.TrimSpace(cfg.ModelAllocMode)
+	multiModelActive := (allocMode == ModelAllocInvDnVol || allocMode == ModelAllocActiveDnVol) && len(cfg.ModelPool) >= 2
 
 	// Run individual leg backtests
 	legBT := make([]BacktestResult, nLegs)
@@ -574,7 +651,13 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 			err error
 		)
 		if multiModelActive {
-			bt, err = synthesizeInvDnVolLegBacktest(legBars[i], cfg, useSafeHaven, shSignals, cashSignals)
+			var preLeg []BacktestResult
+			if pre != nil && i < len(pre.PoolBT) {
+				preLeg = pre.PoolBT[i]
+			}
+			bt, err = synthesizeInvDnVolLegBacktest(legBars[i], cfg, useSafeHaven, shSignals, cashSignals, preLeg)
+		} else if pre != nil && i < len(pre.LegBT) && len(pre.LegBT[i].Equity) > 0 {
+			bt = pre.LegBT[i]
 		} else {
 			bt, err = RunBacktest(legBars[i], cfg.Legs[i].Params)
 		}

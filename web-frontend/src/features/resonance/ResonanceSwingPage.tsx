@@ -966,6 +966,7 @@ export function ResonanceSwingPage() {
 
       {activeTab === "strategy" && (
         <StrategyDepartmentPanel
+          availableSources={sources}
           onLoadStrategyToBacktest={(strategy) => {
             setPendingStrategyModel(null);
             setPendingDispatchMode(null);

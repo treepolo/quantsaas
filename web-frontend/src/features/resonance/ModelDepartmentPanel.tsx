@@ -15,6 +15,7 @@ import type { MarketChartSource } from "../../shared/services/marketData";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
 import { ResonanceSearchPanel } from "./ResonanceSearchAndModels";
+import { ModelSpecChips, SPLIT_LABELS, SplitMetricsTable, type SplitRowData } from "./PerformanceSplit";
 
 function fmtPct(v?: number, signed = true) {
   if (v === undefined || !Number.isFinite(v)) return "-";
@@ -54,17 +55,39 @@ type WaveEfficiencyStats = {
 type FourMarketEvalRow = {
   key: string;
   label: string;
+  full?: ResonanceSummary;
   train?: ResonanceSummary;
   test?: ResonanceSummary;
+  fullRef?: BenchmarkRefStats;
   trainRef?: BenchmarkRefStats;
   testRef?: BenchmarkRefStats;
+  fullWave?: WaveEfficiencyStats;
   trainWave?: WaveEfficiencyStats;
   testWave?: WaveEfficiencyStats;
   error?: string;
 };
 
+/** 四市平均後的單一區間（全區間／訓練集／測驗集）統一指標，與策略卡同欄位。 */
+type WindowAgg = {
+  ann: number;
+  dd: number;
+  calmar: number;
+  uwDays: number;
+  uwBars: number;
+  uwOngoing: boolean;
+  up: number;
+  down: number;
+  invested: number;
+  inMarketCagr: number;
+  ref1xAnn: number;
+  refLevAnn: number;
+};
+
 type ModelFourMarketEval = {
   rows: FourMarketEvalRow[];
+  fullAgg?: WindowAgg;
+  trainAgg?: WindowAgg;
+  testAgg?: WindowAgg;
   avgTrainAnn: number;
   avgTestAnn: number;
   avgTestDD: number;
@@ -296,7 +319,7 @@ export function ModelDepartmentPanel({
               return { key: bm.key, label: bm.label, error: "缺少行情" };
             }
             try {
-              const [trRes, teRes] = await Promise.all([
+              const [trRes, teRes, fuRes] = await Promise.all([
                 resonanceApi.backtest({
                   instrument_id: bm.source.instrument.id,
                   version_id: bm.source.version_id || 0,
@@ -310,15 +333,24 @@ export function ModelDepartmentPanel({
                   interval: "1d",
                   start_time_ms: TEST_START_MS,
                   params: m.params
+                }),
+                resonanceApi.backtest({
+                  instrument_id: bm.source.instrument.id,
+                  version_id: bm.source.version_id || 0,
+                  interval: "1d",
+                  params: m.params
                 })
               ]);
               return {
                 key: bm.key,
                 label: bm.label,
+                full: fuRes.summary,
                 train: trRes.summary,
                 test: teRes.summary,
+                fullRef: calcBenchRef(fuRes),
                 trainRef: calcBenchRef(trRes),
                 testRef: calcBenchRef(teRes),
+                fullWave: calcWaveAndEfficiency(fuRes.equity ?? [], lev),
                 trainWave: calcWaveAndEfficiency(trRes.equity ?? [], lev),
                 testWave: calcWaveAndEfficiency(teRes.equity ?? [], lev)
               };
@@ -370,8 +402,43 @@ export function ModelDepartmentPanel({
           validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testWave?.investedPct ?? 0), 0) / validTest.length : 0;
         const avgTestInMarketCagr =
           validTest.length > 0 ? validTest.reduce((s, r) => s + (r.testWave?.inMarketCagrPct ?? 0), 0) / validTest.length : 0;
+        const aggregateWindow = (which: "full" | "train" | "test"): WindowAgg => {
+          const valid = rows.filter((r) => r[which]);
+          const n = Math.max(1, valid.length);
+          const avg = (f: (r: FourMarketEvalRow) => number) => valid.reduce((s, r) => s + f(r), 0) / n;
+          let uwDays = 0;
+          let uwBars = 0;
+          let uwOngoing = false;
+          for (const r of valid) {
+            const d = r[which]?.max_underwater_days ?? 0;
+            if (d > uwDays) {
+              uwDays = d;
+              uwBars = r[which]?.max_underwater_bars ?? 0;
+              uwOngoing = Boolean(r[which]?.max_underwater_ongoing);
+            }
+          }
+          const wave = (r: FourMarketEvalRow) => (which === "full" ? r.fullWave : which === "train" ? r.trainWave : r.testWave);
+          const ref = (r: FourMarketEvalRow) => (which === "full" ? r.fullRef : which === "train" ? r.trainRef : r.testRef);
+          return {
+            ann: avg((r) => r[which]?.annualized_return_pct ?? 0),
+            dd: avg((r) => r[which]?.max_drawdown_pct ?? 0),
+            calmar: avg((r) => r[which]?.calmar_ratio ?? 0),
+            uwDays,
+            uwBars,
+            uwOngoing,
+            up: avg((r) => wave(r)?.upWaveCapturePct ?? 0),
+            down: avg((r) => wave(r)?.downWaveRetPct ?? 0),
+            invested: avg((r) => wave(r)?.investedPct ?? 0),
+            inMarketCagr: avg((r) => wave(r)?.inMarketCagrPct ?? 0),
+            ref1xAnn: avg((r) => ref(r)?.bh1Ann ?? 0),
+            refLevAnn: avg((r) => ref(r)?.levAnn ?? 0)
+          };
+        };
         out[m.id] = {
           rows,
+          fullAgg: aggregateWindow("full"),
+          trainAgg: aggregateWindow("train"),
+          testAgg: aggregateWindow("test"),
           avgTrainAnn,
           avgTestAnn,
           avgTestDD,
@@ -843,41 +910,7 @@ export function ModelDepartmentPanel({
                     {/* 結構化模型設定項（直接由 m.params 讀取，非散文敘述） */}
                     <div className="mb-2.5 space-y-1.5 rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-2 text-[11px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-200">
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-teal-200">
-                            引擎={m.params.trade_mode}
-                          </span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
-                            MA={m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma}
-                          </span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
-                            槓桿={m.params.long_leverage}x{m.params.allow_short ? `/-${m.params.short_leverage}x` : "(純多)"}
-                          </span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-amber-200">
-                            控倉={m.params.target_vol_pct ? `TV${m.params.target_vol_pct}%/帶${m.params.rebalance_deadband_pct ?? 15}%` : "100%滿倉"}
-                          </span>
-                          {(m.params.ibs_threshold ?? 0) > 0 && (
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5">IBS&lt;{m.params.ibs_threshold}</span>
-                          )}
-                          {(m.params.calm_vol_cap_pct ?? 0) > 0 && (
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5">
-                              下行波&lt;{m.params.calm_vol_cap_pct}%({m.params.vol_period ?? 20}d)
-                            </span>
-                          )}
-                          {(m.params.bear_rebound_rsi2 ?? 0) > 0 && (
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5">熊RSI2&lt;{m.params.bear_rebound_rsi2}</span>
-                          )}
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
-                            確認={m.params.exit_confirm_bars}根
-                          </span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5">
-                            停損={
-                              (m.params.stop_loss_pct ?? 0) > 0 || (m.params.trailing_stop_pct ?? 0) > 0 || (m.params.atr_stop_mult ?? 0) > 0
-                                ? `SL${m.params.stop_loss_pct ?? 0}%/TS${m.params.trailing_stop_pct ?? 0}%/ATR${m.params.atr_stop_mult ?? 0}`
-                                : "無"
-                            }
-                          </span>
-                        </div>
+                        <ModelSpecChips params={m.params} />
                         <button
                           type="button"
                           className="shrink-0 text-[10px] text-teal-300 hover:underline"
@@ -935,111 +968,34 @@ export function ModelDepartmentPanel({
                       )}
                     </div>
 
-                    {/* KPI 摘要列：若已跑完標準四市實測，直接顯示即時四市口徑（與上方排行榜 100% 一致，不再混用舊快照！） */}
-                    <div className="mb-2 grid grid-cols-5 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2 text-center text-xs">
-                      {ev ? (
-                        <>
-                          <div>
-                            <div className="text-[10px] text-slate-500">測驗四市均年化</div>
-                            <div className="font-mono font-semibold text-emerald-300">{fmtPct(ev.avgTestAnn)}</div>
-                            <div className="font-mono text-[9px] text-slate-500">
-                              1x {fmtPct(ev.refTest1xAnn)} / {m.params.long_leverage}x {fmtPct(ev.refTestLevAnn)}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">測驗四市均回撤</div>
-                            <div className="font-mono font-semibold text-rose-300">{ev.avgTestDD.toFixed(1)}%</div>
-                            <div className="font-mono text-[9px] text-slate-500">
-                              1x {ev.refTest1xDD.toFixed(1)}% / {m.params.long_leverage}x {ev.refTestLevDD.toFixed(1)}%
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">測驗最長水下</div>
-                            <div className="font-mono text-[11px] font-semibold text-amber-300">
-                              {formatUnderwaterDuration(ev.maxTestUWDays, ev.maxTestUWBars, ev.maxTestUWOngoing)}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">測驗均 Calmar</div>
-                            <div className="font-mono font-semibold text-teal-300">{ev.avgTestCalmar.toFixed(2)}</div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">訓練四市均年化</div>
-                            <div className="font-mono font-semibold text-slate-200">{fmtPct(ev.avgTrainAnn)}</div>
-                            <div className="font-mono text-[9px] text-slate-500">
-                              1x {fmtPct(ev.refTrain1xAnn)} / {m.params.long_leverage}x {fmtPct(ev.refTrainLevAnn)}
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div>
-                            <div className="text-[10px] text-slate-500">快照年化</div>
-                            <div className="font-mono font-semibold text-emerald-300">
-                              {fmtPct(m.summary?.annualized_return_pct)}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">快照最大回撤</div>
-                            <div className="font-mono font-semibold text-rose-300">{fmtPct(m.max_drawdown_pct, false)}</div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">快照最長水下</div>
-                            <div className="font-mono text-[11px] font-semibold text-amber-300">
-                              {formatUnderwaterDuration(
-                                m.summary?.max_underwater_days,
-                                m.summary?.max_underwater_bars,
-                                m.summary?.max_underwater_ongoing
-                              )}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">Calmar</div>
-                            <div className="font-mono font-semibold text-teal-300">{(m.calmar_ratio ?? 0).toFixed(2)}</div>
-                          </div>
-                          <div>
-                            <div className="text-[10px] text-slate-500">交易筆數</div>
-                            <div className="font-mono font-semibold text-slate-200">{m.trade_count}</div>
-                          </div>
-                        </>
-                      )}
-                    </div>
-
-                    {/* 模型波段與效率特性列（終端模型與原料模型兩邊同步顯示！） */}
-                    {ev && (
-                      <div className="mb-3 grid grid-cols-4 gap-2 rounded-lg border border-sky-500/20 bg-sky-500/[0.04] p-2 text-center text-xs">
-                        <div>
-                          <div className="text-[10px] text-slate-400">上漲波段捕捉 (ZigZag)</div>
-                          <div className="font-mono font-semibold text-sky-300">{(ev.avgTestUpWavePct ?? 0).toFixed(1)}%</div>
-                          <div className="font-mono text-[9px] text-slate-500">
-                            訓練期 {(ev.avgTrainUpWavePct ?? 0).toFixed(1)}%
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-slate-400">在場年化效率</div>
-                          <div className="font-mono font-semibold text-emerald-300">
-                            {fmtPct(ev.avgTestInMarketCagr)}
-                          </div>
-                          <div className="font-mono text-[9px] text-slate-500">單位持倉時間複利</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-slate-400">持倉 / 閒置資金</div>
-                          <div className="font-mono font-semibold text-amber-200">
-                            {(ev.avgTestInvestedPct ?? 0).toFixed(0)}% / {(100 - (ev.avgTestInvestedPct ?? 0)).toFixed(0)}%
-                          </div>
-                          <div className="font-mono text-[9px] text-slate-500">閒置可供避險調度</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-slate-400">下跌波段均報</div>
-                          <div
-                            className={`font-mono font-semibold ${
-                              (ev.avgTestDownWavePct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"
-                            }`}
-                          >
-                            {fmtPct(ev.avgTestDownWavePct)}
-                          </div>
-                          <div className="font-mono text-[9px] text-slate-500">ZigZag 熊市波段表現</div>
-                        </div>
+                    {/* 三段績效（全區間／訓練集／測驗集）：與策略卡完全相同的欄位與版面 */}
+                    {ev && ev.fullAgg && ev.trainAgg && ev.testAgg ? (
+                      <SplitMetricsTable
+                        title={`標準四市平均（EWT / QQQ / SPY / ^SOX）· ${m.params.long_leverage}x 槓桿`}
+                        showRef
+                        rows={(["full", "train", "test"] as const).map((k): SplitRowData => {
+                          const agg = k === "full" ? ev.fullAgg! : k === "train" ? ev.trainAgg! : ev.testAgg!;
+                          return {
+                            key: k,
+                            ...SPLIT_LABELS[k],
+                            ann: agg.ann,
+                            dd: agg.dd,
+                            calmar: agg.calmar,
+                            uwDays: agg.uwDays,
+                            uwBars: agg.uwBars,
+                            uwOngoing: agg.uwOngoing,
+                            upWave: agg.up,
+                            downWave: agg.down,
+                            invested: agg.invested,
+                            refText: `${fmtPct(agg.ref1xAnn)} / ${fmtPct(agg.refLevAnn)}`
+                          };
+                        })}
+                        footnote="數字皆為標準四市逐市實測後取平均；最長水下取四市最大值。"
+                      />
+                    ) : (
+                      <div className="mb-2.5 rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-2 text-[11px] text-slate-400">
+                        尚未完成標準四市實測（全區間／訓練集／測驗集）。快照：年化 {fmtPct(m.summary?.annualized_return_pct)}・最大回撤{" "}
+                        {fmtPct(m.max_drawdown_pct, false)}・Calmar {(m.calmar_ratio ?? 0).toFixed(2)}
                       </div>
                     )}
 
@@ -1060,6 +1016,7 @@ export function ModelDepartmentPanel({
                           <thead className="text-slate-500">
                             <tr>
                               <th className="py-0.5">標的</th>
+                              <th className="py-0.5 text-right">全區間年化/回撤</th>
                               <th className="py-0.5 text-right">訓練年化/回撤</th>
                               <th className="py-0.5 text-right">測驗年化/回撤</th>
                               <th className="py-0.5 text-right">測驗對照 (1x / {m.params.long_leverage}x)</th>
@@ -1070,6 +1027,11 @@ export function ModelDepartmentPanel({
                             {ev.rows.map((r) => (
                               <tr key={r.key} className="border-t border-white/5 text-slate-200">
                                 <td className="py-0.5">{r.key}</td>
+                                <td className="py-0.5 text-right">
+                                  {r.full
+                                    ? `${fmtPct(r.full.annualized_return_pct)} / ${r.full.max_drawdown_pct.toFixed(1)}%`
+                                    : r.error || "-"}
+                                </td>
                                 <td className="py-0.5 text-right">
                                   {r.train
                                     ? `${fmtPct(r.train.annualized_return_pct)} / ${r.train.max_drawdown_pct.toFixed(1)}%`
