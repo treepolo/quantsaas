@@ -258,8 +258,8 @@ func runGlobalInvDnVolPortfolio(
 	if portMaxLev <= 0 {
 		portMaxLev = 1.35
 	}
-	if portMaxLev > 1.50 {
-		portMaxLev = 1.50
+	if portMaxLev > 1.60 {
+		portMaxLev = 1.60
 	}
 	const marginDailyCost = 0.05 / 252.0
 	unscaledRets := make([]float64, len(days))
@@ -358,21 +358,25 @@ func runGlobalInvDnVolPortfolio(
 
 		// Portfolio & benchmark updates
 		if i > 0 {
-			// Causal 20d portfolio vol targeting using unscaled returns up to i-1
-			if portTargetVol > 0 && i >= 22 {
+			// Causal 10d FAST DOWNSIDE-VOL portfolio scaling using unscaled returns up to i-1
+			// (Upside rallies have 0 downside vol -> stay at maxLev; sudden crash red days spike dnVol in 2-3 days -> instant deleverage!)
+			const portDnLB = 10
+			if portTargetVol > 0 && i >= portDnLB+2 {
 				sv := 0.0
-				for j := i - 20; j < i; j++ {
-					sv += unscaledRets[j] * unscaledRets[j]
+				for j := i - portDnLB; j < i; j++ {
+					if unscaledRets[j] < 0 {
+						sv += unscaledRets[j] * unscaledRets[j]
+					}
 				}
-				pVol := math.Max(8.0, math.Sqrt((sv/20.0)*252.0)*100.0)
-				desired := portTargetVol / pVol
+				pDnVol := math.Max(5.0, math.Sqrt((sv/float64(portDnLB))*252.0)*100.0)
+				desired := portTargetVol / pDnVol
 				if desired < 0.35 {
 					desired = 0.35
 				}
 				if desired > portMaxLev {
 					desired = portMaxLev
 				}
-				if math.Abs(desired-curScale) >= 0.10 {
+				if math.Abs(desired-curScale) >= 0.08 {
 					fee += math.Abs(desired-curScale) * cfg.RebalanceFeeRate
 					curScale = desired
 				}
