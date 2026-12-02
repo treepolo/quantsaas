@@ -6,6 +6,7 @@ export type ResonanceTradeMode =
   | "combined"
   | "adaptive_swing"
   | "dual_engine"
+  | "tri_core"
   | "dual_engine_shield"
   | "universal_shield";
 export type ResonanceSlopeFilter = "none" | "fast" | "mid" | "slow" | "fast_slow";

@@ -80,8 +80,9 @@ const tradeModeLabels: Record<ResonanceTradeMode, string> = {
   right_only: "純右側",
   left_only: "純左側",
   adaptive_swing: "波動自適應",
-  dual_engine: "雙引擎正交融合",
-  dual_engine_shield: "五成回撤盾",
+  dual_engine: "雙引擎正交融合(原版)",
+  tri_core: "三核多空雙引擎",
+  dual_engine_shield: "低回撤盾(實驗)",
   universal_shield: "普適波動熊盾"
 };
 
@@ -2411,16 +2412,19 @@ export function ResonanceModelLibraryPanel({
               <div className="mt-2 font-mono text-[11px] text-slate-400">
                 {m.params.trade_mode === "adaptive_swing" ||
                 m.params.trade_mode === "dual_engine" ||
+                m.params.trade_mode === "tri_core" ||
                 m.params.trade_mode === "dual_engine_shield" ||
                 m.params.trade_mode === "universal_shield" ? (
                   <>
                     {m.params.trade_mode === "universal_shield"
                       ? "普適波動熊盾(M6全天候多空)"
                       : m.params.trade_mode === "dual_engine_shield"
-                        ? "雙引擎五成回撤盾(200MA斜率+體制降載)"
-                        : m.params.trade_mode === "dual_engine"
-                          ? "雙引擎正交融合(50%短+50%宏觀200)"
-                          : "波動自適應"}{" "}
+                        ? "雙引擎低回撤盾(體制降載實驗)"
+                        : m.params.trade_mode === "tri_core"
+                          ? "三核多空雙引擎(50%短+50%200+IBS/空)"
+                          : m.params.trade_mode === "dual_engine"
+                            ? "雙引擎正交融合(原版純50/50)"
+                            : "波動自適應"}{" "}
                     ・ {m.params.long_leverage}x多{m.params.allow_short ? `/${m.params.short_leverage}x空` : "(純多)"} ・{" "}
                     {m.params.target_vol_pct && m.params.target_vol_pct > 0 ? (
                       <span className="text-amber-300">

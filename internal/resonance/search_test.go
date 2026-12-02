@@ -501,6 +501,18 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 		t.Fatalf("expected dual_engine equity len %d, got %d", len(bars), len(dualRes.Equity))
 	}
 
+	// Verify ModeTriCore (S3/S5 Non-Destructive Tri-Core Dual-Engine)
+	pTri := pDual
+	pTri.TradeMode = ModeTriCore
+	pTri.AllowShort = true
+	triRes, err := RunBacktest(bars, pTri)
+	if err != nil {
+		t.Fatalf("RunBacktest tri_core failed: %v", err)
+	}
+	if len(triRes.Equity) != len(bars) {
+		t.Fatalf("expected tri_core equity len %d, got %d", len(bars), len(triRes.Equity))
+	}
+
 	// Verify ModeDualEngineShield (Regime-Shield 50%-DD Dual Engine)
 	pShield := pDual
 	pShield.TradeMode = ModeDualEngineShield

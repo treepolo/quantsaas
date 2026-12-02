@@ -945,6 +945,7 @@ export function ResonanceSwingPage() {
       <Card>
         {(params.trade_mode === "adaptive_swing" ||
           params.trade_mode === "dual_engine" ||
+          params.trade_mode === "tri_core" ||
           params.trade_mode === "dual_engine_shield" ||
           params.trade_mode === "universal_shield") && (
           <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 p-3 sm:grid-cols-2 lg:grid-cols-6">
@@ -1070,8 +1071,9 @@ export function ResonanceSwingPage() {
               <option value="right_only">純右側順勢</option>
               <option value="left_only">純左側博弈</option>
               <option value="universal_shield">普適波動熊盾 (相對高波熊盾+因果VR均值回歸・九市通殺)</option>
-              <option value="dual_engine">雙引擎正交融合 (50%短波段+50%宏觀相對波動200MA)</option>
-              <option value="dual_engine_shield">雙引擎五成回撤盾 (200MA斜率+體制動態降載・低回撤)</option>
+              <option value="tri_core">三核多空雙引擎 (S3/S5・原雙引擎+IBS低點與熊市極端空)</option>
+              <option value="dual_engine">雙引擎正交融合 (原版純50%短波段+50%宏觀200MA)</option>
+              <option value="dual_engine_shield">雙引擎低回撤盾 (實驗・200MA斜率+體制降載)</option>
               <option value="adaptive_swing">波動自適應短波段 (IBS+波動風控)</option>
             </select>
           </div>
