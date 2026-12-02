@@ -1320,6 +1320,11 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 			}
 			allTrades = appendBacktestTrades(allTrades, legBT[k], sym, lbl, "", cfg.Legs[k].Params)
 		}
+		if useSafeHaven {
+			symbolSeries, allTrades = appendSafeHavenSeriesAndTrades(
+				symbolSeries, allTrades, curve, safeHavenBars, cfg.SafeHavenSymbols, cashSym, startMs, endMs,
+			)
+		}
 		allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
 		prevR := ""
 		for i, pt := range curve {

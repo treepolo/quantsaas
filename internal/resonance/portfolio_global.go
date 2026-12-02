@@ -984,6 +984,11 @@ func runGlobalInvDnVolPortfolio(
 				allTrades = appendBacktestTrades(allTrades, poolBT[k][m], sym, cfg.ModelPool[m].Label, "", mp, wtLookup)
 			}
 		}
+		if useSafeHaven {
+			symbolSeries, allTrades = appendSafeHavenSeriesAndTrades(
+				symbolSeries, allTrades, curve, safeHavenBars, cfg.SafeHavenSymbols, cashSym, startMs, endMs,
+			)
+		}
 		allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
 		allocTimeline, regimeEvents = sliceAllocAndEvents(allocTimeline, regimeEvents, cfg.EvalStartMs)
 	}

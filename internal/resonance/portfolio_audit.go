@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
+	"time"
 )
 
 const (
@@ -126,6 +128,147 @@ func buildPortfolioSymbolSeries(bars []Bar, symbol, label string, lev float64, m
 		Leverage: round2(lev),
 		Bars:     pts,
 	}
+}
+
+// appendSafeHavenSeriesAndTrades builds per-symbol OHLC series and round-trip rotation trades
+// for every active safe-haven instrument (e.g. GLD/TLT/UUP/DBC/SHY) so users can inspect
+// safe-haven price charts with buy/sell markers, position size %, and trade PnL %.
+func appendSafeHavenSeriesAndTrades(
+	dstSeries []PortfolioSymbolSeries,
+	dstTrades []PortfolioTradeRecord,
+	curve []PortfolioEquityPoint,
+	safeHavenBars map[string][]Bar,
+	shSymbols []string,
+	cashSymbol string,
+	startMs, endMs int64,
+) ([]PortfolioSymbolSeries, []PortfolioTradeRecord) {
+	if len(safeHavenBars) == 0 || len(curve) == 0 {
+		return dstSeries, dstTrades
+	}
+	seenSym := make(map[string]bool)
+	allSH := make([]string, 0, len(shSymbols)+1)
+	for _, s := range shSymbols {
+		s = strings.TrimSpace(s)
+		if s != "" && !seenSym[s] {
+			seenSym[s] = true
+			allSH = append(allSH, s)
+		}
+	}
+	if cs := strings.TrimSpace(cashSymbol); cs != "" && !seenSym[cs] {
+		seenSym[cs] = true
+		allSH = append(allSH, cs)
+	}
+
+	// Build close price lookup by date per safe-haven symbol & append series
+	priceByDay := make(map[string]map[string]float64, len(allSH))
+	labelOf := func(sym string) string {
+		return fmt.Sprintf("避險・%s (1x)", sym)
+	}
+	for _, sym := range allSH {
+		bars := safeHavenBars[sym]
+		if len(bars) == 0 {
+			continue
+		}
+		dstSeries = append(dstSeries, buildPortfolioSymbolSeries(bars, labelOf(sym), labelOf(sym), 1.0, startMs, endMs))
+		pm := make(map[string]float64, len(bars))
+		for _, b := range bars {
+			d := time.UnixMilli(b.TimeMs).UTC().Format("2006-01-02")
+			pm[d] = b.Close
+		}
+		priceByDay[sym] = pm
+	}
+
+	type openSH struct {
+		entryTimeMs int64
+		entryPrice  float64
+		weightPct   float64
+		bars        int
+	}
+	openMap := make(map[string]*openSH, len(allSH))
+	lastPx := make(map[string]float64, len(allSH))
+
+	for i, pt := range curve {
+		d := time.UnixMilli(pt.TimeMs).UTC().Format("2006-01-02")
+		for _, sym := range allSH {
+			if px, ok := priceByDay[sym][d]; ok && px > 0 {
+				lastPx[sym] = px
+			}
+		}
+		activeSet := make(map[string]bool)
+		if pt.SafeHavenPct >= 1.0 && strings.TrimSpace(pt.SafeHavenActive) != "" {
+			parts := strings.Split(pt.SafeHavenActive, "+")
+			for _, p := range parts {
+				p = strings.TrimSpace(p)
+				if p != "" {
+					activeSet[p] = true
+				}
+			}
+		}
+		perSymWt := 0.0
+		if len(activeSet) > 0 {
+			sc := pt.Scale
+			if sc <= 0 {
+				sc = 1.0
+			}
+			perSymWt = (pt.SafeHavenPct * sc) / float64(len(activeSet))
+		}
+
+		// Close any open safe-haven symbol that is no longer active (or last day)
+		for sym, st := range openMap {
+			st.bars++
+			if !activeSet[sym] || i == len(curve)-1 {
+				exitPx := lastPx[sym]
+				if exitPx <= 0 {
+					exitPx = st.entryPrice
+				}
+				retPct := 0.0
+				if st.entryPrice > 0 {
+					retPct = (exitPx/st.entryPrice - 1.0) * 100.0
+				}
+				exitReason := "避險輪動切換"
+				if pt.SafeHavenPct < 1.0 {
+					exitReason = "資金回流進攻部位"
+				} else if i == len(curve)-1 {
+					exitReason = "回測期末結算"
+				}
+				dstTrades = append(dstTrades, PortfolioTradeRecord{
+					Symbol:      labelOf(sym),
+					ModelLabel:  "避險資產輪動",
+					Side:        "long",
+					Leverage:    1.0,
+					WeightPct:   round2(st.weightPct),
+					EntryTimeMs: st.entryTimeMs,
+					EntryPrice:  round4(st.entryPrice),
+					EntryReason: "閒置資金切入避險",
+					ExitTimeMs:  pt.TimeMs,
+					ExitPrice:   round4(exitPx),
+					ExitReason:  exitReason,
+					HoldBars:    st.bars,
+					ReturnPct:   round2(retPct),
+				})
+				delete(openMap, sym)
+			}
+		}
+
+		// Open newly active safe-haven symbols
+		if i < len(curve)-1 {
+			for sym := range activeSet {
+				if _, already := openMap[sym]; !already {
+					px := lastPx[sym]
+					if px > 0 {
+						openMap[sym] = &openSH{
+							entryTimeMs: pt.TimeMs,
+							entryPrice:  px,
+							weightPct:   perSymWt,
+							bars:        0,
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return dstSeries, dstTrades
 }
 
 func finalizePortfolioTrades(trades []PortfolioTradeRecord, evalStartMs int64) []PortfolioTradeRecord {

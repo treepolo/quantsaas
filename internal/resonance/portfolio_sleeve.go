@@ -897,6 +897,11 @@ func runMultiSleevePortfolio(
 		})
 	}
 
+	if useSafeHaven && len(curve) > 0 {
+		symbolSeries, allTrades = appendSafeHavenSeriesAndTrades(
+			symbolSeries, allTrades, curve, safeHavenBars, cfg.SafeHavenSymbols, cashSym, curve[0].TimeMs, curve[len(curve)-1].TimeMs,
+		)
+	}
 	allTrades = finalizePortfolioTrades(allTrades, cfg.EvalStartMs)
 	allocTimeline, regimeEvents = sliceAllocAndEvents(allocTimeline, regimeEvents, cfg.EvalStartMs)
 
