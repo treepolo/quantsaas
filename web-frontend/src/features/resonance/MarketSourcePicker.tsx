@@ -33,7 +33,21 @@ function classifyRegion(s: MarketChartSource): Exclude<RegionKey, "all"> {
     return "crypto";
   }
   if (
-    mkt.includes("tw") ||
+    mkt === "us" ||
+    mkt === "us_equity" ||
+    ["NDX", "SOX", "GSPC", "SP500TR", "DJI", "RUT", "DIA", "IWM", "XLF", "XLRE", "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "UPRO", "DRN", "FAS", "SPHB", "HIBL", "MU", "QQQ", "SPY", "SOXX", "EWT", "SSO", "TLT", "GLD"].includes(id) ||
+    sym === "^NDX" ||
+    sym === "^SOX" ||
+    sym === "^GSPC" ||
+    sym === "^SP500TR" ||
+    sym === "^DJI" ||
+    sym === "^RUT"
+  ) {
+    return "us";
+  }
+  if (
+    mkt === "tw" ||
+    mkt === "tw_equity" ||
     sym.endsWith(".TW") ||
     sym.endsWith(".TWO") ||
     id === "TWII" ||
@@ -50,14 +64,6 @@ function classifyRegion(s: MarketChartSource): Exclude<RegionKey, "all"> {
     return "tw";
   }
   if (
-    mkt.includes("us") ||
-    ["NDX", "SOX", "GSPC", "SP500TR", "DJI", "RUT", "DIA", "IWM", "XLF", "XLRE", "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "UPRO", "DRN", "FAS", "SPHB", "HIBL", "MU", "QQQ", "SPY", "SOXX", "EWT"].includes(id) ||
-    sym === "^NDX" ||
-    sym === "^SOX" ||
-    sym === "^GSPC" ||
-    sym === "^SP500TR" ||
-    sym === "^DJI" ||
-    sym === "^RUT" ||
     name.includes("納斯達克") ||
     name.includes("那斯達克") ||
     name.includes("費城") ||
@@ -83,7 +89,7 @@ function classifySource(s: MarketChartSource): Exclude<CategoryKey, "all"> {
     return "index";
   }
   if (
-    /^(TQQQ|SQQQ|SOXL|SOXS|SPXL|UPRO|DRN|FAS|SPHB|HIBL|DIA|IWM|XLF|XLRE|QQQ|SPY|SOXX|00\d{2,4}L?(\.TW)?|5QQQ|QQQ5)$/i.test(id) ||
+    /^(TQQQ|SQQQ|SOXL|SOXS|SPXL|UPRO|DRN|FAS|SPHB|HIBL|DIA|IWM|XLF|XLRE|QQQ|SPY|SOXX|EWT|SSO|TLT|GLD|XLK|XLV|XLE|XLU|00\d{2,4}L?(\.TW)?|5QQQ|QQQ5)$/i.test(id) ||
     name.includes("ETF") ||
     name.includes("正2") ||
     name.includes("正二") ||
