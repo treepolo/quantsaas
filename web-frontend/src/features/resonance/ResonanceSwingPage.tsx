@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, ChevronDown, ChevronUp, Database, Layers, Play, Radar, Search } from "lucide-react";
-import { ResonanceModelLibraryPanel, ResonanceSearchPanel } from "./ResonanceSearchAndModels";
-import { ResonancePortfolioPanel } from "./ResonancePortfolioPanel";
+import { Award, BookmarkPlus, ChevronDown, ChevronUp, Compass, Layers, Play, Radar } from "lucide-react";
+import { ModelDepartmentPanel } from "./ModelDepartmentPanel";
+import { StrategyDepartmentPanel } from "./StrategyDepartmentPanel";
+import { StrategyBacktestPage } from "./StrategyBacktestPage";
+import { UnderwaterChart } from "./UnderwaterChart";
 import { MarketSourcePicker } from "./MarketSourcePicker";
 import {
   Area,
@@ -19,12 +21,16 @@ import { marketSourceKey } from "../../shared/lib/marketChartSources";
 import { marketDataApi, type MarketChartSource } from "../../shared/services/marketData";
 import {
   defaultResonanceParams,
+  formatUnderwaterDuration,
   resonanceApi,
   type ResonanceBacktestResponse,
   type ResonanceChartBar,
   type ResonanceExecutionMode,
   type ResonanceExitRule,
   type ResonanceParams,
+  type ResonancePortfolioStrategy,
+  type ResonanceRebalanceMode,
+  type ResonanceSavedModel,
   type ResonanceSignalMarker,
   type ResonanceSlopeFilter,
   type ResonanceTradeMode,
@@ -467,7 +473,12 @@ export function ResonanceSwingPage() {
     [sourcesQuery.data?.items]
   );
 
-  const [activeTab, setActiveTab] = useState<"search" | "models" | "portfolio" | "backtest">("search");
+  const [activeTab, setActiveTab] = useState<
+    "terminal" | "ingredient" | "model_backtest" | "strategy" | "strategy_backtest"
+  >("terminal");
+  const [pendingStrategy, setPendingStrategy] = useState<ResonancePortfolioStrategy | null>(null);
+  const [pendingStrategyModel, setPendingStrategyModel] = useState<ResonanceSavedModel | null>(null);
+  const [pendingDispatchMode, setPendingDispatchMode] = useState<ResonanceRebalanceMode | null>(null);
   const [sourceKey, setSourceKey] = useState(() => {
     try {
       return window.localStorage.getItem("quantsaas:resonance-source-key:v1") || "";
@@ -578,12 +589,14 @@ export function ResonanceSwingPage() {
         symbol_label: label,
         interval: selectedSource.interval,
         params: result.params,
-        summary: result.summary
+        summary: result.summary,
+        roles: ["terminal", "ingredient"],
+        source_method: "模型回測手動微調保存"
       });
     },
     onSuccess: (saved) => {
-      setSaveNotice(`已保存到模型庫：「${saved.name}」`);
-      queryClient.invalidateQueries({ queryKey: ["resonance-saved-models"] });
+      setSaveNotice(`已保存到模型庫（終端＋原料）：「${saved.name}」`);
+      queryClient.invalidateQueries({ queryKey: ["resonance-models"] });
     }
   });
 
@@ -592,7 +605,7 @@ export function ResonanceSwingPage() {
     overrideSource?: { instrument_id: string; version_id: number; interval: string }
   ) => {
     setParams(nextParams);
-    setActiveTab("backtest");
+    setActiveTab("model_backtest");
     if (overrideSource) {
       const matched = sources.find((s) =>
         overrideSource.version_id
@@ -644,7 +657,7 @@ export function ResonanceSwingPage() {
         return [...prev.slice(-5), item];
       });
       if (!result) setResult(res);
-      setActiveTab("backtest");
+      setActiveTab("model_backtest");
       setSaveNotice(`已加入疊圖比較：「${label}」（目前共 ${Math.min(6, comparisons.length + 1)} 組對照曲線）`);
     } catch (err) {
       setSaveNotice(`疊圖回測失敗：${err instanceof Error ? err.message : String(err)}`);
@@ -758,7 +771,7 @@ export function ResonanceSwingPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <MarketSourcePicker sources={sources} value={sourceKey} onChange={setSourceKey} />
-          {activeTab === "backtest" && (
+          {activeTab === "model_backtest" && (
             <>
               <Button
                 icon={Play}
@@ -766,7 +779,7 @@ export function ResonanceSwingPage() {
                 onClick={() => runMutation.mutate(undefined)}
                 disabled={!selectedSource}
               >
-                執行共鳴回測
+                執行模型回測
               </Button>
               {result && (
                 <Button
@@ -783,55 +796,76 @@ export function ResonanceSwingPage() {
         </div>
       </div>
 
-      {/* 三分頁切換 */}
-      <div className="flex flex-wrap gap-2 border-b border-white/10 pb-2">
+      {/* 五大一級頁籤：左邊模型區（終端 / 原料 / 模型回測）｜ 右邊策略區（跨標的策略 / 策略回測） */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/10 pb-2.5">
+        <span className="rounded bg-slate-800/80 px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400">
+          模型區
+        </span>
         <button
           type="button"
-          onClick={() => setActiveTab("search")}
+          onClick={() => setActiveTab("terminal")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-            activeTab === "search"
+            activeTab === "terminal"
               ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
               : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Search className="h-3.5 w-3.5" />
-          參數搜尋與運算進度
+          <Award className="h-3.5 w-3.5" />
+          1. 終端模型
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab("models")}
+          onClick={() => setActiveTab("ingredient")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-            activeTab === "models"
-              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
-              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <Database className="h-3.5 w-3.5" />
-          模型保存庫
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("portfolio")}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-            activeTab === "portfolio"
-              ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
+            activeTab === "ingredient"
+              ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50"
               : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          組合策略與策略庫
+          2. 策略原料模型
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab("backtest")}
+          onClick={() => setActiveTab("model_backtest")}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-            activeTab === "backtest"
+            activeTab === "model_backtest"
               ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50"
               : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
           }`}
         >
           <Radar className="h-3.5 w-3.5" />
-          單組回測與 K 線圖
+          3. 模型回測
+        </button>
+
+        <span className="mx-1 h-4 w-px bg-white/15" />
+
+        <span className="rounded bg-slate-800/80 px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400">
+          策略區
+        </span>
+        <button
+          type="button"
+          onClick={() => setActiveTab("strategy")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "strategy"
+              ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Compass className="h-3.5 w-3.5" />
+          4. 跨標的策略
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("strategy_backtest")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "strategy_backtest"
+              ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Play className="h-3.5 w-3.5" />
+          5. 策略回測
         </button>
       </div>
 
@@ -909,37 +943,55 @@ export function ResonanceSwingPage() {
         </div>
       </div>
 
-      {activeTab === "search" && (
-        <ResonanceSearchPanel
+      {(activeTab === "terminal" || activeTab === "ingredient") && (
+        <ModelDepartmentPanel
+          key={activeTab}
+          department={activeTab}
           selectedSource={selectedSource ?? null}
           availableSources={sources}
           baseParams={params}
           startTimeMs={startTimeMs}
           endTimeMs={endTimeMs}
           onInspectBacktest={handleInspectBacktest}
+          onSendToStrategyBacktest={(model) => {
+            setPendingStrategy(null);
+            setPendingDispatchMode(null);
+            setPendingStrategyModel(model);
+            setActiveTab("strategy_backtest");
+          }}
           onAddCompare={handleAddCompare}
         />
       )}
 
-      {activeTab === "models" && (
-        <ResonanceModelLibraryPanel
-          selectedSource={selectedSource ?? null}
-          startTimeMs={startTimeMs}
-          endTimeMs={endTimeMs}
-          onInspectBacktest={handleInspectBacktest}
+      {activeTab === "strategy" && (
+        <StrategyDepartmentPanel
+          onLoadStrategyToBacktest={(strategy) => {
+            setPendingStrategyModel(null);
+            setPendingDispatchMode(null);
+            setPendingStrategy(strategy);
+            setActiveTab("strategy_backtest");
+          }}
+          onStartMethodInBacktest={(mode) => {
+            setPendingStrategy(null);
+            setPendingStrategyModel(null);
+            setPendingDispatchMode(mode);
+            setActiveTab("strategy_backtest");
+          }}
         />
       )}
 
-      {activeTab === "portfolio" && (
-        <ResonancePortfolioPanel
+      {activeTab === "strategy_backtest" && (
+        <StrategyBacktestPage
           availableSources={sources}
-          baseParams={params}
           startTimeMs={startTimeMs}
           endTimeMs={endTimeMs}
+          initialStrategy={pendingStrategy}
+          initialModel={pendingStrategyModel}
+          initialDispatchMode={pendingDispatchMode}
         />
       )}
 
-      {activeTab === "backtest" && (
+      {activeTab === "model_backtest" && (
       <>
       {/* 核心條件列 */}
       <Card>
@@ -1673,18 +1725,21 @@ export function ResonanceSwingPage() {
                   )}
                 </Card>
                 <Card className="p-3">
-                  <div className="text-xs text-slate-400">最大回撤</div>
+                  <div className="text-xs text-slate-400">最大回撤 / 最長水下期</div>
                   <div className="mt-1 text-lg font-bold text-rose-300">
                     {fmtPct(result.summary.max_drawdown_pct, false)}
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    1x 持有回撤 {fmtPct(result.summary.buy_hold_max_drawdown_pct, false)}
+                  <div className="text-[11px] font-medium text-amber-300">
+                    水下 {formatUnderwaterDuration(
+                      result.summary.max_underwater_days,
+                      result.summary.max_underwater_bars,
+                      result.summary.max_underwater_ongoing
+                    )}
                   </div>
-                  {showLev && (
-                    <div className="mt-0.5 text-[11px] text-purple-300/90">
-                      {lev}x 持有回撤 {fmtPct(levDD, false)}
-                    </div>
-                  )}
+                  <div className="text-[10px] text-slate-400">
+                    1x 回撤 {fmtPct(result.summary.buy_hold_max_drawdown_pct, false)}
+                    {showLev ? ` ・ ${lev}x 回撤 ${fmtPct(levDD, false)}` : ""}
+                  </div>
                 </Card>
                 <Card className="p-3">
                   <div className="text-xs text-slate-400">勝率 / 盈虧比</div>
@@ -1895,6 +1950,21 @@ export function ResonanceSwingPage() {
                 </ResponsiveContainer>
               </div>
             </div>
+          </Card>
+
+          {/* 水下回撤曲線（Underwater Chart） */}
+          <Card>
+            <CardHeader className="mb-2">
+              <CardTitle className="text-sm">水下回撤曲線（Underwater Chart・琥珀色標示最長水下期）</CardTitle>
+            </CardHeader>
+            <UnderwaterChart
+              points={result.equity}
+              maxUnderwaterDays={result.summary.max_underwater_days}
+              maxUnderwaterBars={result.summary.max_underwater_bars}
+              maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
+              maxUnderwaterEndMs={result.summary.max_underwater_end_ms}
+              maxUnderwaterOngoing={result.summary.max_underwater_ongoing}
+            />
           </Card>
 
           {/* 年度報酬與回撤拆解 */}

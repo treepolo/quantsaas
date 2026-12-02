@@ -137,6 +137,11 @@ export type ResonanceSummary = {
   lev_buy_hold_return_pct?: number;
   excess_return_pct: number;
   max_drawdown_pct: number;
+  max_underwater_bars?: number;
+  max_underwater_days?: number;
+  max_underwater_start_ms?: number;
+  max_underwater_end_ms?: number;
+  max_underwater_ongoing?: boolean;
   calmar_ratio: number;
   buy_hold_max_drawdown_pct: number;
   lev_buy_hold_max_drawdown_pct?: number;
@@ -330,6 +335,9 @@ export type ResonanceSavedModel = {
   name: string;
   notes: string;
   tags: string;
+  roles?: Array<"terminal" | "ingredient">;
+  source_method?: string;
+  strategy_need?: string;
   source_task_id?: number;
   instrument_id: string;
   version_id: number;
@@ -475,6 +483,9 @@ export const resonanceApi = {
     name: string;
     notes?: string;
     tags?: string;
+    roles?: Array<"terminal" | "ingredient">;
+    source_method?: string;
+    strategy_need?: string;
     source_task_id?: number;
     instrument_id?: string;
     version_id?: number;
@@ -489,7 +500,17 @@ export const resonanceApi = {
       body: JSON.stringify(payload)
     }),
 
-  updateModel: (id: number, payload: { name?: string; notes?: string; tags?: string }) =>
+  updateModel: (
+    id: number,
+    payload: {
+      name?: string;
+      notes?: string;
+      tags?: string;
+      roles?: Array<"terminal" | "ingredient">;
+      source_method?: string;
+      strategy_need?: string;
+    }
+  ) =>
     apiFetch<ResonanceSavedModel>(`/lab/resonance/models/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload)
@@ -515,6 +536,8 @@ export const resonanceApi = {
     name: string;
     notes?: string;
     tags?: string;
+    dispatch_method?: string;
+    benchmark_scope?: "standard_4" | "custom";
     config: ResonancePortfolioConfig;
     summary: ResonancePortfolioSummary;
     legs?: ResonancePortfolioLegResult[];
@@ -562,6 +585,11 @@ export type ResonancePortfolioLegResult = {
   total_return_pct: number;
   annualized_return_pct: number;
   max_drawdown_pct: number;
+  max_underwater_bars?: number;
+  max_underwater_days?: number;
+  max_underwater_start_ms?: number;
+  max_underwater_end_ms?: number;
+  max_underwater_ongoing?: boolean;
   calmar_ratio: number;
   win_rate: number;
   trade_count: number;
@@ -573,6 +601,11 @@ export type ResonancePortfolioSummary = {
   total_return_pct: number;
   annualized_return_pct: number;
   max_drawdown_pct: number;
+  max_underwater_bars?: number;
+  max_underwater_days?: number;
+  max_underwater_start_ms?: number;
+  max_underwater_end_ms?: number;
+  max_underwater_ongoing?: boolean;
   calmar_ratio: number;
   buy_hold_return_pct: number;
   buy_hold_annualized_pct: number;
@@ -591,11 +624,20 @@ export type ResonancePortfolioSummary = {
   trading_days: number;
 };
 
+export type ResonancePortfolioYearlyStat = {
+  year: number;
+  strategy_return_pct: number;
+  buy_hold_return_pct: number;
+  lev_buy_hold_return_pct?: number;
+  excess_return_pct: number;
+};
+
 export type ResonancePortfolioBacktestResponse = {
   config: ResonancePortfolioConfig;
   summary: ResonancePortfolioSummary;
   legs: ResonancePortfolioLegResult[];
   equity: ResonancePortfolioEquityPoint[];
+  yearly_stats?: ResonancePortfolioYearlyStat[];
 };
 
 export type ResonancePortfolioStrategy = {
@@ -614,4 +656,21 @@ export type ResonancePortfolioStrategy = {
   max_drawdown_pct: number;
   leg_count: number;
   rebalance_mode: ResonanceRebalanceMode;
+  dispatch_method?: string;
+  benchmark_scope?: "standard_4" | "custom" | string;
 };
+
+export const STANDARD_4_BENCHMARKS = [
+  { key: "0050.TW", label: "0050 台灣50", match: (sym: string, id: string) => /0050\.TW/i.test(sym) || /0050\.TW/i.test(id) },
+  { key: "QQQ", label: "QQQ 那斯達克100", match: (sym: string, id: string) => /^QQQ$/i.test(sym) || /^QQQ$/i.test(id) },
+  { key: "SPY", label: "SPY 標普500", match: (sym: string, id: string) => /^SPY$/i.test(sym) || /^SPY$/i.test(id) },
+  { key: "^SOX", label: "^SOX 費城半導體", match: (sym: string, id: string) => /^\^?SOX$/i.test(sym) || /^SOX$/i.test(id) }
+] as const;
+
+export function formatUnderwaterDuration(days?: number, bars?: number, ongoing?: boolean): string {
+  if (!days && !bars) return "-";
+  const d = days ?? 0;
+  const months = (d / 30.4375).toFixed(1);
+  const base = d >= 60 ? `${months} 月 (${bars ?? d} 交易日)` : `${d} 天 (${bars ?? d} 交易日)`;
+  return ongoing ? `${base}・未創新高` : base;
+}
