@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, CheckCircle2, Database, FlaskConical, Layers, Play, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Award, CheckCircle2, Database, FlaskConical, Layers, Play, RefreshCw, Sparkles, Trash2, Trophy } from "lucide-react";
 import {
   formatUnderwaterDuration,
   resonanceApi,
@@ -82,6 +82,7 @@ export function ModelDepartmentPanel({
   const [evalRunning, setEvalRunning] = useState(false);
   const [evalProgress, setEvalProgress] = useState("");
   const [championId, setChampionId] = useState<number | null>(null);
+  const autoRanRef = useRef(false);
 
   const modelsQuery = useQuery({
     queryKey: ["resonance-models"],
@@ -176,14 +177,47 @@ export function ModelDepartmentPanel({
         out[m.id] = { rows, avgTrainAnn, avgTestAnn, avgTestDD, maxTestUWDays };
       }
       setFourMarketEvals(out);
-      if (championId === null && visibleModels.length > 0) {
-        setChampionId(visibleModels[0].id);
+      // Auto-select #1 Champion by combined Standard-4 Train + Test avg annualized return
+      const rankedIds = Object.entries(out)
+        .sort((a, b) => (b[1].avgTrainAnn + b[1].avgTestAnn) - (a[1].avgTrainAnn + a[1].avgTestAnn))
+        .map(([idStr]) => Number(idStr));
+      if (rankedIds.length > 0) {
+        setChampionId(rankedIds[0]);
       }
     } finally {
       setEvalRunning(false);
       setEvalProgress("");
     }
   };
+
+  // Auto-run Standard-4 benchmark ranking on first entry into Terminal Library so Champion is immediately visible
+  useEffect(() => {
+    if (
+      department === "terminal" &&
+      subTab === "library" &&
+      !autoRanRef.current &&
+      !evalRunning &&
+      visibleModels.length > 0 &&
+      benchmarkSources.every((b) => b.source !== null)
+    ) {
+      autoRanRef.current = true;
+      void handleRunStandard4Benchmark();
+    }
+  }, [department, subTab, visibleModels.length, benchmarkSources]);
+
+  const rankedModels = useMemo(() => {
+    if (department !== "terminal" || Object.keys(fourMarketEvals).length === 0) {
+      return visibleModels;
+    }
+    return [...visibleModels].sort((a, b) => {
+      const ea = fourMarketEvals[a.id];
+      const eb = fourMarketEvals[b.id];
+      if (!ea && !eb) return 0;
+      if (!ea) return 1;
+      if (!eb) return -1;
+      return (eb.avgTrainAnn + eb.avgTestAnn) - (ea.avgTrainAnn + ea.avgTestAnn);
+    });
+  }, [department, visibleModels, fourMarketEvals]);
 
   const toggleRole = (m: ResonanceSavedModel, role: "terminal" | "ingredient") => {
     const cur = new Set<"terminal" | "ingredient">(m.roles && m.roles.length > 0 ? m.roles : ["terminal"]);
@@ -326,11 +360,54 @@ export function ModelDepartmentPanel({
                 </div>
               </div>
               {evalProgress && <div className="mt-2 text-xs text-teal-300">{evalProgress}</div>}
+
+              {/* 四市績效冠軍總覽排行榜（一目了然看出誰是 #1 冠軍） */}
+              {Object.keys(fourMarketEvals).length > 0 && (
+                <div className="mt-3 overflow-x-auto rounded-lg border border-teal-500/25 bg-slate-950/80 p-2.5">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                    <Trophy className="h-3.5 w-3.5" />
+                    標準四市績效排行榜（依訓練＋測驗四市均年化自動排序）
+                  </div>
+                  <table className="w-full text-left font-mono text-[11px]">
+                    <thead className="border-b border-white/10 text-slate-400">
+                      <tr>
+                        <th className="py-1 pr-2">名次</th>
+                        <th className="py-1 pr-2 font-sans">模型</th>
+                        <th className="py-1 pr-2 text-right">四市訓練均年化</th>
+                        <th className="py-1 pr-2 text-right">四市測驗均年化</th>
+                        <th className="py-1 pr-2 text-right">測驗均最大回撤</th>
+                        <th className="py-1 text-right">測驗最長水下</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {rankedModels.map((m, idx) => {
+                        const ev = fourMarketEvals[m.id];
+                        if (!ev) return null;
+                        const isChamp = m.id === championId;
+                        return (
+                          <tr key={m.id} className={isChamp ? "bg-amber-500/10 text-amber-100" : "text-slate-200"}>
+                            <td className="py-1.5 pr-2 font-bold">
+                              {isChamp ? "🏆 #1 冠軍" : `#${idx + 1}`}
+                            </td>
+                            <td className="py-1.5 pr-2 font-sans font-medium">{m.name}</td>
+                            <td className="py-1.5 pr-2 text-right text-emerald-300">{fmtPct(ev.avgTrainAnn)}</td>
+                            <td className="py-1.5 pr-2 text-right text-teal-300 font-semibold">{fmtPct(ev.avgTestAnn)}</td>
+                            <td className="py-1.5 pr-2 text-right text-rose-300">{ev.avgTestDD.toFixed(1)}%</td>
+                            <td className="py-1.5 text-right text-amber-300">
+                              {formatUnderwaterDuration(ev.maxTestUWDays)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </Card>
           )}
 
           {/* 模型卡片清單 */}
-          {visibleModels.length === 0 ? (
+          {rankedModels.length === 0 ? (
             <Card>
               <div className="py-10 text-center text-sm text-slate-400">
                 {isTerminal ? "尚無終端成品模型" : "尚無策略原料模型（可在任一模型卡片勾選「兼任原料」加入）"}
@@ -338,7 +415,7 @@ export function ModelDepartmentPanel({
             </Card>
           ) : (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              {visibleModels.map((m) => {
+              {rankedModels.map((m, rankIdx) => {
                 const roles = m.roles && m.roles.length > 0 ? m.roles : ["terminal"];
                 const isBoth = roles.includes("terminal") && roles.includes("ingredient");
                 const ev = fourMarketEvals[m.id];
@@ -368,12 +445,18 @@ export function ModelDepartmentPanel({
                   >
                     <CardHeader className="mb-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <CardTitle className="text-sm">{m.name}</CardTitle>
-                        {isTerminal && championId === m.id && (
-                          <span className="rounded bg-teal-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-teal-200">
-                            當前對照冠軍
+                        {isTerminal && Object.keys(fourMarketEvals).length > 0 && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                              championId === m.id
+                                ? "bg-amber-400/25 text-amber-200 border border-amber-400/50"
+                                : "bg-slate-800 text-slate-300"
+                            }`}
+                          >
+                            {championId === m.id ? "🏆 #1 冠軍" : `#${rankIdx + 1}`}
                           </span>
                         )}
+                        <CardTitle className="text-sm">{m.name}</CardTitle>
                         {beatsAll8 && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
                             <CheckCircle2 className="h-3 w-3" /> 8/8 達標可晉級
