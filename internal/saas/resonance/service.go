@@ -1242,11 +1242,20 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 
 	var safeHavenBars map[string][]resengine.Bar
 	idleMode := strings.TrimSpace(req.Config.IdleCashMode)
-	if (idleMode == resengine.IdleCashModeSafeHavenTop1 || idleMode == resengine.IdleCashModeSafeHavenEW) && len(req.Config.SafeHavenSymbols) > 0 {
-		safeHavenBars = make(map[string][]resengine.Bar, len(req.Config.SafeHavenSymbols))
-		for _, rawSym := range req.Config.SafeHavenSymbols {
+	cashSym := strings.TrimSpace(req.Config.SafeHavenCashSymbol)
+	if (idleMode == resengine.IdleCashModeSafeHavenTop1 || idleMode == resengine.IdleCashModeSafeHavenEW || idleMode == resengine.IdleCashModeSafeHavenTop2InvVol) && (len(req.Config.SafeHavenSymbols) > 0 || cashSym != "") {
+		symsToLoad := make([]string, 0, len(req.Config.SafeHavenSymbols)+1)
+		symsToLoad = append(symsToLoad, req.Config.SafeHavenSymbols...)
+		if cashSym != "" {
+			symsToLoad = append(symsToLoad, cashSym)
+		}
+		safeHavenBars = make(map[string][]resengine.Bar, len(symsToLoad))
+		for _, rawSym := range symsToLoad {
 			sym := strings.TrimSpace(rawSym)
 			if sym == "" {
+				continue
+			}
+			if _, exists := safeHavenBars[sym]; exists {
 				continue
 			}
 			instKey := sym

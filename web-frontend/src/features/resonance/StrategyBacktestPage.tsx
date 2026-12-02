@@ -173,7 +173,8 @@ export function StrategyBacktestPage({
   const [rebalanceMode, setRebalanceMode] = useState<ResonanceRebalanceMode>("quarterly");
   const [rebalanceFeePct, setRebalanceFeePct] = useState(0.07);
   const [idleCashMode, setIdleCashMode] = useState<ResonanceIdleCashMode>("cash");
-  const [safeHavenSymbolsText, setSafeHavenSymbolsText] = useState("GLD, TLT");
+  const [safeHavenSymbolsText, setSafeHavenSymbolsText] = useState("GLD, TLT, UUP, DBC");
+  const [safeHavenCashSymbol, setSafeHavenCashSymbol] = useState("SHY");
   const [safeHavenTrendMA, setSafeHavenTrendMA] = useState(150);
   const [safeHavenMomDays, setSafeHavenMomDays] = useState(63);
   const [selectedBulkModelId, setSelectedBulkModelId] = useState<string>("");
@@ -249,12 +250,14 @@ export function StrategyBacktestPage({
       .split(/[,\s]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (idleCashMode === "cash" || syms.length === 0) {
+    const cashSym = safeHavenCashSymbol.trim();
+    if (idleCashMode === "cash" || (syms.length === 0 && !cashSym)) {
       return { idle_cash_mode: "cash" as ResonanceIdleCashMode };
     }
     return {
       idle_cash_mode: idleCashMode,
       safe_haven_symbols: syms,
+      safe_haven_cash_symbol: cashSym || undefined,
       safe_haven_trend_ma: Math.max(0, safeHavenTrendMA),
       safe_haven_mom_days: Math.max(5, safeHavenMomDays)
     };
@@ -270,6 +273,7 @@ export function StrategyBacktestPage({
       if (initialStrategy.config.safe_haven_symbols && initialStrategy.config.safe_haven_symbols.length > 0) {
         setSafeHavenSymbolsText(initialStrategy.config.safe_haven_symbols.join(", "));
       }
+      setSafeHavenCashSymbol(initialStrategy.config.safe_haven_cash_symbol ?? "");
       if (initialStrategy.config.safe_haven_trend_ma !== undefined) {
         setSafeHavenTrendMA(initialStrategy.config.safe_haven_trend_ma);
       }
@@ -441,7 +445,7 @@ export function StrategyBacktestPage({
               嚴格因果：僅依前一日收盤價判斷 Close &gt; SMA 趨勢與動能排名
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">閒置現金去向</label>
               <select
@@ -450,7 +454,8 @@ export function StrategyBacktestPage({
                 onChange={(e) => setIdleCashMode(e.target.value as ResonanceIdleCashMode)}
               >
                 <option value="cash">留現金（0% 報酬・基準對照）</option>
-                <option value="safe_haven_top1">最強趨勢避險 Top1（推薦）</option>
+                <option value="safe_haven_top2_invvol">Top2 Sharpe 反波動配權（推薦）</option>
+                <option value="safe_haven_top1">最強趨勢避險 Top1</option>
                 <option value="safe_haven_ew">趨勢避險等權（全部符合者均分）</option>
               </select>
             </div>
@@ -462,7 +467,18 @@ export function StrategyBacktestPage({
                 disabled={idleCashMode === "cash"}
                 value={safeHavenSymbolsText}
                 onChange={(e) => setSafeHavenSymbolsText(e.target.value)}
-                placeholder="GLD, TLT"
+                placeholder="GLD, TLT, UUP, DBC"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">短債保底與門檻（選填，如 SHY）</label>
+              <input
+                type="text"
+                className={inputClass}
+                disabled={idleCashMode === "cash"}
+                value={safeHavenCashSymbol}
+                onChange={(e) => setSafeHavenCashSymbol(e.target.value)}
+                placeholder="SHY（留空=0%現金）"
               />
             </div>
             <div>
@@ -478,13 +494,13 @@ export function StrategyBacktestPage({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Top1 動能回看天數</label>
+              <label className="mb-1 block text-[11px] text-slate-400">動能／Sharpe 回看天數</label>
               <input
                 type="number"
                 min="5"
                 step="5"
                 className={inputClass}
-                disabled={idleCashMode !== "safe_haven_top1"}
+                disabled={idleCashMode === "cash" || idleCashMode === "safe_haven_ew"}
                 value={safeHavenMomDays}
                 onChange={(e) => setSafeHavenMomDays(Math.max(5, Number(e.target.value) || 63))}
               />

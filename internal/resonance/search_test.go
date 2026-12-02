@@ -535,6 +535,13 @@ func TestAdaptiveSwingBacktestAndGA(t *testing.T) {
 	if _, err := RunPortfolioBacktestWithSafeHavens([][]Bar{bars, barsB}, shMap, portSHEW); err != nil {
 		t.Fatalf("RunPortfolioBacktestWithSafeHavens(ew) failed: %v", err)
 	}
+	portSHTop2 := portSHCfg
+	portSHTop2.IdleCashMode = IdleCashModeSafeHavenTop2InvVol
+	portSHTop2.SafeHavenCashSymbol = "SHY"
+	shMap["SHY"] = bars
+	if _, err := RunPortfolioBacktestWithSafeHavens([][]Bar{bars, barsB}, shMap, portSHTop2); err != nil {
+		t.Fatalf("RunPortfolioBacktestWithSafeHavens(top2_invvol+SHY) failed: %v", err)
+	}
 
 	// Verify ModeTriCore (S3/S5 Non-Destructive Tri-Core Dual-Engine)
 	pTri := pDual

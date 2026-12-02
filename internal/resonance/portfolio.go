@@ -16,9 +16,10 @@ const (
 	RebalanceMomentum  = "momentum" // monthly risk-adjusted momentum tilt (63d/126d Sharpe rank)
 	RebalanceInvVol    = "inv_vol"  // monthly 60d inverse-volatility risk parity
 
-	IdleCashModeCash          = "cash"            // 閒置現金留現金 (0% 報酬)
-	IdleCashModeSafeHavenTop1 = "safe_haven_top1" // 閒置現金轉最強趨勢避險 (Top1 Close>SMA)
-	IdleCashModeSafeHavenEW   = "safe_haven_ew"   // 閒置現金轉趨勢避險等權 (All Close>SMA)
+	IdleCashModeCash                = "cash"                  // 閒置現金留現金 (0% 報酬)
+	IdleCashModeSafeHavenTop1       = "safe_haven_top1"       // 閒置現金轉最強趨勢避險 (Top1 Close>SMA)
+	IdleCashModeSafeHavenEW         = "safe_haven_ew"         // 閒置現金轉趨勢避險等權 (All Close>SMA)
+	IdleCashModeSafeHavenTop2InvVol = "safe_haven_top2_invvol"// 閒置現金轉前二強 Sharpe 反波動配權 (Top2 InvVol + SHY 保底)
 )
 
 type PortfolioLegSpec struct {
@@ -35,10 +36,11 @@ type PortfolioConfig struct {
 	RebalanceMode    string             `json:"rebalance_mode"`               // "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol"
 	RebalanceFeeRate float64            `json:"rebalance_fee_rate"`           // e.g. 0.0007 (US) or 0.0014 (TW)
 	EvalStartMs      int64              `json:"eval_start_ms,omitempty"`
-	IdleCashMode     string             `json:"idle_cash_mode,omitempty"`     // "" | "cash" | "safe_haven_top1" | "safe_haven_ew"
-	SafeHavenSymbols []string           `json:"safe_haven_symbols,omitempty"` // e.g. ["GLD", "TLT"]
-	SafeHavenTrendMA int                `json:"safe_haven_trend_ma,omitempty"`// default 150 (Close > SMA(N); 0 = no trend filter)
-	SafeHavenMomDays int                `json:"safe_haven_mom_days,omitempty"`// default 63 (momentum lookback for Top1)
+	IdleCashMode        string             `json:"idle_cash_mode,omitempty"`         // "" | "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol"
+	SafeHavenSymbols    []string           `json:"safe_haven_symbols,omitempty"`     // e.g. ["GLD", "TLT", "UUP", "DBC"]
+	SafeHavenCashSymbol string             `json:"safe_haven_cash_symbol,omitempty"` // optional T-bill floor & hurdle, e.g. "SHY"
+	SafeHavenTrendMA    int                `json:"safe_haven_trend_ma,omitempty"`    // default 150 (Close > SMA(N); 0 = no trend filter)
+	SafeHavenMomDays    int                `json:"safe_haven_mom_days,omitempty"`    // default 63 (momentum/Sharpe lookback)
 }
 
 type PortfolioEquityPoint struct {
@@ -122,9 +124,11 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 }
 
 type safeHavenDayState struct {
-	on  bool
-	ret float64
-	mom float64
+	on     bool
+	ret    float64
+	mom    float64
+	sharpe float64
+	hv20   float64
 }
 
 func buildSafeHavenDailySignals(safeHavenBars map[string][]Bar, symbols []string, trendMA, momDays int) map[string]map[string]safeHavenDayState {
@@ -148,27 +152,39 @@ func buildSafeHavenDailySignals(safeHavenBars map[string][]Bar, symbols []string
 		if trendMA > 0 {
 			ma = computeSMA(bars, trendMA)
 		}
+		hv20 := computeRealizedVol(bars, 20)
+		hvMom := computeRealizedVol(bars, momDays)
 		m := make(map[string]safeHavenDayState, len(bars))
 		for i := 1; i < len(bars); i++ {
 			if bars[i-1].Close <= 0 || bars[i].Close <= 0 {
 				continue
 			}
-			// Strictly causal: signal & momentum for day i are computed solely from bar i-1 CLOSE.
+			// Strictly causal: signal, momentum, Sharpe & vol for day i are computed solely from bar i-1 CLOSE.
+			p := i - 1
 			on := true
 			if trendMA > 0 {
-				on = (i-1 >= trendMA-1) && ma[i-1] > 0 && bars[i-1].Close > ma[i-1]
+				on = (p >= trendMA-1) && ma[p] > 0 && bars[p].Close > ma[p]
 			}
 			mom := 0.0
-			baseIdx := i - 1 - momDays
+			baseIdx := p - momDays
 			if baseIdx < 0 {
 				baseIdx = 0
 			}
 			if bars[baseIdx].Close > 0 {
-				mom = bars[i-1].Close/bars[baseIdx].Close - 1.0
+				mom = bars[p].Close/bars[baseIdx].Close - 1.0
 			}
-			ret := bars[i].Close/bars[i-1].Close - 1.0
+			v20 := hv20[p]
+			if v20 < 3.0 {
+				v20 = 3.0
+			}
+			vM := hvMom[p]
+			if vM < 3.0 {
+				vM = 3.0
+			}
+			sh := mom / (vM / 100.0)
+			ret := bars[i].Close/bars[p].Close - 1.0
 			d := time.UnixMilli(bars[i].TimeMs).UTC().Format("2006-01-02")
-			m[d] = safeHavenDayState{on: on, ret: ret, mom: mom}
+			m[d] = safeHavenDayState{on: on, ret: ret, mom: mom, sharpe: sh, hv20: v20}
 		}
 		out[sym] = m
 	}
@@ -398,8 +414,10 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 
 	// Optional idle-cash safe-haven deployment (strictly causal: uses prior-bar leg weight & prior-bar safe-haven trend/mom)
 	idleMode := strings.TrimSpace(cfg.IdleCashMode)
-	useSafeHaven := (idleMode == IdleCashModeSafeHavenTop1 || idleMode == IdleCashModeSafeHavenEW) && len(safeHavenBars) > 0 && len(cfg.SafeHavenSymbols) > 0
+	cashSym := strings.TrimSpace(cfg.SafeHavenCashSymbol)
+	useSafeHaven := (idleMode == IdleCashModeSafeHavenTop1 || idleMode == IdleCashModeSafeHavenEW || idleMode == IdleCashModeSafeHavenTop2InvVol) && len(safeHavenBars) > 0 && (len(cfg.SafeHavenSymbols) > 0 || cashSym != "")
 	var shSignals map[string]map[string]safeHavenDayState
+	var cashSignals map[string]safeHavenDayState
 	if useSafeHaven {
 		trendMA := cfg.SafeHavenTrendMA
 		if trendMA < 0 {
@@ -412,6 +430,11 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 			momDays = 63
 		}
 		shSignals = buildSafeHavenDailySignals(safeHavenBars, cfg.SafeHavenSymbols, trendMA, momDays)
+		if cashSym != "" {
+			if cm := buildSafeHavenDailySignals(safeHavenBars, []string{cashSym}, 0, momDays); cm != nil {
+				cashSignals = cm[cashSym]
+			}
+		}
 	}
 
 	curve := make([]PortfolioEquityPoint, len(days))
@@ -429,13 +452,58 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 		shRet := 0.0
 		shActive := ""
 		if useSafeHaven && i > 0 {
-			if idleMode == IdleCashModeSafeHavenTop1 {
+			hasCashFloor := cashSym != "" && cashSignals != nil
+			cashMomHurdle := -1e18
+			cashRetDay := 0.0
+			if hasCashFloor {
+				if cst, ok := cashSignals[d]; ok {
+					cashMomHurdle = cst.mom
+					cashRetDay = cst.ret
+				}
+			}
+
+			if idleMode == IdleCashModeSafeHavenTop2InvVol {
+				type cand struct {
+					sym    string
+					sharpe float64
+					invVol float64
+					ret    float64
+				}
+				cands := make([]cand, 0, len(cfg.SafeHavenSymbols))
+				for _, sym := range cfg.SafeHavenSymbols {
+					sym = strings.TrimSpace(sym)
+					if sm, ok := shSignals[sym]; ok {
+						if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
+							cands = append(cands, cand{sym: sym, sharpe: st.sharpe, invVol: 1.0 / st.hv20, ret: st.ret})
+						}
+					}
+				}
+				if len(cands) > 0 {
+					sort.Slice(cands, func(a, b int) bool { return cands[a].sharpe > cands[b].sharpe })
+					if len(cands) > 2 {
+						cands = cands[:2]
+					}
+					invSum := 0.0
+					for _, c := range cands {
+						invSum += c.invVol
+					}
+					names := make([]string, 0, len(cands))
+					for _, c := range cands {
+						shRet += (c.invVol / invSum) * c.ret
+						names = append(names, c.sym)
+					}
+					shActive = strings.Join(names, "+")
+				} else if hasCashFloor {
+					shRet = cashRetDay
+					shActive = cashSym
+				}
+			} else if idleMode == IdleCashModeSafeHavenTop1 {
 				bestMom := -1e18
 				found := false
 				for _, sym := range cfg.SafeHavenSymbols {
 					sym = strings.TrimSpace(sym)
 					if sm, ok := shSignals[sym]; ok {
-						if st, ok2 := sm[d]; ok2 && st.on {
+						if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
 							if !found || st.mom > bestMom {
 								bestMom = st.mom
 								shRet = st.ret
@@ -445,6 +513,10 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 						}
 					}
 				}
+				if !found && hasCashFloor {
+					shRet = cashRetDay
+					shActive = cashSym
+				}
 			} else if idleMode == IdleCashModeSafeHavenEW {
 				sumR := 0.0
 				cnt := 0
@@ -452,7 +524,7 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 				for _, sym := range cfg.SafeHavenSymbols {
 					sym = strings.TrimSpace(sym)
 					if sm, ok := shSignals[sym]; ok {
-						if st, ok2 := sm[d]; ok2 && st.on {
+						if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
 							sumR += st.ret
 							cnt++
 							names = append(names, sym)
@@ -462,6 +534,9 @@ func RunPortfolioBacktestWithSafeHavens(legBars [][]Bar, safeHavenBars map[strin
 				if cnt > 0 {
 					shRet = sumR / float64(cnt)
 					shActive = strings.Join(names, "+")
+				} else if hasCashFloor {
+					shRet = cashRetDay
+					shActive = cashSym
 				}
 			}
 		}

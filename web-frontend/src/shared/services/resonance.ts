@@ -563,7 +563,7 @@ export type ResonancePortfolioLegSpec = {
   params: ResonanceParams;
 };
 
-export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew";
+export type ResonanceIdleCashMode = "cash" | "safe_haven_top1" | "safe_haven_ew" | "safe_haven_top2_invvol";
 
 export type ResonancePortfolioConfig = {
   legs: ResonancePortfolioLegSpec[];
@@ -571,6 +571,7 @@ export type ResonancePortfolioConfig = {
   rebalance_fee_rate: number;
   idle_cash_mode?: ResonanceIdleCashMode;
   safe_haven_symbols?: string[];
+  safe_haven_cash_symbol?: string;
   safe_haven_trend_ma?: number;
   safe_haven_mom_days?: number;
 };

@@ -244,8 +244,15 @@ export function StrategyDepartmentPanel({
                       {st.leg_count} 檔標的 ・ 費率 {((st.config?.rebalance_fee_rate ?? 0) * 100).toFixed(2)}%
                       {st.config?.idle_cash_mode && st.config.idle_cash_mode !== "cash" && (
                         <span className="ml-1.5 inline-flex items-center rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
-                          閒置轉避險: {(st.config.safe_haven_symbols ?? []).join("/")} SMA{st.config.safe_haven_trend_ma ?? 150} (
-                          {st.config.idle_cash_mode === "safe_haven_top1" ? `Top1/${st.config.safe_haven_mom_days ?? 63}d` : "等權"})
+                          閒置轉避險: {(st.config.safe_haven_symbols ?? []).join("/")}
+                          {st.config.safe_haven_cash_symbol ? ` (+${st.config.safe_haven_cash_symbol}保底)` : ""} SMA
+                          {st.config.safe_haven_trend_ma ?? 150} (
+                          {st.config.idle_cash_mode === "safe_haven_top2_invvol"
+                            ? `Top2反波/${st.config.safe_haven_mom_days ?? 63}d`
+                            : st.config.idle_cash_mode === "safe_haven_top1"
+                              ? `Top1/${st.config.safe_haven_mom_days ?? 63}d`
+                              : "等權"}
+                          )
                         </span>
                       )}
                     </div>
