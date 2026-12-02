@@ -231,6 +231,7 @@ export function ModelDepartmentPanel({
   });
   const [evalRunning, setEvalRunning] = useState(false);
   const [evalProgress, setEvalProgress] = useState("");
+  const [leaderboardMode, setLeaderboardMode] = useState<"cagr" | "wave">("cagr");
   const [championId, setChampionId] = useState<number | null>(() => loadStoredStd4Cache()?.championId ?? null);
   const [cachedAt, setCachedAt] = useState<string | null>(() => loadStoredStd4Cache()?.updatedAt ?? null);
   const autoRanRef = useRef(false);
@@ -433,9 +434,12 @@ export function ModelDepartmentPanel({
       if (!ea && !eb) return 0;
       if (!ea) return 1;
       if (!eb) return -1;
+      if (leaderboardMode === "wave") {
+        return ((eb.avgTrainUpWavePct ?? 0) + (eb.avgTestUpWavePct ?? 0)) - ((ea.avgTrainUpWavePct ?? 0) + (ea.avgTestUpWavePct ?? 0));
+      }
       return (eb.avgTrainAnn + eb.avgTestAnn) - (ea.avgTrainAnn + ea.avgTestAnn);
     });
-  }, [department, visibleModels, fourMarketEvals]);
+  }, [department, visibleModels, fourMarketEvals, leaderboardMode]);
 
   const toggleRole = (m: ResonanceSavedModel, role: "terminal" | "ingredient") => {
     const cur = new Set<"terminal" | "ingredient">(m.roles && m.roles.length > 0 ? m.roles : ["terminal"]);
@@ -579,41 +583,109 @@ export function ModelDepartmentPanel({
               </div>
               {evalProgress && <div className="mt-2 text-xs text-teal-300">{evalProgress}</div>}
 
-              {/* 四市績效冠軍總覽排行榜（一目了然看出誰是 #1 冠軍） */}
+              {/* 四市績效冠軍總覽排行榜（支援切換年化報酬 / 上漲波捕捉%排行） */}
               {Object.keys(fourMarketEvals).length > 0 && (
                 <div className="mt-3 overflow-x-auto rounded-lg border border-teal-500/25 bg-slate-950/80 p-2.5">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                    <Trophy className="h-3.5 w-3.5" />
-                    標準四市績效排行榜（依訓練＋測驗四市均年化自動排序）
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                      <Trophy className="h-3.5 w-3.5" />
+                      {leaderboardMode === "cagr"
+                        ? "標準四市績效排行榜（依訓練＋測驗四市均年化排序）"
+                        : "標準四市波段捕捉排行榜（依訓練＋測驗 ZigZag 上漲波捕捉%排序）"}
+                    </div>
+                    <div className="inline-flex rounded-lg border border-white/10 bg-slate-900/90 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setLeaderboardMode("cagr")}
+                        className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                          leaderboardMode === "cagr"
+                            ? "bg-teal-500/25 text-teal-200 border border-teal-400/40"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        年化報酬率
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLeaderboardMode("wave")}
+                        className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                          leaderboardMode === "wave"
+                            ? "bg-sky-500/25 text-sky-200 border border-sky-400/40"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        上漲波捕捉%
+                      </button>
+                    </div>
                   </div>
                   <table className="w-full text-left font-mono text-[11px]">
                     <thead className="border-b border-white/10 text-slate-400">
-                      <tr>
-                        <th className="py-1 pr-2">名次</th>
-                        <th className="py-1 pr-2 font-sans">模型</th>
-                        <th className="py-1 pr-2 text-right">四市訓練均年化</th>
-                        <th className="py-1 pr-2 text-right">四市測驗均年化</th>
-                        <th className="py-1 pr-2 text-right">測驗均最大回撤</th>
-                        <th className="py-1 text-right">測驗最長水下</th>
-                      </tr>
+                      {leaderboardMode === "cagr" ? (
+                        <tr>
+                          <th className="py-1 pr-2">名次</th>
+                          <th className="py-1 pr-2 font-sans">模型</th>
+                          <th className="py-1 pr-2 text-right">四市訓練均年化</th>
+                          <th className="py-1 pr-2 text-right">四市測驗均年化</th>
+                          <th className="py-1 pr-2 text-right text-sky-300">測驗上漲波捕捉%</th>
+                          <th className="py-1 pr-2 text-right">測驗均最大回撤</th>
+                          <th className="py-1 text-right">測驗最長水下</th>
+                        </tr>
+                      ) : (
+                        <tr>
+                          <th className="py-1 pr-2">名次</th>
+                          <th className="py-1 pr-2 font-sans">模型</th>
+                          <th className="py-1 pr-2 text-right text-sky-300">訓練上漲波捕捉%</th>
+                          <th className="py-1 pr-2 text-right text-sky-200">測驗上漲波捕捉%</th>
+                          <th className="py-1 pr-2 text-right">測驗在場年化效率</th>
+                          <th className="py-1 pr-2 text-right">下跌波段均報</th>
+                          <th className="py-1 text-right">持倉 / 閒置%</th>
+                        </tr>
+                      )}
                     </thead>
                     <tbody className="divide-y divide-white/5">
                       {rankedModels.map((m, idx) => {
                         const ev = fourMarketEvals[m.id];
                         if (!ev) return null;
-                        const isChamp = m.id === championId;
+                        const isChamp = leaderboardMode === "cagr" ? m.id === championId : idx === 0;
                         return (
                           <tr key={m.id} className={isChamp ? "bg-amber-500/10 text-amber-100" : "text-slate-200"}>
                             <td className="py-1.5 pr-2 font-bold">
-                              {isChamp ? "🏆 #1 冠軍" : `#${idx + 1}`}
+                              {leaderboardMode === "cagr"
+                                ? isChamp
+                                  ? "🏆 #1 冠軍"
+                                  : `#${idx + 1}`
+                                : idx === 0
+                                  ? "🌊 #1 波段王"
+                                  : `#${idx + 1}`}
                             </td>
                             <td className="py-1.5 pr-2 font-sans font-medium">{m.name}</td>
-                            <td className="py-1.5 pr-2 text-right text-emerald-300">{fmtPct(ev.avgTrainAnn)}</td>
-                            <td className="py-1.5 pr-2 text-right text-teal-300 font-semibold">{fmtPct(ev.avgTestAnn)}</td>
-                            <td className="py-1.5 pr-2 text-right text-rose-300">{ev.avgTestDD.toFixed(1)}%</td>
-                            <td className="py-1.5 text-right text-amber-300">
-                              {formatUnderwaterDuration(ev.maxTestUWDays, ev.maxTestUWBars, ev.maxTestUWOngoing)}
-                            </td>
+                            {leaderboardMode === "cagr" ? (
+                              <>
+                                <td className="py-1.5 pr-2 text-right text-emerald-300">{fmtPct(ev.avgTrainAnn)}</td>
+                                <td className="py-1.5 pr-2 text-right font-semibold text-teal-300">{fmtPct(ev.avgTestAnn)}</td>
+                                <td className="py-1.5 pr-2 text-right text-sky-300">{(ev.avgTestUpWavePct ?? 0).toFixed(1)}%</td>
+                                <td className="py-1.5 pr-2 text-right text-rose-300">{ev.avgTestDD.toFixed(1)}%</td>
+                                <td className="py-1.5 text-right text-amber-300">
+                                  {formatUnderwaterDuration(ev.maxTestUWDays, ev.maxTestUWBars, ev.maxTestUWOngoing)}
+                                </td>
+                              </>
+                            ) : (
+                              <>
+                                <td className="py-1.5 pr-2 text-right text-sky-300">{(ev.avgTrainUpWavePct ?? 0).toFixed(1)}%</td>
+                                <td className="py-1.5 pr-2 text-right font-semibold text-sky-200">{(ev.avgTestUpWavePct ?? 0).toFixed(1)}%</td>
+                                <td className="py-1.5 pr-2 text-right text-emerald-300">{fmtPct(ev.avgTestInMarketCagr)}</td>
+                                <td
+                                  className={`py-1.5 pr-2 text-right ${
+                                    (ev.avgTestDownWavePct ?? 0) >= 0 ? "text-emerald-300" : "text-rose-300"
+                                  }`}
+                                >
+                                  {fmtPct(ev.avgTestDownWavePct)}
+                                </td>
+                                <td className="py-1.5 text-right text-amber-200">
+                                  {(ev.avgTestInvestedPct ?? 0).toFixed(0)}% / {(100 - (ev.avgTestInvestedPct ?? 0)).toFixed(0)}%
+                                </td>
+                              </>
+                            )}
                           </tr>
                         );
                       })}
@@ -627,19 +699,45 @@ export function ModelDepartmentPanel({
                             <tr className="border-t border-white/15 bg-slate-900/70 text-slate-400">
                               <td className="py-1.5 pr-2 font-sans">對照基準</td>
                               <td className="py-1.5 pr-2 font-sans">1x 原型買進持有（四市平均）</td>
-                              <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTrain1xAnn)}</td>
-                              <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTest1xAnn)}</td>
-                              <td className="py-1.5 pr-2 text-right">{refAny.refTest1xDD.toFixed(1)}%</td>
-                              <td className="py-1.5 text-right">-</td>
+                              {leaderboardMode === "cagr" ? (
+                                <>
+                                  <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTrain1xAnn)}</td>
+                                  <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTest1xAnn)}</td>
+                                  <td className="py-1.5 pr-2 text-right">100.0%</td>
+                                  <td className="py-1.5 pr-2 text-right">{refAny.refTest1xDD.toFixed(1)}%</td>
+                                  <td className="py-1.5 text-right">-</td>
+                                </>
+                              ) : (
+                                <>
+                                  <td className="py-1.5 pr-2 text-right">100.0%</td>
+                                  <td className="py-1.5 pr-2 text-right">100.0%</td>
+                                  <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTest1xAnn)}</td>
+                                  <td className="py-1.5 pr-2 text-right">-</td>
+                                  <td className="py-1.5 text-right">100% / 0%</td>
+                                </>
+                              )}
                             </tr>
                             {ref3x && (
                               <tr className="bg-slate-900/70 text-purple-300/90">
                                 <td className="py-1.5 pr-2 font-sans">對照基準</td>
                                 <td className="py-1.5 pr-2 font-sans">3x 槓桿買進持有（四市平均）</td>
-                                <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTrainLevAnn)}</td>
-                                <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTestLevAnn)}</td>
-                                <td className="py-1.5 pr-2 text-right">{refAny.refTestLevDD.toFixed(1)}%</td>
-                                <td className="py-1.5 text-right">-</td>
+                                {leaderboardMode === "cagr" ? (
+                                  <>
+                                    <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTrainLevAnn)}</td>
+                                    <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTestLevAnn)}</td>
+                                    <td className="py-1.5 pr-2 text-right">100.0%</td>
+                                    <td className="py-1.5 pr-2 text-right">{refAny.refTestLevDD.toFixed(1)}%</td>
+                                    <td className="py-1.5 text-right">-</td>
+                                  </>
+                                ) : (
+                                  <>
+                                    <td className="py-1.5 pr-2 text-right">100.0%</td>
+                                    <td className="py-1.5 pr-2 text-right">100.0%</td>
+                                    <td className="py-1.5 pr-2 text-right">{fmtPct(refAny.refTestLevAnn)}</td>
+                                    <td className="py-1.5 pr-2 text-right">-</td>
+                                    <td className="py-1.5 text-right">100% / 0%</td>
+                                  </>
+                                )}
                               </tr>
                             )}
                           </>
