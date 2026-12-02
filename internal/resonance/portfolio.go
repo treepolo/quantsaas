@@ -49,6 +49,8 @@ type PortfolioLegResult struct {
 	TotalReturnPct      float64 `json:"total_return_pct"`
 	AnnualizedReturnPct float64 `json:"annualized_return_pct"`
 	MaxDrawdownPct      float64 `json:"max_drawdown_pct"`
+	MaxUnderwaterBars   int     `json:"max_underwater_bars"`
+	MaxUnderwaterDays   int     `json:"max_underwater_days"`
 	CalmarRatio         float64 `json:"calmar_ratio"`
 	WinRate             float64 `json:"win_rate"`
 	TradeCount          int     `json:"trade_count"`
@@ -59,8 +61,13 @@ type PortfolioLegResult struct {
 type PortfolioSummary struct {
 	TotalReturnPct        float64 `json:"total_return_pct"`
 	AnnualizedReturnPct   float64 `json:"annualized_return_pct"`
-	MaxDrawdownPct        float64 `json:"max_drawdown_pct"`
-	CalmarRatio           float64 `json:"calmar_ratio"`
+	MaxDrawdownPct          float64 `json:"max_drawdown_pct"`
+	MaxUnderwaterBars       int     `json:"max_underwater_bars"`
+	MaxUnderwaterDays       int     `json:"max_underwater_days"`
+	MaxUnderwaterStartMs    int64   `json:"max_underwater_start_ms,omitempty"`
+	MaxUnderwaterEndMs      int64   `json:"max_underwater_end_ms,omitempty"`
+	MaxUnderwaterOngoing    bool    `json:"max_underwater_ongoing,omitempty"`
+	CalmarRatio             float64 `json:"calmar_ratio"`
 	BuyHoldReturnPct        float64 `json:"buy_hold_return_pct"`
 	BuyHoldAnnualizedPct    float64 `json:"buy_hold_annualized_pct"`
 	BuyHoldMaxDDPct         float64 `json:"buy_hold_max_drawdown_pct"`
@@ -78,11 +85,20 @@ type PortfolioSummary struct {
 	TradingDays           int     `json:"trading_days"`
 }
 
+type PortfolioYearlyStat struct {
+	Year                int     `json:"year"`
+	StrategyReturnPct   float64 `json:"strategy_return_pct"`
+	BuyHoldReturnPct    float64 `json:"buy_hold_return_pct"`
+	LevBuyHoldReturnPct float64 `json:"lev_buy_hold_return_pct,omitempty"`
+	ExcessReturnPct     float64 `json:"excess_return_pct"`
+}
+
 type PortfolioBacktestResult struct {
-	Config  PortfolioConfig        `json:"config"`
-	Summary PortfolioSummary       `json:"summary"`
-	Legs    []PortfolioLegResult   `json:"legs"`
-	Equity  []PortfolioEquityPoint `json:"equity"`
+	Config      PortfolioConfig        `json:"config"`
+	Summary     PortfolioSummary       `json:"summary"`
+	Legs        []PortfolioLegResult   `json:"legs"`
+	Equity      []PortfolioEquityPoint `json:"equity"`
+	YearlyStats []PortfolioYearlyStat  `json:"yearly_stats,omitempty"`
 }
 
 // RunPortfolioBacktest runs each leg independently using RunBacktest, aligns all legs
@@ -531,6 +547,7 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 	sort.Ints(yrList)
 	winYears, totalYears := 0, 0
 	worstYearAlpha := 0.0
+	yearlyStats := make([]PortfolioYearlyStat, 0, len(yrList))
 	for idx := 1; idx < len(yrList); idx++ {
 		sIdx, eIdx := yrEnd[yrList[idx-1]], yrEnd[yrList[idx]]
 		if curve[sIdx].Equity <= 0 || curve[sIdx].BuyHoldEquity <= 0 {
@@ -538,6 +555,10 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 		}
 		sr := (curve[eIdx].Equity/curve[sIdx].Equity - 1.0) * 100.0
 		br := (curve[eIdx].BuyHoldEquity/curve[sIdx].BuyHoldEquity - 1.0) * 100.0
+		lbr := br
+		if curve[sIdx].LevBuyHoldEquity > 0 && curve[eIdx].LevBuyHoldEquity > 0 {
+			lbr = (curve[eIdx].LevBuyHoldEquity/curve[sIdx].LevBuyHoldEquity - 1.0) * 100.0
+		}
 		alpha := sr - br
 		totalYears++
 		if alpha > 0 {
@@ -546,11 +567,27 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 		if totalYears == 1 || alpha < worstYearAlpha {
 			worstYearAlpha = alpha
 		}
+		yearlyStats = append(yearlyStats, PortfolioYearlyStat{
+			Year:                yrList[idx],
+			StrategyReturnPct:   round2(sr),
+			BuyHoldReturnPct:    round2(br),
+			LevBuyHoldReturnPct: round2(lbr),
+			ExcessReturnPct:     round2(alpha),
+		})
 	}
 	yearlyWinRatePct := 0.0
 	if totalYears > 0 {
 		yearlyWinRatePct = float64(winYears) * 100.0 / float64(totalYears)
 	}
+
+	// Compute portfolio Max Underwater Duration
+	pTimes := make([]int64, len(curve))
+	pEqs := make([]float64, len(curve))
+	for i, pt := range curve {
+		pTimes[i] = pt.TimeMs
+		pEqs[i] = pt.Equity
+	}
+	uwBars, uwDays, uwStart, uwEnd, uwOngoing := computeMaxUnderwater(pTimes, pEqs)
 
 	legResults := make([]PortfolioLegResult, nLegs)
 	for k := 0; k < nLegs; k++ {
@@ -567,6 +604,8 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 			TotalReturnPct:      s.TotalReturnPct,
 			AnnualizedReturnPct: s.AnnualizedReturnPct,
 			MaxDrawdownPct:      s.MaxDrawdownPct,
+			MaxUnderwaterBars:   s.MaxUnderwaterBars,
+			MaxUnderwaterDays:   s.MaxUnderwaterDays,
 			CalmarRatio:         s.CalmarRatio,
 			WinRate:             s.WinRate,
 			TradeCount:          s.TradeCount,
@@ -578,10 +617,15 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 	return PortfolioBacktestResult{
 		Config: cfg,
 		Summary: PortfolioSummary{
-			TotalReturnPct:       round2((finalEq - 1) * 100.0),
-			AnnualizedReturnPct:  round2(annPct),
-			MaxDrawdownPct:       round2(maxDD),
-			CalmarRatio:          round2(calmar),
+			TotalReturnPct:          round2((finalEq - 1) * 100.0),
+			AnnualizedReturnPct:     round2(annPct),
+			MaxDrawdownPct:          round2(maxDD),
+			MaxUnderwaterBars:       uwBars,
+			MaxUnderwaterDays:       uwDays,
+			MaxUnderwaterStartMs:    uwStart,
+			MaxUnderwaterEndMs:      uwEnd,
+			MaxUnderwaterOngoing:    uwOngoing,
+			CalmarRatio:             round2(calmar),
 			BuyHoldReturnPct:        round2((finalBH - 1) * 100.0),
 			BuyHoldAnnualizedPct:    round2(bhAnnPct),
 			BuyHoldMaxDDPct:         round2(bhMaxDD),
@@ -589,16 +633,17 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 			LevBuyHoldAnnualizedPct: round2(lbhAnnPct),
 			LevBuyHoldMaxDDPct:      round2(lbhMaxDD),
 			ExcessReturnPct:         round2((finalEq - finalBH) * 100.0),
-			RebalanceCount:       rebalCount,
-			WinYears:             winYears,
-			TotalYears:           totalYears,
-			YearlyWinRatePct:     round2(yearlyWinRatePct),
-			WorstYearAlphaPct:    round2(worstYearAlpha),
-			StartTimeMs:          startMs,
-			EndTimeMs:            endMs,
-			TradingDays:          len(curve),
+			RebalanceCount:          rebalCount,
+			WinYears:                winYears,
+			TotalYears:              totalYears,
+			YearlyWinRatePct:        round2(yearlyWinRatePct),
+			WorstYearAlphaPct:       round2(worstYearAlpha),
+			StartTimeMs:             startMs,
+			EndTimeMs:               endMs,
+			TradingDays:             len(curve),
 		},
-		Legs:   legResults,
-		Equity: curve,
+		Legs:        legResults,
+		Equity:      curve,
+		YearlyStats: yearlyStats,
 	}, nil
 }

@@ -106,6 +106,9 @@ type SavedModelDTO struct {
 	Name           string            `json:"name"`
 	Notes          string            `json:"notes"`
 	Tags           string            `json:"tags"`
+	Roles          []string          `json:"roles,omitempty"`
+	SourceMethod   string            `json:"source_method,omitempty"`
+	StrategyNeed   string            `json:"strategy_need,omitempty"`
 	SourceTaskID   *uint             `json:"source_task_id,omitempty"`
 	InstrumentID   string            `json:"instrument_id"`
 	VersionID      uint              `json:"version_id"`
@@ -124,6 +127,9 @@ type CreateSavedModelRequest struct {
 	Name         string            `json:"name"`
 	Notes        string            `json:"notes"`
 	Tags         string            `json:"tags"`
+	Roles        []string          `json:"roles,omitempty"`
+	SourceMethod string            `json:"source_method,omitempty"`
+	StrategyNeed string            `json:"strategy_need,omitempty"`
 	SourceTaskID *uint             `json:"source_task_id,omitempty"`
 	InstrumentID string            `json:"instrument_id"`
 	VersionID    uint              `json:"version_id"`
@@ -135,9 +141,12 @@ type CreateSavedModelRequest struct {
 }
 
 type UpdateSavedModelRequest struct {
-	Name  string `json:"name"`
-	Notes string `json:"notes"`
-	Tags  string `json:"tags"`
+	Name         string   `json:"name"`
+	Notes        string   `json:"notes"`
+	Tags         string   `json:"tags"`
+	Roles        []string `json:"roles,omitempty"`
+	SourceMethod *string  `json:"source_method,omitempty"`
+	StrategyNeed *string  `json:"strategy_need,omitempty"`
 }
 
 func (s *Service) loadSearchDatasets(
@@ -1002,11 +1011,20 @@ func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedM
 		}
 	}
 
+	roles := req.Roles
+	if len(roles) == 0 {
+		roles = []string{"terminal"}
+	}
+	rolesBytes, _ := json.Marshal(roles)
+
 	row := saasstore.ResonanceSavedModel{
 		OwnerUserID:    userID,
 		Name:           name,
 		Notes:          strings.TrimSpace(req.Notes),
 		Tags:           strings.TrimSpace(req.Tags),
+		RolesJSON:      string(rolesBytes),
+		SourceMethod:   strings.TrimSpace(req.SourceMethod),
+		StrategyNeed:   strings.TrimSpace(req.StrategyNeed),
 		SourceTaskID:   req.SourceTaskID,
 		InstrumentID:   strings.TrimSpace(req.InstrumentID),
 		VersionID:      req.VersionID,
@@ -1038,6 +1056,16 @@ func (s *Service) UpdateModel(ctx context.Context, userID uint, modelID uint, re
 	}
 	if name := strings.TrimSpace(req.Name); name != "" {
 		updates["name"] = name
+	}
+	if req.Roles != nil {
+		b, _ := json.Marshal(req.Roles)
+		updates["roles_json"] = string(b)
+	}
+	if req.SourceMethod != nil {
+		updates["source_method"] = strings.TrimSpace(*req.SourceMethod)
+	}
+	if req.StrategyNeed != nil {
+		updates["strategy_need"] = strings.TrimSpace(*req.StrategyNeed)
 	}
 	if err := s.db.WithContext(ctx).Model(&row).Updates(updates).Error; err != nil {
 		return nil, err
@@ -1074,6 +1102,13 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 	if strings.TrimSpace(r.MarketsJSON) != "" {
 		_ = json.Unmarshal([]byte(r.MarketsJSON), &markets)
 	}
+	var roles []string
+	if strings.TrimSpace(r.RolesJSON) != "" {
+		_ = json.Unmarshal([]byte(r.RolesJSON), &roles)
+	}
+	if len(roles) == 0 {
+		roles = []string{"terminal"}
+	}
 	return SavedModelDTO{
 		ID:             r.ID,
 		CreatedAt:      r.CreatedAt,
@@ -1081,6 +1116,9 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 		Name:           r.Name,
 		Notes:          r.Notes,
 		Tags:           r.Tags,
+		Roles:          roles,
+		SourceMethod:   r.SourceMethod,
+		StrategyNeed:   r.StrategyNeed,
 		SourceTaskID:   r.SourceTaskID,
 		InstrumentID:   r.InstrumentID,
 		VersionID:      r.VersionID,
@@ -1118,15 +1156,19 @@ type PortfolioStrategyDTO struct {
 	MaxDrawdownPct      float64                        `json:"max_drawdown_pct"`
 	LegCount            int                            `json:"leg_count"`
 	RebalanceMode       string                         `json:"rebalance_mode"`
+	DispatchMethod      string                         `json:"dispatch_method,omitempty"`
+	BenchmarkScope      string                         `json:"benchmark_scope,omitempty"`
 }
 
 type CreatePortfolioStrategyRequest struct {
-	Name    string                         `json:"name"`
-	Notes   string                         `json:"notes"`
-	Tags    string                         `json:"tags"`
-	Config  resengine.PortfolioConfig      `json:"config"`
-	Summary resengine.PortfolioSummary     `json:"summary"`
-	Legs    []resengine.PortfolioLegResult `json:"legs,omitempty"`
+	Name           string                         `json:"name"`
+	Notes          string                         `json:"notes"`
+	Tags           string                         `json:"tags"`
+	DispatchMethod string                         `json:"dispatch_method,omitempty"`
+	BenchmarkScope string                         `json:"benchmark_scope,omitempty"`
+	Config         resengine.PortfolioConfig      `json:"config"`
+	Summary        resengine.PortfolioSummary     `json:"summary"`
+	Legs           []resengine.PortfolioLegResult `json:"legs,omitempty"`
 }
 
 func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req PortfolioBacktestRequest) (*resengine.PortfolioBacktestResult, error) {
@@ -1234,6 +1276,10 @@ func (s *Service) CreatePortfolioStrategy(ctx context.Context, userID uint, req 
 		}
 	}
 
+	scope := strings.TrimSpace(req.BenchmarkScope)
+	if scope == "" {
+		scope = "custom"
+	}
 	row := saasstore.ResonancePortfolioStrategy{
 		OwnerUserID:         userID,
 		Name:                name,
@@ -1248,6 +1294,8 @@ func (s *Service) CreatePortfolioStrategy(ctx context.Context, userID uint, req 
 		MaxDrawdownPct:      req.Summary.MaxDrawdownPct,
 		LegCount:            len(req.Config.Legs),
 		RebalanceMode:       mode,
+		DispatchMethod:      strings.TrimSpace(req.DispatchMethod),
+		BenchmarkScope:      scope,
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
@@ -1292,5 +1340,7 @@ func toPortfolioStrategyDTO(r saasstore.ResonancePortfolioStrategy) PortfolioStr
 		MaxDrawdownPct:      r.MaxDrawdownPct,
 		LegCount:            r.LegCount,
 		RebalanceMode:       r.RebalanceMode,
+		DispatchMethod:      r.DispatchMethod,
+		BenchmarkScope:      r.BenchmarkScope,
 	}
 }

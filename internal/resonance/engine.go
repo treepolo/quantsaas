@@ -461,8 +461,13 @@ type Summary struct {
 	BuyHoldReturnPct    float64   `json:"buy_hold_return_pct"`
 	LevBuyHoldReturnPct float64   `json:"lev_buy_hold_return_pct,omitempty"`
 	ExcessReturnPct     float64   `json:"excess_return_pct"`
-	MaxDrawdownPct      float64   `json:"max_drawdown_pct"`
-	CalmarRatio         float64   `json:"calmar_ratio"`
+	MaxDrawdownPct       float64   `json:"max_drawdown_pct"`
+	MaxUnderwaterBars    int       `json:"max_underwater_bars"`
+	MaxUnderwaterDays    int       `json:"max_underwater_days"`
+	MaxUnderwaterStartMs int64     `json:"max_underwater_start_ms,omitempty"`
+	MaxUnderwaterEndMs   int64     `json:"max_underwater_end_ms,omitempty"`
+	MaxUnderwaterOngoing bool      `json:"max_underwater_ongoing,omitempty"`
+	CalmarRatio          float64   `json:"calmar_ratio"`
 	BuyHoldMaxDDPct     float64   `json:"buy_hold_max_drawdown_pct"`
 	LevBuyHoldMaxDDPct  float64   `json:"lev_buy_hold_max_drawdown_pct,omitempty"`
 	TradeCount          int       `json:"trade_count"`
@@ -552,6 +557,7 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 		sigCounts[s.Type]++
 	}
 	summary.SignalCounts = sigCounts
+	populateSummaryUnderwater(&summary, equity)
 
 	chartBars := make([]ChartBar, n)
 	for i := 0; i < n; i++ {
@@ -2826,10 +2832,69 @@ func SliceBacktestResult(res BacktestResult, evalStartMs int64) BacktestResult {
 		}
 	}
 
+	populateSummaryUnderwater(&sum, slicedEq)
 	res.Summary = sum
 	res.Bars = slicedBars
 	res.Signals = slicedSignals
 	res.Equity = slicedEq
 	res.Trades = slicedTrades
 	return res
+}
+
+// computeMaxUnderwater computes the longest peak-to-recovery underwater duration
+// from an equity series. If the equity never recovers by the final point, ongoing=true.
+func computeMaxUnderwater(times []int64, equities []float64) (bars int, days int, startMs int64, endMs int64, ongoing bool) {
+	n := len(equities)
+	if n < 2 || len(times) != n {
+		return 0, 0, 0, 0, false
+	}
+	peak := equities[0]
+	peakIdx := 0
+	peakTime := times[0]
+	for i := 1; i < n; i++ {
+		if equities[i] >= peak {
+			if i-peakIdx > 1 {
+				dBars := i - peakIdx
+				if dBars > bars {
+					bars = dBars
+					days = int(math.Round(float64(times[i]-peakTime) / (24.0 * 3600.0 * 1000.0)))
+					if days < 0 {
+						days = 0
+					}
+					startMs = peakTime
+					endMs = times[i]
+					ongoing = false
+				}
+			}
+			peak = equities[i]
+			peakIdx = i
+			peakTime = times[i]
+		}
+	}
+	// Check trailing unrecovered underwater period at end of series
+	if n-1-peakIdx > bars && equities[n-1] < peak {
+		bars = n - 1 - peakIdx
+		days = int(math.Round(float64(times[n-1]-peakTime) / (24.0 * 3600.0 * 1000.0)))
+		if days < 0 {
+			days = 0
+		}
+		startMs = peakTime
+		endMs = times[n-1]
+		ongoing = true
+	}
+	return bars, days, startMs, endMs, ongoing
+}
+
+func populateSummaryUnderwater(sum *Summary, eq []EquityPoint) {
+	if sum == nil || len(eq) < 2 {
+		return
+	}
+	times := make([]int64, len(eq))
+	vals := make([]float64, len(eq))
+	for i, pt := range eq {
+		times[i] = pt.TimeMs
+		vals[i] = pt.Equity
+	}
+	sum.MaxUnderwaterBars, sum.MaxUnderwaterDays, sum.MaxUnderwaterStartMs, sum.MaxUnderwaterEndMs, sum.MaxUnderwaterOngoing =
+		computeMaxUnderwater(times, vals)
 }

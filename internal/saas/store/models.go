@@ -2232,6 +2232,9 @@ type ResonanceSavedModel struct {
 	Name           string  `gorm:"size:128;not null"`
 	Notes          string  `gorm:"type:text"`
 	Tags           string  `gorm:"size:256"`
+	RolesJSON      string  `gorm:"type:text"` // JSON array e.g. ["terminal","ingredient"]
+	SourceMethod   string  `gorm:"size:128"`  // 來源方法
+	StrategyNeed   string  `gorm:"size:256"`  // 服務的策略需求
 	SourceTaskID   *uint   `gorm:"index"`
 	InstrumentID   string  `gorm:"size:64;not null;index"`
 	VersionID      uint    `gorm:"not null;default:0"`
@@ -2267,6 +2270,8 @@ type ResonancePortfolioStrategy struct {
 	MaxDrawdownPct      float64 `gorm:"not null;default:0"`
 	LegCount            int     `gorm:"not null;default:0"`
 	RebalanceMode       string  `gorm:"size:24;not null;default:quarterly"`
+	DispatchMethod      string  `gorm:"size:128"` // 策略調度方法說明
+	BenchmarkScope      string  `gorm:"size:32;not null;default:custom"` // "standard_4" | "custom"
 }
 
 func (ResonancePortfolioStrategy) TableName() string {
