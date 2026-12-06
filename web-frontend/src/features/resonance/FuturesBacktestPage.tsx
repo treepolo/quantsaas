@@ -1,12 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, BookmarkPlus, CheckCircle2, Flame, Play, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  CheckCircle2,
+  Flame,
+  Lock,
+  Play,
+  ShieldCheck,
+  Unlock
+} from "lucide-react";
 import {
   Area,
   AreaChart,
-  Bar,
   CartesianGrid,
-  ComposedChart,
   Line,
   LineChart,
   ReferenceLine,
@@ -26,6 +33,7 @@ import {
   type ResonanceFuturesExecMode,
   type ResonanceFuturesModelMode,
   type ResonanceFuturesSizingParams,
+  type ResonanceFuturesStrategy,
   type ResonanceFuturesTradeRecord,
   type ResonanceSavedModel
 } from "../../shared/services/resonance";
@@ -36,6 +44,36 @@ import { ChartRangeSlider, type ChartRange } from "../../shared/ui/ChartRangeSli
 const inputClass =
   "min-h-9 w-full rounded-lg border border-white/10 bg-slate-950/75 px-3 text-sm text-slate-100 outline-none focus:border-teal-400/60";
 const labelClass = "mb-1 block text-xs font-medium text-slate-400";
+
+const DEFAULT_MODEL_SIZING: ResonanceFuturesSizingParams = {
+  vol_lookback: 20,
+  target_vol_pct: 50,
+  max_long_lev: 3.5,
+  max_short_lev: 2.5,
+  short_lev_scale: 0.75,
+  pyramid_mult: 4.0,
+  rebal_deadband: 0.15,
+  dn_vol_brake_lb: 10,
+  dn_vol_brake_pct: 45,
+  min_conviction: 0.15,
+  dd_gov_floor_pct: 0,
+  dd_gov_power: 1.5
+};
+
+const DEFAULT_STRATEGY_SIZING: ResonanceFuturesSizingParams = {
+  vol_lookback: 20,
+  target_vol_pct: 95,
+  max_long_lev: 4.0,
+  max_short_lev: 2.4,
+  short_lev_scale: 0.75,
+  pyramid_mult: 4.0,
+  rebal_deadband: 0.15,
+  dn_vol_brake_lb: 8,
+  dn_vol_brake_pct: 45,
+  min_conviction: 0.12,
+  dd_gov_floor_pct: 0,
+  dd_gov_power: 1.5
+};
 
 function fmtDate(ms: number) {
   return new Date(ms).toISOString().slice(0, 10);
@@ -51,6 +89,12 @@ function fmtTWD(v: number) {
   return `${Math.round(v).toLocaleString("zh-TW")} 元`;
 }
 
+function modelModeLabel(mm: ResonanceFuturesModelMode | string, mrBoost: number, useMR3: boolean) {
+  if (mm === "quad_futures") return `四引擎期貨共鳴 (F1+F2+F3+F4+${useMR3 ? "MR3" : "MR2"} ${mrBoost.toFixed(2)})`;
+  if (mm === "tri_engine") return `三引擎融合 (U1+H6P+W6+B2+${useMR3 ? "MR3" : "MR2"} ${mrBoost.toFixed(2)})`;
+  return "單一保存模型";
+}
+
 type FuturesTradeMarker = {
   index: number;
   kind: "long_entry" | "short_entry" | "exit_win" | "exit_loss";
@@ -62,38 +106,42 @@ type FuturesTradeMarker = {
 
 function FuturesKlineChart({
   bars,
-  equity,
   trades,
-  symbol,
   range,
-  onRangeChange
+  activeDate,
+  isLocked,
+  onRangeChange,
+  onHoverDate,
+  onToggleLockDate
 }: {
   bars: ResonanceFuturesBar[];
-  equity: ResonanceFuturesEquityPoint[];
   trades: ResonanceFuturesTradeRecord[];
-  symbol: string;
   range: ChartRange | null;
+  activeDate: string | null;
+  isLocked: boolean;
   onRangeChange: (next: ChartRange) => void;
+  onHoverDate: (date: string | null) => void;
+  onToggleLockDate: (date: string) => void;
 }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [dragStartIdx, setDragStartIdx] = useState<number | null>(null);
   const [dragCurrIdx, setDragCurrIdx] = useState<number | null>(null);
+  const hoverLocalIdxRef = useRef<number | null>(null);
 
   const start = range?.start ?? 0;
   const end = range?.end ?? Math.max(0, bars.length - 1);
-  const visibleBars = bars.slice(start, end + 1);
-
-  const eqByTime = useMemo(() => {
-    const m = new Map<number, ResonanceFuturesEquityPoint>();
-    for (const pt of equity) m.set(pt.time_ms, pt);
-    return m;
-  }, [equity]);
+  const visibleBars = useMemo(() => bars.slice(start, end + 1), [bars, start, end]);
 
   const timeToIdx = useMemo(() => {
     const m = new Map<number, number>();
     bars.forEach((b, i) => m.set(b.time_ms, i));
     return m;
   }, [bars]);
+
+  const dateToLocalIdx = useMemo(() => {
+    const m = new Map<string, number>();
+    visibleBars.forEach((b, i) => m.set(fmtDate(b.time_ms), i));
+    return m;
+  }, [visibleBars]);
 
   const tradeMarkers = useMemo(() => {
     const out: FuturesTradeMarker[] = [];
@@ -137,72 +185,82 @@ function FuturesKlineChart({
     return m;
   }, [tradeMarkers]);
 
-  if (visibleBars.length === 0) return null;
-
   const width = 1000;
   const height = 340;
-  const padL = 56;
-  const padR = 16;
+  const padL = 68;
+  const padR = 56;
   const padT = 18;
   const padB = 26;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
-  let minP = Infinity;
-  let maxP = -Infinity;
-  for (const b of visibleBars) {
-    if (b.low < minP) minP = b.low;
-    if (b.high > maxP) maxP = b.high;
-  }
-  const pPad = (maxP - minP) * 0.06 || 1;
-  minP -= pPad;
-  maxP += pPad;
+  const { minP, maxP } = useMemo(() => {
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const b of visibleBars) {
+      if (b.low < mn) mn = b.low;
+      if (b.high > mx) mx = b.high;
+    }
+    if (!Number.isFinite(mn) || !Number.isFinite(mx)) return { minP: 0, maxP: 100 };
+    const pPad = (mx - mn) * 0.06 || 1;
+    return { minP: mn - pPad, maxP: mx + pPad };
+  }, [visibleBars]);
 
   const xOf = (localIdx: number) =>
     visibleBars.length <= 1 ? padL + plotW / 2 : padL + (localIdx / (visibleBars.length - 1)) * plotW;
-  const yOf = (price: number) => padT + ((maxP - price) / (maxP - minP)) * plotH;
+  const yOf = (price: number) => padT + ((maxP - price) / Math.max(1e-6, maxP - minP)) * plotH;
 
-  const candleW = Math.max(1.2, Math.min(8, (plotW / Math.max(1, visibleBars.length)) * 0.65));
   const useLineOnly = visibleBars.length > 420;
-
   const linePath = useMemo(() => {
-    if (!useLineOnly) return "";
+    if (!useLineOnly || visibleBars.length === 0) return "";
     return visibleBars
       .map((b, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(b.close).toFixed(1)}`)
       .join(" ");
   }, [visibleBars, useLineOnly, minP, maxP]);
 
-  const activeBar = hoverIdx !== null ? visibleBars[hoverIdx] : visibleBars[visibleBars.length - 1];
-  const activeGlobalIdx = hoverIdx !== null ? start + hoverIdx : end;
-  const activeEq = activeBar ? eqByTime.get(activeBar.time_ms) : undefined;
-  const activeMarkers = markerMap.get(activeGlobalIdx) ?? [];
+  if (visibleBars.length === 0) return null;
 
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+  const candleW = Math.max(1.2, Math.min(8, (plotW / Math.max(1, visibleBars.length)) * 0.65));
+  const activeLocalIdx = activeDate ? dateToLocalIdx.get(activeDate) ?? null : null;
+  const activeGlobalIdx = activeLocalIdx !== null ? start + activeLocalIdx : null;
+  const activeMarkers = activeGlobalIdx !== null ? markerMap.get(activeGlobalIdx) ?? [] : [];
+
+  const calcLocalIdx = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * width;
+    const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * width;
     const clamped = Math.max(padL, Math.min(width - padR, relX));
     const ratio = (clamped - padL) / plotW;
-    const localIdx = Math.max(0, Math.min(visibleBars.length - 1, Math.round(ratio * (visibleBars.length - 1))));
-    setHoverIdx(localIdx);
+    return Math.max(0, Math.min(visibleBars.length - 1, Math.round(ratio * (visibleBars.length - 1))));
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const localIdx = calcLocalIdx(e);
+    hoverLocalIdxRef.current = localIdx;
+    onHoverDate(fmtDate(visibleBars[localIdx].time_ms));
     if (dragStartIdx !== null) {
       setDragCurrIdx(localIdx);
     }
   };
 
-  const handleMouseDown = () => {
-    if (hoverIdx !== null) {
-      setDragStartIdx(hoverIdx);
-      setDragCurrIdx(hoverIdx);
-    }
+  const handleMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    const localIdx = calcLocalIdx(e);
+    hoverLocalIdxRef.current = localIdx;
+    setDragStartIdx(localIdx);
+    setDragCurrIdx(localIdx);
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: React.MouseEvent<SVGSVGElement>) => {
+    const localIdx = calcLocalIdx(e);
     if (dragStartIdx !== null && dragCurrIdx !== null) {
       const a = Math.min(dragStartIdx, dragCurrIdx);
       const b = Math.max(dragStartIdx, dragCurrIdx);
       if (b - a >= 5) {
         onRangeChange({ start: start + a, end: start + b });
+      } else if (visibleBars[localIdx]) {
+        onToggleLockDate(fmtDate(visibleBars[localIdx].time_ms));
       }
+    } else if (visibleBars[localIdx]) {
+      onToggleLockDate(fmtDate(visibleBars[localIdx].time_ms));
     }
     setDragStartIdx(null);
     setDragCurrIdx(null);
@@ -215,36 +273,6 @@ function FuturesKlineChart({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold text-teal-300">{symbol} 日盤行情</span>
-          {activeBar && (
-            <>
-              <span className="font-mono text-slate-400">{fmtDate(activeBar.time_ms)}</span>
-              <span>開 {activeBar.open.toFixed(1)}</span>
-              <span>高 {activeBar.high.toFixed(1)}</span>
-              <span>低 {activeBar.low.toFixed(1)}</span>
-              <span className="font-semibold text-slate-100">收 {activeBar.close.toFixed(1)}</span>
-              {activeBar.ah_open ? (
-                <span className="text-violet-300">夜開 {activeBar.ah_open.toFixed(1)}</span>
-              ) : null}
-              {activeEq && (
-                <>
-                  <span className="text-sky-300">
-                    持倉 {activeEq.contracts > 0 ? `+${activeEq.contracts}` : activeEq.contracts} 口
-                  </span>
-                  <span className="text-amber-300">槓桿 {activeEq.float_leverage.toFixed(2)}x</span>
-                  <span className={activeEq.maint_ratio < 1.0 ? "font-bold text-rose-400" : "text-emerald-300"}>
-                    維持率 {activeEq.maint_ratio >= 90 ? "空手" : `${activeEq.maint_ratio.toFixed(2)}x`}
-                  </span>
-                </>
-              )}
-            </>
-          )}
-        </div>
-        <span className="text-[11px] text-slate-500">拖曳圖面可全圖連動放大・標註顯示口數與單筆損益%</span>
-      </div>
-
       {activeMarkers.length > 0 && (
         <div className="flex flex-wrap gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-3 py-1.5 text-xs">
           {activeMarkers.map((m, idx) => (
@@ -259,12 +287,12 @@ function FuturesKlineChart({
       <div className="overflow-hidden rounded-xl border border-white/10 bg-slate-950/70">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="h-[340px] w-full select-none"
+          className="h-[340px] w-full cursor-crosshair select-none"
           onMouseMove={handleMouseMove}
           onMouseDown={handleMouseDown}
           onMouseUp={handleMouseUp}
           onMouseLeave={() => {
-            setHoverIdx(null);
+            onHoverDate(null);
             setDragStartIdx(null);
             setDragCurrIdx(null);
           }}
@@ -272,14 +300,14 @@ function FuturesKlineChart({
           {yTicks.map((v, i) => (
             <g key={i}>
               <line x1={padL} y1={yOf(v)} x2={width - padR} y2={yOf(v)} stroke="#1e293b" strokeDasharray="3 3" />
-              <text x={padL - 6} y={yOf(v) + 4} textAnchor="end" fontSize="10" fill="#64748b">
+              <text x={padL - 8} y={yOf(v) + 4} textAnchor="end" fontSize="10" fill="#94a3b8">
                 {v >= 1000 ? Math.round(v) : v.toFixed(1)}
               </text>
             </g>
           ))}
 
           {xTickIndices.map((idx, i) => (
-            <text key={i} x={xOf(idx)} y={height - 8} textAnchor="middle" fontSize="10" fill="#64748b">
+            <text key={i} x={xOf(idx)} y={height - 8} textAnchor="middle" fontSize="10" fill="#94a3b8">
               {fmtDate(visibleBars[idx].time_ms)}
             </text>
           ))}
@@ -303,7 +331,6 @@ function FuturesKlineChart({
             })
           )}
 
-          {/* Trade markers (show labels cleanly when visible trades <= 65, dots always) */}
           {tradeMarkers.map((mk, idx) => {
             const localIdx = mk.index - start;
             if (localIdx < 0 || localIdx >= visibleBars.length) return null;
@@ -343,7 +370,7 @@ function FuturesKlineChart({
             );
           })}
 
-          {dragStartIdx !== null && dragCurrIdx !== null && (
+          {dragStartIdx !== null && dragCurrIdx !== null && dragCurrIdx !== dragStartIdx && (
             <rect
               x={xOf(Math.min(dragStartIdx, dragCurrIdx))}
               y={padT}
@@ -354,16 +381,16 @@ function FuturesKlineChart({
             />
           )}
 
-          {hoverIdx !== null && (
+          {activeLocalIdx !== null && (
             <line
-              x1={xOf(hoverIdx)}
+              x1={xOf(activeLocalIdx)}
               y1={padT}
-              x2={xOf(hoverIdx)}
+              x2={xOf(activeLocalIdx)}
               y2={height - padB}
-              stroke="#94a3b8"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-              opacity="0.6"
+              stroke={isLocked ? "#f59e0b" : "#94a3b8"}
+              strokeWidth={isLocked ? 1.6 : 1}
+              strokeDasharray={isLocked ? undefined : "3 3"}
+              opacity={isLocked ? 0.9 : 0.65}
             />
           )}
         </svg>
@@ -374,46 +401,41 @@ function FuturesKlineChart({
 
 export function FuturesBacktestPage({
   savedModels,
+  savedStrategies = [],
   mode = "strategy",
   pendingConfig,
   onClearPendingConfig
 }: {
   savedModels: ResonanceSavedModel[];
+  savedStrategies?: ResonanceFuturesStrategy[];
   mode?: "model" | "strategy";
   pendingConfig?: Partial<ResonanceFuturesBacktestRequest> | null;
   onClearPendingConfig?: () => void;
 }) {
   const qc = useQueryClient();
+  const [selectedStrategyId, setSelectedStrategyId] = useState<number>(0);
   const [contractType, setContractType] = useState<ResonanceFuturesContractType>("TMF");
   const [execMode, setExecMode] = useState<ResonanceFuturesExecMode>("after_hours_open");
   const [initialCapital, setInitialCapital] = useState<number>(1000000);
-  const [modelMode, setModelMode] = useState<ResonanceFuturesModelMode>(mode === "model" ? "single" : "quad_futures");
+  const [modelMode, setModelMode] = useState<ResonanceFuturesModelMode>(
+    mode === "model" ? "single" : "quad_futures"
+  );
   const [modelId, setModelId] = useState<number>(23);
   const [modelSourceFilter, setModelSourceFilter] = useState<"futures" | "stock" | "all">("futures");
   const [mrBoost, setMrBoost] = useState<number>(0.25);
   const [useMR3, setUseMR3] = useState<boolean>(false);
+  const [sizing, setSizing] = useState<ResonanceFuturesSizingParams>(
+    mode === "model" ? DEFAULT_MODEL_SIZING : DEFAULT_STRATEGY_SIZING
+  );
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
-  const [sizing, setSizing] = useState<ResonanceFuturesSizingParams>({
-    vol_lookback: 20,
-    target_vol_pct: 55,
-    max_long_lev: 3.0,
-    max_short_lev: 2.0,
-    short_lev_scale: 0.7,
-    pyramid_mult: 8.0,
-    rebal_deadband: 0.15,
-    dn_vol_brake_lb: 10,
-    dn_vol_brake_pct: 40,
-    min_conviction: 0.15,
-    dd_gov_floor_pct: 0,
-    dd_gov_power: 1.5
-  });
-
-  const [startDate, setStartDate] = useState<string>("2017-05-16");
+  const [startDate, setStartDate] = useState<string>("2005-01-01");
   const [endDate, setEndDate] = useState<string>("");
   const [equityScale, setEquityScale] = useState<"pct" | "log">("log");
   const [result, setResult] = useState<ResonanceFuturesBacktestResponse | null>(null);
   const [range, setRange] = useState<ChartRange | null>(null);
+  const [lockedDate, setLockedDate] = useState<string | null>(null);
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
 
   const filteredModels = useMemo(() => {
     const list = savedModels.filter((m) => {
@@ -433,8 +455,33 @@ export function FuturesBacktestPage({
   useEffect(() => {
     if (mode === "model" && modelMode !== "single") {
       setModelMode("single");
+      setSizing(DEFAULT_MODEL_SIZING);
     }
   }, [mode, modelMode]);
+
+  const applyStrategyRecord = (st: ResonanceFuturesStrategy) => {
+    setSelectedStrategyId(st.id);
+    const cfg = st.config;
+    const ct = (cfg.contract_type as ResonanceFuturesContractType) || "TMF";
+    const em: ResonanceFuturesExecMode =
+      ct === "NYF_0050" ? "next_day_open" : ((cfg.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
+    setContractType(ct);
+    setExecMode(em);
+    if (cfg.initial_capital) setInitialCapital(cfg.initial_capital);
+    setModelMode((cfg.model_mode as ResonanceFuturesModelMode) || "quad_futures");
+    if (cfg.model_id) setModelId(cfg.model_id);
+    if (cfg.mr_boost !== undefined) setMrBoost(cfg.mr_boost);
+    if (cfg.use_mr3 !== undefined) setUseMR3(cfg.use_mr3);
+    if (cfg.sizing) setSizing(cfg.sizing);
+    setStartDate(cfg.start_time_ms ? fmtDate(cfg.start_time_ms) : "2005-01-01");
+    setEndDate(cfg.end_time_ms ? fmtDate(cfg.end_time_ms) : "");
+  };
+
+  useEffect(() => {
+    if (mode === "strategy" && !pendingConfig && selectedStrategyId === 0 && savedStrategies.length > 0) {
+      applyStrategyRecord(savedStrategies[0]);
+    }
+  }, [mode, pendingConfig, selectedStrategyId, savedStrategies]);
 
   const saveStrategyMutation = useMutation({
     mutationFn: () => {
@@ -450,7 +497,7 @@ export function FuturesBacktestPage({
       const eMs = endDate ? new Date(`${endDate}T23:59:59Z`).getTime() : undefined;
       return resonanceApi.createFuturesStrategy({
         name: name.trim(),
-        notes: `目標年化波動 ${sizing.target_vol_pct}% / 多上限 ${sizing.max_long_lev}x / 空上限 ${sizing.max_short_lev}x / 加碼 ${sizing.pyramid_mult}`,
+        notes: `目標波動 ${sizing.target_vol_pct}% / 多上限 ${sizing.max_long_lev}x / 空上限 ${sizing.max_short_lev}x / 加碼 ${sizing.pyramid_mult}`,
         tags: `futures,${contractType.toLowerCase()},${modelMode}`,
         asset_target: "futures",
         config: {
@@ -507,6 +554,8 @@ export function FuturesBacktestPage({
     onSuccess: (data) => {
       setResult(data);
       setRange({ start: 0, end: Math.max(0, data.bars.length - 1) });
+      setLockedDate(null);
+      setHoverDate(null);
     }
   });
 
@@ -542,258 +591,6 @@ export function FuturesBacktestPage({
     onClearPendingConfig?.();
   }, [pendingConfig]);
 
-  const applyPreset = (
-    name:
-      | "quad_strict_day"
-      | "quad_agg_night"
-      | "quad_agg_0050"
-      | "tmf_h6_night"
-      | "tmf_tri_night"
-      | "tmf_h6_day_full"
-      | "nyf_0050_h6"
-  ) => {
-    if (name === "quad_strict_day") {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 95,
-        max_long_lev: 4.0,
-        max_short_lev: 2.4,
-        short_lev_scale: 0.75,
-        pyramid_mult: 4.0,
-        rebal_deadband: 0.15,
-        dn_vol_brake_lb: 8,
-        dn_vol_brake_pct: 45,
-        min_conviction: 0.12,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("TMF");
-      setExecMode("next_day_open");
-      setInitialCapital(1000000);
-      setModelMode("quad_futures");
-      setMrBoost(0.25);
-      setUseMR3(false);
-      setSizing(sz);
-      setStartDate("2005-01-01");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "TMF",
-        exec_mode: "next_day_open",
-        initial_capital: 1000000,
-        model_mode: "quad_futures",
-        mr_boost: 0.25,
-        use_mr3: false,
-        sizing: sz,
-        start_time_ms: new Date("2005-01-01T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    } else if (name === "quad_agg_night") {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 120,
-        max_long_lev: 6.0,
-        max_short_lev: 3.5,
-        short_lev_scale: 0.75,
-        pyramid_mult: 12.0,
-        rebal_deadband: 0.15,
-        dn_vol_brake_lb: 8,
-        dn_vol_brake_pct: 65,
-        min_conviction: 0.12,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("TMF");
-      setExecMode("after_hours_open");
-      setInitialCapital(1000000);
-      setModelMode("quad_futures");
-      setMrBoost(0.25);
-      setUseMR3(false);
-      setSizing(sz);
-      setStartDate("2017-05-16");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "TMF",
-        exec_mode: "after_hours_open",
-        initial_capital: 1000000,
-        model_mode: "quad_futures",
-        mr_boost: 0.25,
-        use_mr3: false,
-        sizing: sz,
-        start_time_ms: new Date("2017-05-16T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    } else if (name === "quad_agg_0050") {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 120,
-        max_long_lev: 6.0,
-        max_short_lev: 3.5,
-        short_lev_scale: 0.75,
-        pyramid_mult: 12.0,
-        rebal_deadband: 0.15,
-        dn_vol_brake_lb: 8,
-        dn_vol_brake_pct: 65,
-        min_conviction: 0.12,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("NYF_0050");
-      setExecMode("next_day_open");
-      setInitialCapital(3000000);
-      setModelMode("quad_futures");
-      setMrBoost(0.25);
-      setUseMR3(false);
-      setSizing(sz);
-      setStartDate("2005-01-01");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "NYF_0050",
-        exec_mode: "next_day_open",
-        initial_capital: 3000000,
-        model_mode: "quad_futures",
-        mr_boost: 0.25,
-        use_mr3: false,
-        sizing: sz,
-        start_time_ms: new Date("2005-01-01T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    } else if (name === "tmf_h6_night") {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 55,
-        max_long_lev: 3.0,
-        max_short_lev: 2.0,
-        short_lev_scale: 0.7,
-        pyramid_mult: 8.0,
-        rebal_deadband: 0.15,
-        dn_vol_brake_lb: 10,
-        dn_vol_brake_pct: 40,
-        min_conviction: 0.15,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("TMF");
-      setExecMode("after_hours_open");
-      setInitialCapital(1000000);
-      setModelMode("single");
-      setModelId(21);
-      setSizing(sz);
-      setStartDate("2017-05-16");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "TMF",
-        exec_mode: "after_hours_open",
-        initial_capital: 1000000,
-        model_mode: "single",
-        model_id: 21,
-        sizing: sz,
-        start_time_ms: new Date("2017-05-16T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    } else if (name === "tmf_tri_night") {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 45,
-        max_long_lev: 2.5,
-        max_short_lev: 1.5,
-        short_lev_scale: 0.7,
-        pyramid_mult: 4.0,
-        rebal_deadband: 0.15,
-        dn_vol_brake_lb: 10,
-        dn_vol_brake_pct: 45,
-        min_conviction: 0.15,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("TMF");
-      setExecMode("after_hours_open");
-      setInitialCapital(1000000);
-      setModelMode("tri_engine");
-      setMrBoost(0.35);
-      setUseMR3(false);
-      setSizing(sz);
-      setStartDate("2017-05-16");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "TMF",
-        exec_mode: "after_hours_open",
-        initial_capital: 1000000,
-        model_mode: "tri_engine",
-        mr_boost: 0.35,
-        use_mr3: false,
-        sizing: sz,
-        start_time_ms: new Date("2017-05-16T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    } else if (name === "tmf_h6_day_full") {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 55,
-        max_long_lev: 3.0,
-        max_short_lev: 2.0,
-        short_lev_scale: 0.7,
-        pyramid_mult: 8.0,
-        rebal_deadband: 0.15,
-        dn_vol_brake_lb: 10,
-        dn_vol_brake_pct: 40,
-        min_conviction: 0.15,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("TMF");
-      setExecMode("next_day_open");
-      setInitialCapital(1000000);
-      setModelMode("single");
-      setModelId(21);
-      setSizing(sz);
-      setStartDate("2016-01-01");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "TMF",
-        exec_mode: "next_day_open",
-        initial_capital: 1000000,
-        model_mode: "single",
-        model_id: 21,
-        sizing: sz,
-        start_time_ms: new Date("2016-01-01T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    } else {
-      const sz: ResonanceFuturesSizingParams = {
-        vol_lookback: 20,
-        target_vol_pct: 50,
-        max_long_lev: 2.5,
-        max_short_lev: 1.5,
-        short_lev_scale: 0.7,
-        pyramid_mult: 6.0,
-        rebal_deadband: 0.2,
-        dn_vol_brake_lb: 10,
-        dn_vol_brake_pct: 45,
-        min_conviction: 0.15,
-        dd_gov_floor_pct: 0,
-        dd_gov_power: 1.5
-      };
-      setContractType("NYF_0050");
-      setExecMode("next_day_open");
-      setInitialCapital(3000000);
-      setModelMode("single");
-      setModelId(21);
-      setSizing(sz);
-      setStartDate("2016-01-01");
-      setEndDate("");
-      runMutation.mutate({
-        contract_type: "NYF_0050",
-        exec_mode: "next_day_open",
-        initial_capital: 3000000,
-        model_mode: "single",
-        model_id: 21,
-        sizing: sz,
-        start_time_ms: new Date("2016-01-01T00:00:00Z").getTime(),
-        end_time_ms: undefined
-      });
-    }
-  };
-
   const rangeStartMs = result && range ? result.bars[range.start]?.time_ms : undefined;
   const rangeEndMs = result && range ? result.bars[range.end]?.time_ms : undefined;
 
@@ -810,9 +607,12 @@ export function FuturesBacktestPage({
       .map((pt) => {
         const mult = pt.equity / baseCap;
         return {
+          time_ms: pt.time_ms,
           date: fmtDate(pt.time_ms),
-          equityVal: equityScale === "log" ? Number(Math.max(0.01, mult).toFixed(4)) : Number(((mult - 1) * 100).toFixed(2)),
+          equityVal:
+            equityScale === "log" ? Number(Math.max(0.01, mult).toFixed(4)) : Number(((mult - 1) * 100).toFixed(2)),
           equityTwd: Math.round(pt.equity),
+          mult,
           contracts: pt.contracts,
           floatLev: Number(pt.float_leverage.toFixed(2)),
           maintRatio: pt.maint_ratio >= 20 ? 10 : Number(pt.maint_ratio.toFixed(2)),
@@ -822,6 +622,60 @@ export function FuturesBacktestPage({
       });
   }, [result, rangeStartMs, rangeEndMs, equityScale]);
 
+  const barByDate = useMemo(() => {
+    const m = new Map<string, ResonanceFuturesBar>();
+    if (result) {
+      for (const b of result.bars) m.set(fmtDate(b.time_ms), b);
+    }
+    return m;
+  }, [result]);
+
+  const eqByDate = useMemo(() => {
+    const m = new Map<string, ResonanceFuturesEquityPoint>();
+    if (result) {
+      for (const pt of result.equity) m.set(fmtDate(pt.time_ms), pt);
+    }
+    return m;
+  }, [result]);
+
+  const activeDate = lockedDate ?? hoverDate ?? (result && result.bars.length > 0 ? fmtDate(result.bars[range?.end ?? result.bars.length - 1].time_ms) : null);
+
+  // Snap activeDate to nearest date present in sampled chartSeries so <ReferenceLine> always renders across all Recharts charts
+  const snappedRechartsDate = useMemo(() => {
+    if (!activeDate || chartSeries.length === 0) return undefined;
+    if (chartSeries.some((row) => row.date === activeDate)) return activeDate;
+    const targetMs = new Date(`${activeDate}T00:00:00Z`).getTime();
+    let bestDate = chartSeries[0].date;
+    let bestDiff = Infinity;
+    for (const row of chartSeries) {
+      const diff = Math.abs(row.time_ms - targetMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestDate = row.date;
+      }
+    }
+    return bestDate;
+  }, [activeDate, chartSeries]);
+
+  const activeBar = activeDate ? barByDate.get(activeDate) : undefined;
+  const activeEq = activeDate ? eqByDate.get(activeDate) : undefined;
+
+  const toggleLockDate = (d: string) => {
+    setLockedDate((prev) => (prev === d ? null : d));
+  };
+
+  const handleRechartsClick = (state: { activeLabel?: string | number }) => {
+    if (state?.activeLabel) {
+      toggleLockDate(String(state.activeLabel));
+    }
+  };
+
+  const handleRechartsMouseMove = (state: { activeLabel?: string | number }) => {
+    if (!lockedDate && state?.activeLabel) {
+      setHoverDate(String(state.activeLabel));
+    }
+  };
+
   const yearlyRows = useMemo(() => {
     if (!result?.yearly) return [];
     return Object.entries(result.yearly)
@@ -829,7 +683,30 @@ export function FuturesBacktestPage({
       .sort((a, b) => Number(a.year) - Number(b.year));
   }, [result]);
 
-  const optionBPass = result ? result.summary.margin_call_days === 0 && !result.summary.blown_up && result.summary.min_maint_ratio >= 1.0 : true;
+  const optionBPass = result
+    ? result.summary.margin_call_days === 0 && !result.summary.blown_up && result.summary.min_maint_ratio >= 1.0
+    : true;
+
+  const rangeSliderStartLabel =
+    result && range && result.bars.length > 0
+      ? fmtDate(result.bars[Math.max(0, Math.min(result.bars.length - 1, range.start))].time_ms)
+      : "-";
+  const rangeSliderEndLabel =
+    result && range && result.bars.length > 0
+      ? fmtDate(result.bars[Math.max(0, Math.min(result.bars.length - 1, range.end))].time_ms)
+      : "-";
+
+  const renderRangeSlider = () =>
+    range && result && result.bars.length > 1 ? (
+      <ChartRangeSlider
+        total={result.bars.length}
+        range={range}
+        startLabel={rangeSliderStartLabel}
+        endLabel={rangeSliderEndLabel}
+        onChange={setRange}
+        onReset={() => setRange({ start: 0, end: result.bars.length - 1 })}
+      />
+    ) : null;
 
   return (
     <div className="space-y-4">
@@ -840,11 +717,11 @@ export function FuturesBacktestPage({
               <CardTitle className="flex items-center gap-2">
                 <Flame className="h-4 w-4 text-amber-400" />
                 {mode === "model"
-                  ? "期貨單模型回測（離散整數口數・浮動槓桿）"
-                  : "期貨策略回測（多引擎合成・離散口數・日夜盤分離）"}
+                  ? "期貨模型回測（離散整數口數・浮動槓桿）"
+                  : "期貨策略回測（離散整數口數・日夜盤嚴格分離）"}
               </CardTitle>
               <p className="mt-1 text-xs text-slate-400">
-                嚴格日線（1d）收盤訊號、真實整數口數加減碼、期交所稅費滑價與換月價差扣算，並逐日以盤中極值檢核 Option B 零追繳防線（維持率永不低於 1.0x）。
+                回測頁僅調整契約規格、執行時點、保證金本金與測試區間；模型與策略參數維持唯讀鎖定。點擊任一張圖即可鎖定該日期並全圖同步檢視。
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -865,7 +742,7 @@ export function FuturesBacktestPage({
           </div>
         </CardHeader>
 
-        <div className="space-y-4 px-5 pb-5">
+        <div className="space-y-3 px-5 pb-5">
           {saveNotice && (
             <div className="flex items-center justify-between rounded-lg border border-teal-500/40 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
               <span>{saveNotice}</span>
@@ -874,50 +751,74 @@ export function FuturesBacktestPage({
               </button>
             </div>
           )}
-          {/* 快速範例列（僅策略回測顯示） */}
-          {mode === "strategy" && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs">
-            <span className="font-semibold text-amber-300">一鍵套用驗證組合：</span>
-            <button
-              type="button"
-              onClick={() => applyPreset("quad_strict_day")}
-              className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/25"
-            >
-              四引擎期貨・穩健檔 (上限 4x・2005~今)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("quad_agg_night")}
-              className="rounded-lg border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 font-medium text-rose-200 hover:bg-rose-500/25"
-            >
-              四引擎期貨・積極檔 (上限 6x・夜盤 15:00)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("quad_agg_0050")}
-              className="rounded-lg border border-violet-400/50 bg-violet-500/15 px-2.5 py-1 font-medium text-violet-200 hover:bg-violet-500/25"
-            >
-              四引擎期貨・0050股期 (上限 6x・2005~今)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("tmf_h6_night")}
-              className="rounded-lg border border-amber-400/30 bg-slate-900/80 px-2.5 py-1 text-amber-200 hover:bg-amber-500/20"
-            >
-              微台 TMF・H6-Pro (股票模型跨界・夜盤)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("tmf_tri_night")}
-              className="rounded-lg border border-teal-400/30 bg-slate-900/80 px-2.5 py-1 text-teal-200 hover:bg-teal-500/20"
-            >
-              微台 TMF・三引擎融合 (股票模型跨界・夜盤)
-            </button>
-          </div>
-          )}
 
-          {/* 第一排：契約、執行時點、初始本金、訊號來源 */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
+          {/* 第一排：選擇目標（策略 / 模型）＋ 契約環境控制（無可編輯策略參數） */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+            {mode === "strategy" ? (
+              <div>
+                <label className={labelClass}>選擇已保存期貨策略</label>
+                <select
+                  className={inputClass}
+                  value={selectedStrategyId || ""}
+                  onChange={(e) => {
+                    const id = Number(e.target.value);
+                    const found = savedStrategies.find((s) => s.id === id);
+                    if (found) applyStrategyRecord(found);
+                  }}
+                >
+                  {savedStrategies.length === 0 ? (
+                    <option value="">（尚無已保存期貨策略，採用預設四引擎規格）</option>
+                  ) : (
+                    savedStrategies.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        #{st.id} {st.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-400">選擇訊號模型</label>
+                  <div className="inline-flex gap-1 text-[10px]">
+                    {(
+                      [
+                        { key: "futures", label: "期貨" },
+                        { key: "stock", label: "股票" },
+                        { key: "all", label: "全部" }
+                      ] as const
+                    ).map((o) => (
+                      <button
+                        key={o.key}
+                        type="button"
+                        onClick={() => setModelSourceFilter(o.key)}
+                        className={`rounded px-1.5 py-0.5 ${
+                          modelSourceFilter === o.key
+                            ? "bg-amber-500/25 text-amber-200"
+                            : "bg-slate-900 text-slate-500 hover:text-slate-300"
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <select
+                  className={inputClass}
+                  value={modelId}
+                  onChange={(e) => setModelId(Number(e.target.value))}
+                >
+                  {filteredModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      [{(m.asset_target || "stock") === "futures" ? "期貨" : "股票"}] #{m.id}{" "}
+                      {formatModelSelectLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
               <label className={labelClass}>期貨契約規格（真實離散口數）</label>
               <select
@@ -963,164 +864,24 @@ export function FuturesBacktestPage({
                 onChange={(e) => setInitialCapital(Math.max(100000, Number(e.target.value) || 1000000))}
               />
             </div>
-
-            {mode === "strategy" && (
-            <div>
-              <label className={labelClass}>訊號引擎模式</label>
-              <select
-                className={inputClass}
-                value={modelMode}
-                onChange={(e) => setModelMode(e.target.value as ResonanceFuturesModelMode)}
-              >
-                <option value="quad_futures">四引擎期貨專用共鳴 (F1+F2+F3+F4+MR2・&lt;2005訓)</option>
-                <option value="tri_engine">三引擎正交融合 (U1+H6P+W6+B2+MR)</option>
-                <option value="single">單一保存模型</option>
-              </select>
-            </div>
-            )}
-
-            {modelMode === "single" ? (
-              <div className={mode === "model" ? "lg:col-span-2" : ""}>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-slate-400">選擇訊號模型</label>
-                  <div className="inline-flex gap-1 text-[10px]">
-                    {(
-                      [
-                        { key: "futures", label: "期貨" },
-                        { key: "stock", label: "股票" },
-                        { key: "all", label: "全部" }
-                      ] as const
-                    ).map((o) => (
-                      <button
-                        key={o.key}
-                        type="button"
-                        onClick={() => setModelSourceFilter(o.key)}
-                        className={`rounded px-1.5 py-0.5 ${
-                          modelSourceFilter === o.key
-                            ? "bg-amber-500/25 text-amber-200"
-                            : "bg-slate-900 text-slate-500 hover:text-slate-300"
-                        }`}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <select
-                  className={inputClass}
-                  value={modelId}
-                  onChange={(e) => setModelId(Number(e.target.value))}
-                >
-                  {filteredModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      [{(m.asset_target || "stock") === "futures" ? "期貨" : "股票"}] #{m.id} {formatModelSelectLabel(m)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div>
-                <label className={labelClass}>均值回歸加碼權重 (MR2 / MR3)</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step={0.05}
-                    min={0}
-                    max={1}
-                    className={inputClass}
-                    value={mrBoost}
-                    onChange={(e) => setMrBoost(Math.max(0, Math.min(1, Number(e.target.value) || 0)))}
-                  />
-                  <label className="flex shrink-0 items-center gap-1 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={useMR3}
-                      onChange={(e) => setUseMR3(e.target.checked)}
-                    />
-                    MR3
-                  </label>
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* 第二排：浮動槓桿與風控參數 */}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-            <div>
-              <label className={labelClass}>目標年化波動率 (%)</label>
-              <input
-                type="number"
-                step={5}
-                min={15}
-                max={150}
-                className={inputClass}
-                value={sizing.target_vol_pct}
-                onChange={(e) => setSizing((s) => ({ ...s, target_vol_pct: Number(e.target.value) || 45 }))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>做多最大浮動槓桿 (x)</label>
-              <input
-                type="number"
-                step={0.25}
-                min={0.5}
-                max={8}
-                className={inputClass}
-                value={sizing.max_long_lev}
-                onChange={(e) => setSizing((s) => ({ ...s, max_long_lev: Number(e.target.value) || 2.5 }))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>做空最大浮動槓桿 (x)</label>
-              <input
-                type="number"
-                step={0.25}
-                min={0}
-                max={5}
-                className={inputClass}
-                value={sizing.max_short_lev}
-                onChange={(e) => setSizing((s) => ({ ...s, max_short_lev: Number(e.target.value) || 0 }))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>浮盈加碼係數</label>
-              <input
-                type="number"
-                step={1}
-                min={0}
-                max={15}
-                className={inputClass}
-                value={sizing.pyramid_mult}
-                onChange={(e) => setSizing((s) => ({ ...s, pyramid_mult: Number(e.target.value) || 0 }))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>下行波快煞車門檻 (%)</label>
-              <input
-                type="number"
-                step={5}
-                min={0}
-                max={100}
-                className={inputClass}
-                value={sizing.dn_vol_brake_pct}
-                onChange={(e) => setSizing((s) => ({ ...s, dn_vol_brake_pct: Number(e.target.value) || 0 }))}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>調倉緩衝帶 (Deadband)</label>
-              <input
-                type="number"
-                step={0.05}
-                min={0.05}
-                max={0.5}
-                className={inputClass}
-                value={sizing.rebal_deadband}
-                onChange={(e) => setSizing((s) => ({ ...s, rebal_deadband: Number(e.target.value) || 0.15 }))}
-              />
-            </div>
+          {/* 唯讀鎖定參數摘要列（杜絕在回測頁手動調整內部模型／風控參數） */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-slate-900/60 px-3.5 py-2 text-xs text-slate-300">
+            <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+              <Lock className="h-3.5 w-3.5" />
+              {mode === "strategy" ? "鎖定策略參數（唯讀）" : "標準模型回測規格（唯讀）"}
+            </span>
+            <span>引擎：{modelModeLabel(modelMode, mrBoost, useMR3)}</span>
+            <span>目標年化波動：{sizing.target_vol_pct}%</span>
+            <span>做多上限：{sizing.max_long_lev}x</span>
+            <span>做空上限：{sizing.max_short_lev}x</span>
+            <span>浮盈加碼：{sizing.pyramid_mult}</span>
+            <span>下行煞車：{sizing.dn_vol_brake_pct}%</span>
+            <span>調倉緩衝：{sizing.rebal_deadband}</span>
           </div>
 
-          {/* 第三排：回測日期區間 */}
+          {/* 回測日期區間列 */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-slate-400">回測區間：</span>
@@ -1225,97 +986,169 @@ export function FuturesBacktestPage({
                   <span>
                     警告：盤中觸發追繳！最低維持率{" "}
                     <strong className="font-mono">{result.summary.min_maint_ratio.toFixed(2)}x</strong>（追繳{" "}
-                    {result.summary.margin_call_days} 天{result.summary.blown_up ? "・已觸及爆倉！" : ""}），請調降目標波動率或槓桿上限。
+                    {result.summary.margin_call_days} 天{result.summary.blown_up ? "・已觸及爆倉！" : ""}）
                   </span>
                 </>
               )}
             </div>
             <div className="font-mono text-[11px] opacity-85">
               {result.spec.symbol} ({result.spec.multiplier.toLocaleString()} 元/點)｜
-              {result.spec.exec_mode === "after_hours_open" ? "收盤訊號 → 當日夜盤 15:00 開盤執行" : "收盤訊號 → 隔日日盤 08:45 開盤執行"}
+              {result.spec.exec_mode === "after_hours_open"
+                ? "收盤訊號 → 當日夜盤 15:00 開盤執行"
+                : "收盤訊號 → 隔日日盤 08:45 開盤執行"}
             </div>
           </div>
 
-          {/* 六張核心 KPI 卡 */}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-              <div className="text-[11px] text-slate-400">年化報酬 / Calmar</div>
-              <div className="mt-1 font-mono text-xl font-bold text-teal-300">
-                {fmtPct(result.summary.annualized_return_pct)}
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                Calmar {result.summary.calmar_ratio.toFixed(2)}・總報 {fmtPct(result.summary.total_return_pct)}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-              <div className="text-[11px] text-slate-400">最大回撤 / 水下期</div>
-              <div className="mt-1 font-mono text-xl font-bold text-rose-400">
-                {fmtPct(result.summary.max_drawdown_pct)}
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                最長水下 {result.summary.max_underwater_months.toFixed(1)} 月
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-              <div className="text-[11px] text-slate-400">期末淨值 (TWD)</div>
-              <div className="mt-1 font-mono text-lg font-bold text-slate-100">
-                {fmtTWD(result.summary.final_equity)}
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                初始 {fmtTWD(result.summary.initial_capital)}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-              <div className="text-[11px] text-slate-400">均 / 峰浮動槓桿</div>
-              <div className="mt-1 font-mono text-xl font-bold text-amber-300">
-                {result.summary.avg_float_lev.toFixed(2)}x
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                峰值 {result.summary.peak_float_lev.toFixed(2)}x
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-              <div className="text-[11px] text-slate-400">盤中最低維持率</div>
+          {/* 6 張統一風格 KPI 卡（與多指標股票／策略區一致） */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Card className="p-3">
+              <div className="text-xs text-slate-400">策略總報酬</div>
               <div
-                className={`mt-1 font-mono text-xl font-bold ${
-                  optionBPass ? "text-emerald-300" : "text-rose-400"
+                className={`mt-1 text-lg font-bold ${
+                  result.summary.total_return_pct >= 0 ? "text-emerald-300" : "text-rose-300"
                 }`}
               >
+                {fmtPct(result.summary.total_return_pct)}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                年化 <span className="font-mono text-slate-200">{fmtPct(result.summary.annualized_return_pct)}</span> ・ Cal{" "}
+                {result.summary.calmar_ratio.toFixed(2)}
+              </div>
+            </Card>
+
+            <Card className="p-3">
+              <div className="text-xs text-slate-400">期末淨值 (TWD)</div>
+              <div className="mt-1 text-lg font-bold text-slate-100">{fmtTWD(result.summary.final_equity)}</div>
+              <div className="text-[11px] text-slate-400">初始 {fmtTWD(result.summary.initial_capital)}</div>
+            </Card>
+
+            <Card className="p-3">
+              <div className="text-xs text-slate-400">最大回撤 / 水下期</div>
+              <div className="mt-1 text-lg font-bold text-rose-300">
+                {fmtPct(result.summary.max_drawdown_pct, false)}
+              </div>
+              <div className="text-[11px] text-amber-300">
+                最長水下 {result.summary.max_underwater_months.toFixed(1)} 月
+              </div>
+            </Card>
+
+            <Card className="p-3">
+              <div className="text-xs text-slate-400">均 / 峰浮動槓桿</div>
+              <div className="mt-1 text-lg font-bold text-amber-300">{result.summary.avg_float_lev.toFixed(2)}x</div>
+              <div className="text-[11px] text-slate-400">峰值 {result.summary.peak_float_lev.toFixed(2)}x</div>
+            </Card>
+
+            <Card className="p-3">
+              <div className="text-xs text-slate-400">盤中最低維持率</div>
+              <div className={`mt-1 text-lg font-bold ${optionBPass ? "text-emerald-300" : "text-rose-400"}`}>
                 {result.summary.min_maint_ratio.toFixed(2)}x
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
+              <div className="text-[11px] text-slate-400">
                 追繳 {result.summary.margin_call_days} 天（門檻 1.00x）
               </div>
-            </div>
+            </Card>
 
-            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3.5">
-              <div className="text-[11px] text-slate-400">交易與摩擦成本</div>
-              <div className="mt-1 font-mono text-lg font-bold text-sky-300">
-                {result.summary.trade_count} 筆・勝 {result.summary.win_rate_pct.toFixed(1)}%
+            <Card className="p-3">
+              <div className="text-xs text-slate-400">勝率 / 交易成本</div>
+              <div className="mt-1 text-lg font-bold text-sky-300">
+                {result.summary.win_rate_pct.toFixed(1)}% / {result.summary.trade_count} 筆
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
+              <div className="text-[11px] text-slate-400">
                 稅費 {fmtTWD(result.summary.total_cost_paid)}・換月 {result.summary.roll_count} 次
               </div>
+            </Card>
+          </div>
+
+          {/* 選定日期全圖同步資訊列（點擊任一張圖即鎖定該日） */}
+          <div
+            className={`sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2 text-xs backdrop-blur-md ${
+              lockedDate
+                ? "border-amber-400/50 bg-slate-900/95 text-slate-100 shadow-lg"
+                : "border-white/10 bg-slate-950/85 text-slate-300"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-3 font-mono">
+              <span className={`inline-flex items-center gap-1 font-sans font-semibold ${lockedDate ? "text-amber-300" : "text-teal-300"}`}>
+                {lockedDate ? <Lock className="h-3.5 w-3.5" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                {lockedDate ? `已鎖定 ${activeDate}` : `日期 ${activeDate ?? "-"}`}
+              </span>
+              {activeBar && (
+                <>
+                  <span>開 {activeBar.open.toFixed(1)}</span>
+                  <span>高 {activeBar.high.toFixed(1)}</span>
+                  <span>低 {activeBar.low.toFixed(1)}</span>
+                  <span className="font-semibold text-white">收 {activeBar.close.toFixed(1)}</span>
+                  {activeBar.ah_open ? <span className="text-violet-300">夜開 {activeBar.ah_open.toFixed(1)}</span> : null}
+                </>
+              )}
+              {activeEq && (
+                <>
+                  <span className="text-teal-300">
+                    淨值 {fmtTWD(activeEq.equity)} ({(activeEq.equity / (result.summary.initial_capital || 1)).toFixed(2)}x)
+                  </span>
+                  <span className="text-sky-300">
+                    持倉 {activeEq.contracts > 0 ? `+${activeEq.contracts}` : activeEq.contracts} 口
+                  </span>
+                  <span className="text-amber-300">槓桿 {activeEq.float_leverage.toFixed(2)}x</span>
+                  <span className={activeEq.maint_ratio < 1.0 ? "font-bold text-rose-400" : "text-emerald-300"}>
+                    維持率 {activeEq.maint_ratio >= 90 ? "空手" : `${activeEq.maint_ratio.toFixed(2)}x`}
+                  </span>
+                  <span className="text-rose-300">回撤 {activeEq.drawdown_pct.toFixed(2)}%</span>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <span>點擊任一圖表可鎖定／解鎖該日全圖對照</span>
+              {lockedDate && (
+                <button
+                  type="button"
+                  onClick={() => setLockedDate(null)}
+                  className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-amber-200 hover:bg-amber-500/25"
+                >
+                  <Unlock className="h-3 w-3" /> 取消鎖定
+                </button>
+              )}
             </div>
           </div>
 
-          {/* 全圖連動縮放滑桿 + K 線與進出標註圖 */}
+          {/* 圖 1：K 線行情與離散口數進出標註 */}
           <Card>
-            <CardHeader>
+            <CardHeader className="mb-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle>全區連動行情、離散口數進出標註與浮動槓桿分析</CardTitle>
-                <div className="flex items-center gap-1.5 text-xs">
+                <CardTitle className="text-sm">{result.spec.symbol} 行情與離散口數買賣標註（拖曳可局部放大・點擊鎖定日期）</CardTitle>
+                <span className="text-[11px] text-slate-400">▲/▼ 口數進場・● 單筆淨值報酬 %</span>
+              </div>
+            </CardHeader>
+            <div className="space-y-3 px-5 pb-5">
+              <FuturesKlineChart
+                bars={result.bars}
+                trades={result.trades}
+                range={range}
+                activeDate={activeDate}
+                isLocked={Boolean(lockedDate)}
+                onRangeChange={setRange}
+                onHoverDate={(d) => {
+                  if (!lockedDate) setHoverDate(d);
+                }}
+                onToggleLockDate={toggleLockDate}
+              />
+              {renderRangeSlider()}
+            </div>
+          </Card>
+
+          {/* 圖 2：帳戶權益曲線 */}
+          <Card>
+            <CardHeader className="mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-sm">
+                  帳戶權益曲線（{equityScale === "log" ? "對數倍數 1.0x 起" : "累積報酬 %"}・全圖像素對齊）
+                </CardTitle>
+                <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setEquityScale("pct")}
-                    className={`rounded px-2.5 py-1 ${
-                      equityScale === "pct"
-                        ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/40"
-                        : "bg-slate-900 text-slate-400"
+                    className={`rounded-md px-2.5 py-0.5 ${
+                      equityScale === "pct" ? "bg-teal-500/25 text-teal-200 font-medium" : "text-slate-400"
                     }`}
                   >
                     線性報酬 %
@@ -1323,153 +1156,226 @@ export function FuturesBacktestPage({
                   <button
                     type="button"
                     onClick={() => setEquityScale("log")}
-                    className={`rounded px-2.5 py-1 ${
-                      equityScale === "log"
-                        ? "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/40"
-                        : "bg-slate-900 text-slate-400"
+                    className={`rounded-md px-2.5 py-0.5 ${
+                      equityScale === "log" ? "bg-teal-500/25 text-teal-200 font-medium" : "text-slate-400"
                     }`}
                   >
-                    對數淨值 Log
+                    對數 Log
                   </button>
                 </div>
               </div>
             </CardHeader>
-
-            <div className="space-y-5 px-5 pb-5">
-              {range && result.bars.length > 0 && (
-                <ChartRangeSlider
-                  total={result.bars.length}
-                  range={range}
-                  startLabel={fmtDate(result.bars[Math.max(0, Math.min(result.bars.length - 1, range.start))].time_ms)}
-                  endLabel={fmtDate(result.bars[Math.max(0, Math.min(result.bars.length - 1, range.end))].time_ms)}
-                  onChange={setRange}
-                  onReset={() => setRange({ start: 0, end: result.bars.length - 1 })}
-                />
-              )}
-
-              <FuturesKlineChart
-                bars={result.bars}
-                equity={result.equity}
-                trades={result.trades}
-                symbol={result.spec.symbol}
-                range={range}
-                onRangeChange={setRange}
-              />
-
-              {/* 權益曲線 */}
-              <div>
-                <div className="mb-1 text-xs font-medium text-slate-400">
-                  帳戶權益曲線（{equityScale === "log" ? "對數倍數 1.0x 起" : "累積報酬 %"}・全圖連動）
-                </div>
-                <div className="h-[220px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartSeries} syncId="futures-bt">
-                      <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                      <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
-                      <YAxis
-                        scale={equityScale === "log" ? "log" : "auto"}
-                        domain={equityScale === "log" ? ["auto", "auto"] : ["auto", "auto"]}
-                        tick={{ fill: "#64748b", fontSize: 10 }}
-                        tickFormatter={(v: number) => (equityScale === "log" ? `${v.toFixed(1)}x` : `${v.toFixed(0)}%`)}
-                        width={58}
+            <div className="space-y-3 px-5 pb-5">
+              <div className="h-[240px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={chartSeries}
+                    syncId="futures-bt"
+                    margin={{ top: 10, right: 56, left: 0, bottom: 0 }}
+                    onClick={handleRechartsClick}
+                    onMouseMove={handleRechartsMouseMove}
+                    onMouseLeave={() => {
+                      if (!lockedDate) setHoverDate(null);
+                    }}
+                  >
+                    <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
+                    <YAxis
+                      scale={equityScale === "log" ? "log" : "auto"}
+                      domain={["auto", "auto"]}
+                      tick={{ fill: "#64748b", fontSize: 10 }}
+                      tickFormatter={(v: number) => (equityScale === "log" ? `${v.toFixed(1)}x` : `${v.toFixed(0)}%`)}
+                      width={68}
+                    />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
+                      formatter={(_val: unknown, _name: unknown, item: { payload?: { equityTwd?: number; equityVal?: number } }) => [
+                        `${fmtTWD(item?.payload?.equityTwd ?? 0)} (${
+                          equityScale === "log"
+                            ? `${(item?.payload?.equityVal ?? 1).toFixed(2)}x`
+                            : `${(item?.payload?.equityVal ?? 0).toFixed(1)}%`
+                        })`,
+                        "帳戶淨值"
+                      ]}
+                    />
+                    {snappedRechartsDate && (
+                      <ReferenceLine
+                        x={snappedRechartsDate}
+                        stroke={lockedDate ? "#f59e0b" : "#94a3b8"}
+                        strokeDasharray={lockedDate ? undefined : "3 3"}
+                        strokeWidth={lockedDate ? 1.5 : 1}
                       />
-                      <Tooltip
-                        contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
-                        formatter={(_val: unknown, _name: unknown, item: { payload?: { equityTwd?: number; equityVal?: number } }) => [
-                          `${fmtTWD(item?.payload?.equityTwd ?? 0)} (${equityScale === "log" ? `${(item?.payload?.equityVal ?? 1).toFixed(2)}x` : `${(item?.payload?.equityVal ?? 0).toFixed(1)}%`})`,
-                          "帳戶淨值"
-                        ]}
-                      />
-                      <Line type="monotone" dataKey="equityVal" stroke="#2dd4bf" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                    )}
+                    <Line type="monotone" dataKey="equityVal" stroke="#2dd4bf" strokeWidth={2} dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
+              {renderRangeSlider()}
+            </div>
+          </Card>
 
-              {/* 每日真實離散口數與浮動槓桿雙軸圖 */}
-              <div>
-                <div className="mb-1 text-xs font-medium text-slate-400">
-                  每日實際持倉口數（有號整數口，左軸）與浮動槓桿倍率（右軸）
-                </div>
-                <div className="h-[200px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={chartSeries} syncId="futures-bt">
-                      <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                      <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
-                      <YAxis yAxisId="left" tick={{ fill: "#38bdf8", fontSize: 10 }} width={46} />
-                      <YAxis
-                        yAxisId="right"
-                        orientation="right"
-                        tick={{ fill: "#f59e0b", fontSize: 10 }}
-                        tickFormatter={(v: number) => `${v.toFixed(1)}x`}
-                        width={42}
+          {/* 圖 3：每日實際持倉口數與浮動槓桿雙軸圖（改用 AreaChart + scale="point" 以確保與其餘圖表 100% X 軸對齊） */}
+          <Card>
+            <CardHeader className="mb-2">
+              <CardTitle className="text-sm">每日實際持倉口數（左軸，有號整數口）與浮動槓桿倍率（右軸）</CardTitle>
+            </CardHeader>
+            <div className="space-y-3 px-5 pb-5">
+              <div className="h-[210px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={chartSeries}
+                    syncId="futures-bt"
+                    margin={{ top: 10, right: 0, left: 0, bottom: 0 }}
+                    onClick={handleRechartsClick}
+                    onMouseMove={handleRechartsMouseMove}
+                    onMouseLeave={() => {
+                      if (!lockedDate) setHoverDate(null);
+                    }}
+                  >
+                    <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
+                    <YAxis yAxisId="left" tick={{ fill: "#38bdf8", fontSize: 10 }} width={68} />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      tick={{ fill: "#f59e0b", fontSize: 10 }}
+                      tickFormatter={(v: number) => `${v.toFixed(1)}x`}
+                      width={56}
+                    />
+                    <Tooltip contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }} />
+                    <ReferenceLine yAxisId="left" y={0} stroke="#475569" />
+                    {snappedRechartsDate && (
+                      <ReferenceLine
+                        yAxisId="left"
+                        x={snappedRechartsDate}
+                        stroke={lockedDate ? "#f59e0b" : "#94a3b8"}
+                        strokeDasharray={lockedDate ? undefined : "3 3"}
+                        strokeWidth={lockedDate ? 1.5 : 1}
                       />
-                      <Tooltip
-                        contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
-                      />
-                      <ReferenceLine yAxisId="left" y={0} stroke="#475569" />
-                      <Bar yAxisId="left" dataKey="contracts" name="持倉口數" fill="#38bdf8" opacity={0.65} />
-                      <Line
-                        yAxisId="right"
-                        type="stepAfter"
-                        dataKey="floatLev"
-                        name="浮動槓桿 (x)"
-                        stroke="#f59e0b"
-                        strokeWidth={1.6}
-                        dot={false}
-                      />
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
+                    )}
+                    <Area
+                      yAxisId="left"
+                      type="stepAfter"
+                      dataKey="contracts"
+                      name="持倉口數"
+                      stroke="#38bdf8"
+                      fill="#38bdf8"
+                      fillOpacity={0.28}
+                      strokeWidth={1.2}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="stepAfter"
+                      dataKey="floatLev"
+                      name="浮動槓桿 (x)"
+                      stroke="#f59e0b"
+                      strokeWidth={1.6}
+                      dot={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
               </div>
+              {renderRangeSlider()}
+            </div>
+          </Card>
 
-              {/* 盤中最低維持率（含 1.0x 追繳警戒線）與水下回撤 */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <div>
-                  <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-400">
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                    盤中最低維持率（紅線 1.0x = 追繳門檻，上限截斷 10x 顯示）
-                  </div>
-                  <div className="h-[180px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={chartSeries} syncId="futures-bt">
-                        <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                        <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
-                        <YAxis domain={[0, 10]} tick={{ fill: "#64748b", fontSize: 10 }} tickFormatter={(v: number) => `${v}x`} width={38} />
-                        <Tooltip
-                          contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
-                          formatter={(_v: unknown, _n: unknown, item: { payload?: { rawMaint?: number } }) => [
-                            (item?.payload?.rawMaint ?? 99) >= 90
-                              ? "空手 (無保證金佔用)"
-                              : `${(item?.payload?.rawMaint ?? 0).toFixed(2)}x`,
-                            "盤中最低維持率"
-                          ]}
-                        />
-                        <ReferenceLine y={1.0} stroke="#f43f5e" strokeDasharray="4 2" strokeWidth={1.5} />
-                        <Line type="monotone" dataKey="maintRatio" stroke="#34d399" strokeWidth={1.5} dot={false} />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1 text-xs font-medium text-slate-400">水下回撤曲線 (%)</div>
-                  <div className="h-[180px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={chartSeries} syncId="futures-bt">
-                        <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
-                        <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
-                        <YAxis tick={{ fill: "#64748b", fontSize: 10 }} tickFormatter={(v: number) => `${v}%`} width={44} />
-                        <Tooltip
-                          contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
-                          formatter={(v: number) => [`${v.toFixed(2)}%`, "回撤"]}
-                        />
-                        <Area type="monotone" dataKey="drawdown" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.22} />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
+          {/* 圖 4：盤中最低維持率（獨立全寬） */}
+          <Card>
+            <CardHeader className="mb-2">
+              <CardTitle className="flex items-center gap-1.5 text-sm">
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                盤中最低維持率（紅線 1.0x = Option B 追繳門檻，上限截斷 10x 顯示）
+              </CardTitle>
+            </CardHeader>
+            <div className="space-y-3 px-5 pb-5">
+              <div className="h-[190px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={chartSeries}
+                    syncId="futures-bt"
+                    margin={{ top: 10, right: 56, left: 0, bottom: 0 }}
+                    onClick={handleRechartsClick}
+                    onMouseMove={handleRechartsMouseMove}
+                    onMouseLeave={() => {
+                      if (!lockedDate) setHoverDate(null);
+                    }}
+                  >
+                    <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
+                    <YAxis
+                      domain={[0, 10]}
+                      tick={{ fill: "#64748b", fontSize: 10 }}
+                      tickFormatter={(v: number) => `${v}x`}
+                      width={68}
+                    />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
+                      formatter={(_v: unknown, _n: unknown, item: { payload?: { rawMaint?: number } }) => [
+                        (item?.payload?.rawMaint ?? 99) >= 90
+                          ? "空手 (無保證金佔用)"
+                          : `${(item?.payload?.rawMaint ?? 0).toFixed(2)}x`,
+                        "盤中最低維持率"
+                      ]}
+                    />
+                    <ReferenceLine y={1.0} stroke="#f43f5e" strokeDasharray="4 2" strokeWidth={1.5} />
+                    {snappedRechartsDate && (
+                      <ReferenceLine
+                        x={snappedRechartsDate}
+                        stroke={lockedDate ? "#f59e0b" : "#94a3b8"}
+                        strokeDasharray={lockedDate ? undefined : "3 3"}
+                        strokeWidth={lockedDate ? 1.5 : 1}
+                      />
+                    )}
+                    <Line type="monotone" dataKey="maintRatio" stroke="#34d399" strokeWidth={1.5} dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
+              {renderRangeSlider()}
+            </div>
+          </Card>
+
+          {/* 圖 5：水下回撤曲線（獨立全寬） */}
+          <Card>
+            <CardHeader className="mb-2">
+              <CardTitle className="text-sm">水下回撤曲線 (%)・與上方全圖像素對齊</CardTitle>
+            </CardHeader>
+            <div className="space-y-3 px-5 pb-5">
+              <div className="h-[190px] w-full rounded-xl border border-white/10 bg-slate-950/60 p-2">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart
+                    data={chartSeries}
+                    syncId="futures-bt"
+                    margin={{ top: 10, right: 56, left: 0, bottom: 0 }}
+                    onClick={handleRechartsClick}
+                    onMouseMove={handleRechartsMouseMove}
+                    onMouseLeave={() => {
+                      if (!lockedDate) setHoverDate(null);
+                    }}
+                  >
+                    <CartesianGrid stroke="#1e293b" strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tick={{ fill: "#64748b", fontSize: 10 }} minTickGap={40} />
+                    <YAxis
+                      tick={{ fill: "#64748b", fontSize: 10 }}
+                      tickFormatter={(v: number) => `${v}%`}
+                      width={68}
+                    />
+                    <Tooltip
+                      contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
+                      formatter={(v: number) => [`${v.toFixed(2)}%`, "回撤"]}
+                    />
+                    {snappedRechartsDate && (
+                      <ReferenceLine
+                        x={snappedRechartsDate}
+                        stroke={lockedDate ? "#f59e0b" : "#94a3b8"}
+                        strokeDasharray={lockedDate ? undefined : "3 3"}
+                        strokeWidth={lockedDate ? 1.5 : 1}
+                      />
+                    )}
+                    <Area type="monotone" dataKey="drawdown" stroke="#f43f5e" fill="#f43f5e" fillOpacity={0.22} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+              {renderRangeSlider()}
             </div>
           </Card>
 

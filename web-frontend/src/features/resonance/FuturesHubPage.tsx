@@ -111,10 +111,10 @@ export function FuturesHubPage() {
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
             <Flame className="h-5 w-5 text-amber-400" />
-            期貨浮動槓桿系統（台指期 / 0050 股期）
+            多指標共鳴波段（期貨）
           </h1>
           <p className="text-xs text-slate-400">
-            獨立期貨研究工作區：日線（1d）訊號、真實離散整數口數、日／夜盤嚴格分離與 Option B 盤中零追繳防線。支援跨界篩選並引用股票區模型。
+            採用相同多指標共鳴波段架構，針對台指期／0050 股期以日線（1d）、真實離散整數口數、日／夜盤分離與 Option B 盤中零追繳口徑進行研究與回測。
           </p>
         </div>
       </div>
@@ -309,6 +309,7 @@ export function FuturesHubPage() {
       {activeTab === "model_backtest" && (
         <FuturesBacktestPage
           savedModels={allModels}
+          savedStrategies={allFuturesStrategies}
           mode="model"
           pendingConfig={pendingConfig}
           onClearPendingConfig={() => setPendingConfig(null)}
@@ -444,6 +445,7 @@ export function FuturesHubPage() {
       {activeTab === "strategy_backtest" && (
         <FuturesBacktestPage
           savedModels={allModels}
+          savedStrategies={allFuturesStrategies}
           mode="strategy"
           pendingConfig={pendingConfig}
           onClearPendingConfig={() => setPendingConfig(null)}

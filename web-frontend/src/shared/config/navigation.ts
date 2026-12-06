@@ -43,8 +43,8 @@ export const navItems: NavItem[] = [
 
   // 1. 獨立研究工具（各自獨立、零負擔、不跟舊策略混在一起）
   { to: "/event-study", labelKey: "事件條件統計", icon: GitBranch, group: "independentResearch", feature: "backtesting" },
-  { to: "/resonance-swing", labelKey: "多指標共鳴波段", icon: Radar, group: "independentResearch", feature: "backtesting" },
-  { to: "/futures-leverage", labelKey: "期貨浮動槓桿", icon: Flame, group: "independentResearch", feature: "backtesting" },
+  { to: "/resonance-swing", labelKey: "多指標共鳴波段（股票／ETF）", icon: Radar, group: "independentResearch", feature: "backtesting" },
+  { to: "/futures-leverage", labelKey: "多指標共鳴波段（期貨）", icon: Flame, group: "independentResearch", feature: "backtesting" },
   { to: "/tw-disposition", labelKey: "台股處置股研究", icon: ShieldAlert, group: "independentResearch", feature: "backtesting" },
 
   // 2. 資料中心（所有研究共用的行情底層）

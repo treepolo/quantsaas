@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookmarkPlus, Layers, Play, Plus, Trash2 } from "lucide-react";
+import { BookmarkPlus, Layers, Lock, Play, Plus, Trash2, Unlock } from "lucide-react";
 import {
   defaultResonanceParams,
   formatModelSelectLabel,
@@ -44,10 +44,18 @@ function fmtDate(ms?: number) {
 function StrategyEquityChart({
   equity,
   scale,
+  activeDate,
+  isLocked,
+  onHoverDate,
+  onToggleLockDate,
   onZoomRange
 }: {
   equity: ResonancePortfolioEquityPoint[];
   scale: "linear" | "log";
+  activeDate?: string | null;
+  isLocked?: boolean;
+  onHoverDate?: (d: string | null) => void;
+  onToggleLockDate?: (d: string) => void;
   onZoomRange?: (startMs: number, endMs: number) => void;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -57,8 +65,8 @@ function StrategyEquityChart({
 
   const w = 960;
   const h = 250;
-  const padL = 62;
-  const padR = 16;
+  const padL = 68;
+  const padR = 24;
   const padT = 18;
   const padB = 28;
   const plotW = w - padL - padR;
@@ -138,6 +146,7 @@ function StrategyEquityChart({
         className="w-full cursor-crosshair select-none rounded-lg border border-white/10 bg-slate-950/60"
         onMouseLeave={() => {
           setHoverIdx(null);
+          onHoverDate?.(null);
           setDragStartIdx(null);
           setDragCurrIdx(null);
         }}
@@ -149,11 +158,15 @@ function StrategyEquityChart({
         onMouseMove={(e) => {
           const idx = relIdx(e);
           setHoverIdx(idx);
+          if (sampled[idx]) onHoverDate?.(fmtDate(sampled[idx].time_ms));
           if (dragStartIdx !== null) setDragCurrIdx(idx);
         }}
-        onMouseUp={() => {
+        onMouseUp={(e) => {
+          const idx = relIdx(e);
           if (dragMin !== null && dragMax !== null && dragMax - dragMin >= 4 && onZoomRange) {
             onZoomRange(sampled[dragMin].time_ms, sampled[dragMax].time_ms);
+          } else if (sampled[idx] && onToggleLockDate) {
+            onToggleLockDate(fmtDate(sampled[idx].time_ms));
           }
           setDragStartIdx(null);
           setDragCurrIdx(null);
@@ -181,16 +194,42 @@ function StrategyEquityChart({
             strokeWidth="1"
           />
         )}
-        {hoverIdx !== null && sampled[hoverIdx] && (
-          <line
-            x1={xOf(hoverIdx)}
-            x2={xOf(hoverIdx)}
-            y1={padT}
-            y2={h - padB}
-            stroke="rgba(255,255,255,0.28)"
-            strokeDasharray="2 2"
-          />
-        )}
+        {(() => {
+          let lineIdx = hoverIdx;
+          let lockedMatch = false;
+          if (activeDate) {
+            const exact = sampled.findIndex((p) => fmtDate(p.time_ms) === activeDate);
+            if (exact >= 0) {
+              lineIdx = exact;
+              lockedMatch = Boolean(isLocked);
+            } else {
+              const tMs = new Date(`${activeDate}T00:00:00Z`).getTime();
+              let best = 0;
+              let bestD = Infinity;
+              for (let i = 0; i < sampled.length; i++) {
+                const d = Math.abs(sampled[i].time_ms - tMs);
+                if (d < bestD) {
+                  bestD = d;
+                  best = i;
+                }
+              }
+              lineIdx = best;
+              lockedMatch = Boolean(isLocked);
+            }
+          }
+          if (lineIdx === null || lineIdx < 0 || !sampled[lineIdx]) return null;
+          return (
+            <line
+              x1={xOf(lineIdx)}
+              x2={xOf(lineIdx)}
+              y1={padT}
+              y2={h - padB}
+              stroke={lockedMatch ? "#f59e0b" : "rgba(255,255,255,0.28)"}
+              strokeWidth={lockedMatch ? 1.6 : 1}
+              strokeDasharray={lockedMatch ? undefined : "2 2"}
+            />
+          );
+        })()}
         {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
           const si = Math.min(sampled.length - 1, Math.round(frac * (sampled.length - 1)));
           return (
@@ -242,6 +281,8 @@ export function StrategyBacktestPage({
   const [equityScale, setEquityScale] = useState<"linear" | "log">("log");
   const [result, setResult] = useState<ResonancePortfolioBacktestResponse | null>(null);
   const [chartRange, setChartRange] = useState<ChartRange | null>(null);
+  const [lockedDate, setLockedDate] = useState<string | null>(null);
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
 
   useEffect(() => {
@@ -251,7 +292,24 @@ export function StrategyBacktestPage({
     } else {
       setChartRange(null);
     }
+    setLockedDate(null);
+    setHoverDate(null);
   }, [result]);
+
+  const stratEqByDate = useMemo(() => {
+    const m = new Map<string, ResonancePortfolioEquityPoint>();
+    if (result) {
+      for (const pt of result.equity) m.set(fmtDate(pt.time_ms), pt);
+    }
+    return m;
+  }, [result]);
+
+  const stratActiveDate =
+    lockedDate ??
+    hoverDate ??
+    (result && result.equity.length > 0 ? fmtDate(result.equity[chartRange?.end ?? result.equity.length - 1]?.time_ms) : null);
+
+  const toggleStratLockDate = (d: string) => setLockedDate((prev) => (prev === d ? null : d));
 
   const zoomToMsRange = (sMs: number, eMs: number) => {
     const eq = result?.equity ?? [];
@@ -1130,6 +1188,53 @@ export function StrategyBacktestPage({
             </Card>
           </div>
 
+          {/* 選定日期全圖同步資訊列 */}
+          {(() => {
+            const actPt = stratActiveDate ? stratEqByDate.get(stratActiveDate) : undefined;
+            const baseStrat = result.equity[0]?.equity || 1;
+            const baseBH = result.equity[0]?.buy_hold_equity || 1;
+            return (
+              <div
+                className={`sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2 text-xs backdrop-blur-md ${
+                  lockedDate
+                    ? "border-amber-400/50 bg-slate-900/95 text-slate-100 shadow-lg"
+                    : "border-white/10 bg-slate-950/85 text-slate-300"
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-3 font-mono">
+                  <span className={`inline-flex items-center gap-1 font-sans font-semibold ${lockedDate ? "text-amber-300" : "text-teal-300"}`}>
+                    {lockedDate ? <Lock className="h-3.5 w-3.5" /> : null}
+                    {lockedDate ? `已鎖定 ${stratActiveDate}` : `日期 ${stratActiveDate ?? "-"}`}
+                  </span>
+                  {actPt && (
+                    <>
+                      <span className="text-teal-300">
+                        策略淨值 {actPt.equity.toFixed(2)}x ({fmtPct((actPt.equity / baseStrat - 1) * 100)})
+                      </span>
+                      <span className="text-slate-300">
+                        1x買持 {actPt.buy_hold_equity.toFixed(2)}x ({fmtPct((actPt.buy_hold_equity / baseBH - 1) * 100)})
+                      </span>
+                      <span className="text-rose-300">水下回撤 {actPt.drawdown_pct.toFixed(2)}%</span>
+                      {actPt.scale ? <span className="text-amber-300">縮放 {actPt.scale.toFixed(2)}x</span> : null}
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <span>點擊曲線或回撤圖可鎖定／解鎖該日全圖對照</span>
+                  {lockedDate && (
+                    <button
+                      type="button"
+                      onClick={() => setLockedDate(null)}
+                      className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Unlock className="h-3 w-3" /> 取消鎖定
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* 累積報酬曲線（線性 / 對數 Log・全圖連動縮放滑桿） */}
           <Card>
             <CardHeader className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -1188,15 +1293,27 @@ export function StrategyBacktestPage({
                 </div>
               </div>
             </CardHeader>
-            <StrategyEquityChart equity={visibleEquity} scale={equityScale} onZoomRange={zoomToMsRange} />
-            <ChartRangeSlider
-              range={chartRange}
-              total={result.equity.length}
-              startLabel={fmtDate(rangeStartMs)}
-              endLabel={fmtDate(rangeEndMs)}
-              onChange={setChartRange}
-              onReset={() => setChartRange({ start: 0, end: Math.max(0, result.equity.length - 1) })}
-            />
+            <div className="space-y-3">
+              <StrategyEquityChart
+                equity={visibleEquity}
+                scale={equityScale}
+                activeDate={stratActiveDate}
+                isLocked={Boolean(lockedDate)}
+                onHoverDate={(d) => {
+                  if (!lockedDate) setHoverDate(d);
+                }}
+                onToggleLockDate={toggleStratLockDate}
+                onZoomRange={zoomToMsRange}
+              />
+              <ChartRangeSlider
+                range={chartRange}
+                total={result.equity.length}
+                startLabel={fmtDate(rangeStartMs)}
+                endLabel={fmtDate(rangeEndMs)}
+                onChange={setChartRange}
+                onReset={() => setChartRange({ start: 0, end: Math.max(0, result.equity.length - 1) })}
+              />
+            </div>
           </Card>
 
           {/* 水下回撤曲線（Underwater Chart・連動縮放） */}
@@ -1204,14 +1321,30 @@ export function StrategyBacktestPage({
             <CardHeader className="mb-2">
               <CardTitle className="text-sm">組合水下回撤曲線（Underwater Chart・琥珀色標示最長水下期）</CardTitle>
             </CardHeader>
-            <UnderwaterChart
-              points={visibleEquity}
-              maxUnderwaterDays={result.summary.max_underwater_days}
-              maxUnderwaterBars={result.summary.max_underwater_bars}
-              maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
-              maxUnderwaterEndMs={result.summary.max_underwater_end_ms}
-              maxUnderwaterOngoing={result.summary.max_underwater_ongoing}
-            />
+            <div className="space-y-3">
+              <UnderwaterChart
+                points={visibleEquity}
+                maxUnderwaterDays={result.summary.max_underwater_days}
+                maxUnderwaterBars={result.summary.max_underwater_bars}
+                maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
+                maxUnderwaterEndMs={result.summary.max_underwater_end_ms}
+                maxUnderwaterOngoing={result.summary.max_underwater_ongoing}
+                activeDate={stratActiveDate}
+                isLocked={Boolean(lockedDate)}
+                onHoverDate={(d) => {
+                  if (!lockedDate) setHoverDate(d);
+                }}
+                onToggleLockDate={toggleStratLockDate}
+              />
+              <ChartRangeSlider
+                range={chartRange}
+                total={result.equity.length}
+                startLabel={fmtDate(rangeStartMs)}
+                endLabel={fmtDate(rangeEndMs)}
+                onChange={setChartRange}
+                onReset={() => setChartRange({ start: 0, end: Math.max(0, result.equity.length - 1) })}
+              />
+            </div>
           </Card>
 
           {/* 各成分商品行情與買賣訊號（含部位大小 % 與損益 %・全圖連動縮放） */}

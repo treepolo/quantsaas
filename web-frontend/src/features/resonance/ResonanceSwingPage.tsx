@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, BookmarkPlus, Compass, Layers, Play, Radar } from "lucide-react";
+import { Award, BookmarkPlus, Compass, Layers, Lock, Play, Radar, Unlock } from "lucide-react";
 import { ModelDepartmentPanel } from "./ModelDepartmentPanel";
 import { StrategyDepartmentPanel } from "./StrategyDepartmentPanel";
 import { StrategyBacktestPage } from "./StrategyBacktestPage";
@@ -12,6 +12,7 @@ import {
   CartesianGrid,
   Line,
   LineChart as RechartsLineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -75,7 +76,11 @@ function ResonanceSignalChart({
   equity,
   showBoll,
   range,
-  onRangeChange
+  activeDate,
+  isLocked,
+  onRangeChange,
+  onHoverDate,
+  onToggleLockDate
 }: {
   bars: ResonanceChartBar[];
   signals: ResonanceSignalMarker[];
@@ -83,7 +88,11 @@ function ResonanceSignalChart({
   equity: ResonanceBacktestResponse["equity"];
   showBoll: boolean;
   range: ChartRange | null;
+  activeDate?: string | null;
+  isLocked?: boolean;
   onRangeChange: (next: ChartRange) => void;
+  onHoverDate?: (date: string | null) => void;
+  onToggleLockDate?: (date: string) => void;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [dragStartIdx, setDragStartIdx] = useState<number | null>(null);
@@ -161,8 +170,8 @@ function ResonanceSignalChart({
 
   const width = 960;
   const height = 400;
-  const left = 64;
-  const right = 18;
+  const left = 68;
+  const right = 24;
   const top = 22;
   const bottom = 36;
   const plotW = width - left - right;
@@ -295,6 +304,7 @@ function ResonanceSignalChart({
           className="h-[340px] w-full min-w-[600px] cursor-crosshair select-none rounded-xl border border-white/10 bg-[#070d1b] sm:h-[400px]"
           onMouseLeave={() => {
             setHoverIdx(null);
+            onHoverDate?.(null);
             setDragStartIdx(null);
             setDragCurrIdx(null);
           }}
@@ -310,15 +320,23 @@ function ResonanceSignalChart({
             const relX = ((e.clientX - rect.left) / rect.width) * width;
             const idx = Math.max(0, Math.min(visibleBars.length - 1, Math.round(((relX - left) / Math.max(1, plotW)) * Math.max(0, visibleBars.length - 1))));
             setHoverIdx(idx);
+            if (visibleBars[idx]) onHoverDate?.(fmtDate(visibleBars[idx].time_ms));
             if (dragStartIdx !== null) setDragCurrIdx(idx);
           }}
-          onMouseUp={() => {
+          onMouseUp={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = ((e.clientX - rect.left) / rect.width) * width;
+            const idx = Math.max(0, Math.min(visibleBars.length - 1, Math.round(((relX - left) / Math.max(1, plotW)) * Math.max(0, visibleBars.length - 1))));
             if (dragStartIdx !== null && dragCurrIdx !== null) {
               const lo = Math.min(dragStartIdx, dragCurrIdx);
               const hi = Math.max(dragStartIdx, dragCurrIdx);
               if (hi - lo >= 4) {
                 onRangeChange({ start: start + lo, end: start + hi });
+              } else if (visibleBars[idx]) {
+                onToggleLockDate?.(fmtDate(visibleBars[idx].time_ms));
               }
+            } else if (visibleBars[idx]) {
+              onToggleLockDate?.(fmtDate(visibleBars[idx].time_ms));
             }
             setDragStartIdx(null);
             setDragCurrIdx(null);
@@ -462,17 +480,25 @@ function ResonanceSignalChart({
             />
           )}
 
-          {/* Crosshair */}
-          {hoverIdx !== null && visibleBars[hoverIdx] && (
-            <line
-              x1={xAt(hoverIdx)}
-              y1={top}
-              x2={xAt(hoverIdx)}
-              y2={height - bottom}
-              stroke="rgba(226,232,240,0.35)"
-              strokeDasharray="3 3"
-            />
-          )}
+          {/* Crosshair & Locked vertical line */}
+          {(() => {
+            const targetIdx = activeDate
+              ? visibleBars.findIndex((b) => fmtDate(b.time_ms) === activeDate)
+              : -1;
+            const lineIdx = targetIdx >= 0 ? targetIdx : hoverIdx;
+            if (lineIdx === null || lineIdx < 0 || !visibleBars[lineIdx]) return null;
+            return (
+              <line
+                x1={xAt(lineIdx)}
+                y1={top}
+                x2={xAt(lineIdx)}
+                y2={height - bottom}
+                stroke={isLocked && targetIdx >= 0 ? "#f59e0b" : "rgba(226,232,240,0.45)"}
+                strokeWidth={isLocked && targetIdx >= 0 ? 1.6 : 1}
+                strokeDasharray={isLocked && targetIdx >= 0 ? undefined : "3 3"}
+              />
+            );
+          })()}
 
           {/* X axis labels */}
           {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
@@ -709,10 +735,14 @@ export function ResonanceSwingPage() {
   };
 
   const [modelChartRange, setModelChartRange] = useState<ChartRange | null>(null);
+  const [lockedDate, setLockedDate] = useState<string | null>(null);
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
 
   useEffect(() => {
     if (!result || result.bars.length === 0) {
       setModelChartRange(null);
+      setLockedDate(null);
+      setHoverDate(null);
       return;
     }
     const preferFull = Boolean(startDate || endDate);
@@ -721,7 +751,34 @@ export function ResonanceSwingPage() {
       start: Math.max(0, result.bars.length - defaultWindow),
       end: result.bars.length - 1
     });
+    setLockedDate(null);
+    setHoverDate(null);
   }, [result, startDate, endDate]);
+
+  const modelActiveDate =
+    lockedDate ??
+    hoverDate ??
+    (result && result.bars.length > 0
+      ? fmtDate(result.bars[modelChartRange?.end ?? result.bars.length - 1]?.time_ms ?? result.bars[result.bars.length - 1].time_ms)
+      : null);
+
+  const modelBarByDate = useMemo(() => {
+    const m = new Map<string, ResonanceChartBar>();
+    if (result) {
+      for (const b of result.bars) m.set(fmtDate(b.time_ms), b);
+    }
+    return m;
+  }, [result]);
+
+  const modelEqByDate = useMemo(() => {
+    const m = new Map<string, ResonanceBacktestResponse["equity"][number]>();
+    if (result) {
+      for (const pt of result.equity) m.set(fmtDate(pt.time_ms), pt);
+    }
+    return m;
+  }, [result]);
+
+  const toggleModelLockDate = (d: string) => setLockedDate((prev) => (prev === d ? null : d));
 
   const modelRangeStartMs = useMemo(() => {
     if (!result || result.bars.length === 0) return 0;
@@ -773,6 +830,7 @@ export function ResonanceSwingPage() {
               ? 100
               : 0;
         const row: Record<string, string | number> = {
+          time_ms: pt.time_ms,
           date: fmtDate(pt.time_ms),
           weight: Number(wPct.toFixed(1)),
           strategy:
@@ -850,7 +908,7 @@ export function ResonanceSwingPage() {
         <div>
           <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
             <Radar className="h-5 w-5 text-teal-400" />
-            多指標共鳴波段系統
+            多指標共鳴波段（股票／ETF）
           </h1>
           <p className="text-xs text-slate-400">
             支援背景自動參數搜尋（卡瑪比率優先＋樣本內/外防過擬合）、模型保存庫與完整左右側訊號 K 線回測。
@@ -1335,7 +1393,7 @@ export function ResonanceSwingPage() {
           {/* 主圖：K線 + 均線 + 左右側共鳴訊號 */}
           <Card>
             <CardHeader className="mb-2">
-              <CardTitle className="text-sm">左右側共鳴訊號圖（游標移動可查看觸發因子）</CardTitle>
+              <CardTitle className="text-sm">左右側共鳴訊號圖（游標移動查看因子・點擊鎖定日期全圖連動）</CardTitle>
               <div className="text-xs text-slate-400">
                 左買 {result.summary.signal_counts?.left_buy ?? 0} ・ 右進 {result.summary.signal_counts?.right_entry ?? 0} ・ 右出{" "}
                 {result.summary.signal_counts?.right_exit ?? 0} ・ 左頂 {result.summary.signal_counts?.left_sell ?? 0}
@@ -1348,9 +1406,60 @@ export function ResonanceSwingPage() {
               equity={result.equity}
               showBoll={showBoll}
               range={modelChartRange}
+              activeDate={modelActiveDate}
+              isLocked={Boolean(lockedDate)}
               onRangeChange={setModelChartRange}
+              onHoverDate={(d) => {
+                if (!lockedDate) setHoverDate(d);
+              }}
+              onToggleLockDate={toggleModelLockDate}
             />
           </Card>
+
+          {/* 選定日期全圖同步資訊列 */}
+          {(() => {
+            const actBar = modelActiveDate ? modelBarByDate.get(modelActiveDate) : undefined;
+            const actEq = modelActiveDate ? modelEqByDate.get(modelActiveDate) : undefined;
+            return (
+              <div
+                className={`sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2 text-xs backdrop-blur-md ${
+                  lockedDate
+                    ? "border-amber-400/50 bg-slate-900/95 text-slate-100 shadow-lg"
+                    : "border-white/10 bg-slate-950/85 text-slate-300"
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-3 font-mono">
+                  <span className={`inline-flex items-center gap-1 font-sans font-semibold ${lockedDate ? "text-amber-300" : "text-teal-300"}`}>
+                    {lockedDate ? <Lock className="h-3.5 w-3.5" /> : <Radar className="h-3.5 w-3.5" />}
+                    {lockedDate ? `已鎖定 ${modelActiveDate}` : `日期 ${modelActiveDate ?? "-"}`}
+                  </span>
+                  {actBar && <span className="text-white">收盤 {actBar.close.toFixed(2)}</span>}
+                  {actEq && (
+                    <>
+                      <span className="text-teal-300">策略淨值 {actEq.equity.toFixed(3)}x ({fmtPct((actEq.equity - 1) * 100)})</span>
+                      <span className="text-slate-300">1x買持 {actEq.buy_hold_equity.toFixed(3)}x</span>
+                      <span className="text-amber-300">
+                        持股倉位 {(actEq.weight_pct !== undefined && actEq.weight_pct > 0 ? actEq.weight_pct : actEq.position !== 0 ? 100 : 0).toFixed(1)}%
+                      </span>
+                      <span className="text-rose-300">回撤 {actEq.drawdown_pct.toFixed(2)}%</span>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <span>點擊任一圖表可鎖定／解鎖該日全圖對照</span>
+                  {lockedDate && (
+                    <button
+                      type="button"
+                      onClick={() => setLockedDate(null)}
+                      className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-amber-200 hover:bg-amber-500/25"
+                    >
+                      <Unlock className="h-3 w-3" /> 取消鎖定
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 累積報酬曲線（支援對數座標 Log 與多模型同圖疊加比較） */}
           <Card>
@@ -1426,96 +1535,183 @@ export function ResonanceSwingPage() {
               </div>
             )}
 
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <RechartsLineChart data={equityChartData} syncId="model-backtest">
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
-                  <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={40} />
-                  <YAxis
-                    scale={equityScale === "log" ? "log" : "auto"}
-                    domain={equityScale === "log" ? ["auto", "auto"] : ["auto", "auto"]}
-                    tick={{ fill: "#94a3b8", fontSize: 11 }}
-                    tickFormatter={(v) => (equityScale === "log" ? `${Number(v).toFixed(2)}x` : `${v}%`)}
-                  />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: "#0f172a", border: "1px solid rgba(255,255,255,0.1)" }}
-                    formatter={(v: number) => (equityScale === "log" ? `${Number(v).toFixed(3)}x` : `${v}%`)}
-                  />
-                  <Line type="monotone" dataKey="strategy" name="目前策略" stroke="#2dd4bf" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="buyHold" name="1x 原型買進持有" stroke="#64748b" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
-                  {(result.params.long_leverage ?? 1) > 1.01 && (
-                    <Line
-                      type="monotone"
-                      dataKey="levBuyHold"
-                      name={`${result.params.long_leverage}x 槓桿買進持有`}
-                      stroke="#a855f7"
-                      strokeWidth={1.5}
-                      strokeDasharray="3 3"
-                      dot={false}
+            {(() => {
+              let snappedDate: string | undefined;
+              if (modelActiveDate && equityChartData.length > 0) {
+                if (equityChartData.some((r) => r.date === modelActiveDate)) {
+                  snappedDate = modelActiveDate;
+                } else {
+                  const tMs = new Date(`${modelActiveDate}T00:00:00Z`).getTime();
+                  let best = String(equityChartData[0].date);
+                  let bestD = Infinity;
+                  for (const r of equityChartData) {
+                    const d = Math.abs(Number(r.time_ms) - tMs);
+                    if (d < bestD) {
+                      bestD = d;
+                      best = String(r.date);
+                    }
+                  }
+                  snappedDate = best;
+                }
+              }
+              return (
+                <div className="space-y-3">
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RechartsLineChart
+                        data={equityChartData}
+                        syncId="model-backtest"
+                        margin={{ top: 10, right: 24, left: 0, bottom: 0 }}
+                        onClick={(st) => {
+                          if (st?.activeLabel) toggleModelLockDate(String(st.activeLabel));
+                        }}
+                        onMouseMove={(st) => {
+                          if (!lockedDate && st?.activeLabel) setHoverDate(String(st.activeLabel));
+                        }}
+                        onMouseLeave={() => {
+                          if (!lockedDate) setHoverDate(null);
+                        }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                        <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={40} />
+                        <YAxis
+                          width={68}
+                          scale={equityScale === "log" ? "log" : "auto"}
+                          domain={equityScale === "log" ? ["auto", "auto"] : ["auto", "auto"]}
+                          tick={{ fill: "#94a3b8", fontSize: 11 }}
+                          tickFormatter={(v) => (equityScale === "log" ? `${Number(v).toFixed(2)}x` : `${v}%`)}
+                        />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: "#0f172a", border: "1px solid rgba(255,255,255,0.1)" }}
+                          formatter={(v: number) => (equityScale === "log" ? `${Number(v).toFixed(3)}x` : `${v}%`)}
+                        />
+                        {snappedDate && (
+                          <ReferenceLine
+                            x={snappedDate}
+                            stroke={lockedDate ? "#f59e0b" : "#94a3b8"}
+                            strokeDasharray={lockedDate ? undefined : "3 3"}
+                            strokeWidth={lockedDate ? 1.5 : 1}
+                          />
+                        )}
+                        <Line type="monotone" dataKey="strategy" name="目前策略" stroke="#2dd4bf" strokeWidth={2} dot={false} />
+                        <Line type="monotone" dataKey="buyHold" name="1x 原型買進持有" stroke="#64748b" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                        {(result.params.long_leverage ?? 1) > 1.01 && (
+                          <Line
+                            type="monotone"
+                            dataKey="levBuyHold"
+                            name={`${result.params.long_leverage}x 槓桿買進持有`}
+                            stroke="#a855f7"
+                            strokeWidth={1.5}
+                            strokeDasharray="3 3"
+                            dot={false}
+                          />
+                        )}
+                        {comparisons.map((c) => (
+                          <Line
+                            key={c.id}
+                            type="monotone"
+                            dataKey={`cmp_${c.id}`}
+                            name={c.label}
+                            stroke={c.color}
+                            strokeWidth={1.6}
+                            dot={false}
+                          />
+                        ))}
+                      </RechartsLineChart>
+                    </ResponsiveContainer>
+                  </div>
+                  {result.bars.length > 1 && modelChartRange && (
+                    <ChartRangeSlider
+                      range={modelChartRange}
+                      total={result.bars.length}
+                      startLabel={fmtDate(result.bars[modelChartRange.start]?.time_ms ?? result.bars[0].time_ms)}
+                      endLabel={fmtDate(result.bars[modelChartRange.end]?.time_ms ?? result.bars[result.bars.length - 1].time_ms)}
+                      onChange={setModelChartRange}
+                      onReset={() => setModelChartRange({ start: 0, end: result.bars.length - 1 })}
                     />
                   )}
-                  {comparisons.map((c) => (
-                    <Line
-                      key={c.id}
-                      type="monotone"
-                      dataKey={`cmp_${c.id}`}
-                      name={c.label}
-                      stroke={c.color}
-                      strokeWidth={1.6}
-                      dot={false}
-                    />
-                  ))}
-                </RechartsLineChart>
-              </ResponsiveContainer>
-            </div>
 
-            <div className="mt-3 space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>
-                  每日實際持股倉位 %（{params.target_vol_pct && params.target_vol_pct > 0
-                    ? `動態波動控倉：目標波動 ${params.target_vol_pct}%・緩衝帶 ${params.rebalance_deadband_pct ?? 15}%`
-                    : "固定滿倉模式：0% 空手 / 100% 滿倉"}
-                  ）
-                </span>
-                <span className="font-mono text-amber-300">
-                  平均持股水位：
-                  {(
-                    result.equity.reduce(
-                      (acc, pt) => acc + (pt.weight_pct && pt.weight_pct > 0 ? pt.weight_pct : pt.position !== 0 ? 100 : 0),
-                      0
-                    ) / Math.max(1, result.equity.length)
-                  ).toFixed(1)}
-                  %
-                </span>
-              </div>
-              <div className="h-28 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={equityChartData} syncId="model-backtest">
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.10)" />
-                    <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={40} />
-                    <YAxis
-                      domain={[0, 100]}
-                      ticks={[0, 25, 50, 75, 100]}
-                      tick={{ fill: "#94a3b8", fontSize: 10 }}
-                      tickFormatter={(v) => `${v}%`}
-                      width={40}
-                    />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: "#0f172a", border: "1px solid rgba(255,255,255,0.1)", fontSize: "12px" }}
-                      formatter={(v: number) => [`${Number(v).toFixed(1)}%`, "持股倉位"]}
-                    />
-                    <Area
-                      type="stepAfter"
-                      dataKey="weight"
-                      name="持股倉位"
-                      stroke="#f59e0b"
-                      fill="rgba(245,158,11,0.22)"
-                      strokeWidth={1.5}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+                  <div className="mt-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>
+                        每日實際持股倉位 %（{params.target_vol_pct && params.target_vol_pct > 0
+                          ? `動態波動控倉：目標波動 ${params.target_vol_pct}%・緩衝帶 ${params.rebalance_deadband_pct ?? 15}%`
+                          : "固定滿倉模式：0% 空手 / 100% 滿倉"}
+                        ）
+                      </span>
+                      <span className="font-mono text-amber-300">
+                        平均持股水位：
+                        {(
+                          result.equity.reduce(
+                            (acc, pt) => acc + (pt.weight_pct && pt.weight_pct > 0 ? pt.weight_pct : pt.position !== 0 ? 100 : 0),
+                            0
+                          ) / Math.max(1, result.equity.length)
+                        ).toFixed(1)}
+                        %
+                      </span>
+                    </div>
+                    <div className="h-28 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart
+                          data={equityChartData}
+                          syncId="model-backtest"
+                          margin={{ top: 6, right: 24, left: 0, bottom: 0 }}
+                          onClick={(st) => {
+                            if (st?.activeLabel) toggleModelLockDate(String(st.activeLabel));
+                          }}
+                          onMouseMove={(st) => {
+                            if (!lockedDate && st?.activeLabel) setHoverDate(String(st.activeLabel));
+                          }}
+                          onMouseLeave={() => {
+                            if (!lockedDate) setHoverDate(null);
+                          }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.10)" />
+                          <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 10 }} minTickGap={40} />
+                          <YAxis
+                            domain={[0, 100]}
+                            ticks={[0, 25, 50, 75, 100]}
+                            tick={{ fill: "#94a3b8", fontSize: 10 }}
+                            tickFormatter={(v) => `${v}%`}
+                            width={68}
+                          />
+                          <Tooltip
+                            contentStyle={{ backgroundColor: "#0f172a", border: "1px solid rgba(255,255,255,0.1)", fontSize: "12px" }}
+                            formatter={(v: number) => [`${Number(v).toFixed(1)}%`, "持股倉位"]}
+                          />
+                          {snappedDate && (
+                            <ReferenceLine
+                              x={snappedDate}
+                              stroke={lockedDate ? "#f59e0b" : "#94a3b8"}
+                              strokeDasharray={lockedDate ? undefined : "3 3"}
+                              strokeWidth={lockedDate ? 1.5 : 1}
+                            />
+                          )}
+                          <Area
+                            type="stepAfter"
+                            dataKey="weight"
+                            name="持股倉位"
+                            stroke="#f59e0b"
+                            fill="rgba(245,158,11,0.22)"
+                            strokeWidth={1.5}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    {result.bars.length > 1 && modelChartRange && (
+                      <ChartRangeSlider
+                        range={modelChartRange}
+                        total={result.bars.length}
+                        startLabel={fmtDate(result.bars[modelChartRange.start]?.time_ms ?? result.bars[0].time_ms)}
+                        endLabel={fmtDate(result.bars[modelChartRange.end]?.time_ms ?? result.bars[result.bars.length - 1].time_ms)}
+                        onChange={setModelChartRange}
+                        onReset={() => setModelChartRange({ start: 0, end: result.bars.length - 1 })}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </Card>
 
           {/* 水下回撤曲線（Underwater Chart・與主圖連動縮放） */}
@@ -1523,14 +1719,32 @@ export function ResonanceSwingPage() {
             <CardHeader className="mb-2">
               <CardTitle className="text-sm">水下回撤曲線（Underwater Chart・琥珀色標示最長水下期・全圖連動縮放）</CardTitle>
             </CardHeader>
-            <UnderwaterChart
-              points={visibleModelEquity}
-              maxUnderwaterDays={result.summary.max_underwater_days}
-              maxUnderwaterBars={result.summary.max_underwater_bars}
-              maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
-              maxUnderwaterEndMs={result.summary.max_underwater_end_ms}
-              maxUnderwaterOngoing={result.summary.max_underwater_ongoing}
-            />
+            <div className="space-y-3">
+              <UnderwaterChart
+                points={visibleModelEquity}
+                maxUnderwaterDays={result.summary.max_underwater_days}
+                maxUnderwaterBars={result.summary.max_underwater_bars}
+                maxUnderwaterStartMs={result.summary.max_underwater_start_ms}
+                maxUnderwaterEndMs={result.summary.max_underwater_end_ms}
+                maxUnderwaterOngoing={result.summary.max_underwater_ongoing}
+                activeDate={modelActiveDate}
+                isLocked={Boolean(lockedDate)}
+                onHoverDate={(d) => {
+                  if (!lockedDate) setHoverDate(d);
+                }}
+                onToggleLockDate={toggleModelLockDate}
+              />
+              {result.bars.length > 1 && modelChartRange && (
+                <ChartRangeSlider
+                  range={modelChartRange}
+                  total={result.bars.length}
+                  startLabel={fmtDate(result.bars[modelChartRange.start]?.time_ms ?? result.bars[0].time_ms)}
+                  endLabel={fmtDate(result.bars[modelChartRange.end]?.time_ms ?? result.bars[result.bars.length - 1].time_ms)}
+                  onChange={setModelChartRange}
+                  onReset={() => setModelChartRange({ start: 0, end: result.bars.length - 1 })}
+                />
+              )}
+            </div>
           </Card>
 
           {/* 年度報酬與回撤拆解 */}

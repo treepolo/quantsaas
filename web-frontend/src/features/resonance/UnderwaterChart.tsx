@@ -20,7 +20,13 @@ export function UnderwaterChart({
   maxUnderwaterStartMs,
   maxUnderwaterEndMs,
   maxUnderwaterOngoing,
-  height = 175
+  height = 175,
+  activeDate,
+  isLocked,
+  onHoverDate,
+  onToggleLockDate,
+  padL = 68,
+  padR = 24
 }: {
   points: UnderwaterPoint[];
   maxUnderwaterDays?: number;
@@ -29,13 +35,17 @@ export function UnderwaterChart({
   maxUnderwaterEndMs?: number;
   maxUnderwaterOngoing?: boolean;
   height?: number;
+  activeDate?: string | null;
+  isLocked?: boolean;
+  onHoverDate?: (d: string | null) => void;
+  onToggleLockDate?: (d: string) => void;
+  padL?: number;
+  padR?: number;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   if (points.length < 2) return null;
 
   const w = 960;
-  const padL = 54;
-  const padR = 16;
   const padT = 16;
   const padB = 26;
   const plotW = w - padL - padR;
@@ -94,13 +104,24 @@ export function UnderwaterChart({
 
       <svg
         viewBox={`0 0 ${w} ${height}`}
-        className="w-full select-none rounded-lg border border-white/10 bg-slate-950/60"
-        onMouseLeave={() => setHoverIdx(null)}
+        className="w-full cursor-crosshair select-none rounded-lg border border-white/10 bg-slate-950/60"
+        onMouseLeave={() => {
+          setHoverIdx(null);
+          onHoverDate?.(null);
+        }}
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const relX = ((e.clientX - rect.left) / rect.width) * w;
           const idx = Math.round(((relX - padL) / plotW) * (sampled.length - 1));
-          if (idx >= 0 && idx < sampled.length) setHoverIdx(idx);
+          if (idx >= 0 && idx < sampled.length) {
+            setHoverIdx(idx);
+            onHoverDate?.(fmtDate(sampled[idx].time_ms));
+          }
+        }}
+        onClick={() => {
+          if (hoverIdx !== null && sampled[hoverIdx] && onToggleLockDate) {
+            onToggleLockDate(fmtDate(sampled[hoverIdx].time_ms));
+          }
         }}
       >
         {uwX1 !== null && uwX2 !== null && (
@@ -124,19 +145,45 @@ export function UnderwaterChart({
         ))}
         <path d={areaPath} fill="rgba(244, 63, 94, 0.22)" />
         <path d={linePath} fill="none" stroke="#fb7185" strokeWidth="1.5" />
-        {hoverIdx !== null && sampled[hoverIdx] && (
-          <>
-            <line
-              x1={xOf(hoverIdx)}
-              x2={xOf(hoverIdx)}
-              y1={padT}
-              y2={height - padB}
-              stroke="rgba(255,255,255,0.3)"
-              strokeDasharray="2 2"
-            />
-            <circle cx={xOf(hoverIdx)} cy={yOf(sampled[hoverIdx].drawdown_pct)} r="3.5" fill="#fda4af" />
-          </>
-        )}
+        {(() => {
+          let markIdx = hoverIdx;
+          let lockedMatch = false;
+          if (activeDate) {
+            const found = sampled.findIndex((p) => fmtDate(p.time_ms) === activeDate);
+            if (found >= 0) {
+              markIdx = found;
+              lockedMatch = Boolean(isLocked);
+            } else {
+              const tMs = new Date(`${activeDate}T00:00:00Z`).getTime();
+              let best = 0;
+              let bestD = Infinity;
+              for (let i = 0; i < sampled.length; i++) {
+                const d = Math.abs(sampled[i].time_ms - tMs);
+                if (d < bestD) {
+                  bestD = d;
+                  best = i;
+                }
+              }
+              markIdx = best;
+              lockedMatch = Boolean(isLocked);
+            }
+          }
+          if (markIdx === null || markIdx < 0 || !sampled[markIdx]) return null;
+          return (
+            <>
+              <line
+                x1={xOf(markIdx)}
+                x2={xOf(markIdx)}
+                y1={padT}
+                y2={height - padB}
+                stroke={lockedMatch ? "#f59e0b" : "rgba(255,255,255,0.35)"}
+                strokeWidth={lockedMatch ? 1.5 : 1}
+                strokeDasharray={lockedMatch ? undefined : "2 2"}
+              />
+              <circle cx={xOf(markIdx)} cy={yOf(sampled[markIdx].drawdown_pct)} r="3.5" fill={lockedMatch ? "#fbbf24" : "#fda4af"} />
+            </>
+          );
+        })()}
         {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
           const si = Math.min(sampled.length - 1, Math.round(frac * (sampled.length - 1)));
           return (
