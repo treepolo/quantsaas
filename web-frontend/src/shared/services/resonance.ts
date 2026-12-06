@@ -590,7 +590,7 @@ export const resonanceApi = {
 
 export type ResonanceFuturesContractType = "TMF" | "MTX" | "TX" | "NYF_0050";
 export type ResonanceFuturesExecMode = "next_day_open" | "after_hours_open";
-export type ResonanceFuturesModelMode = "single" | "tri_engine";
+export type ResonanceFuturesModelMode = "single" | "tri_engine" | "quad_futures";
 
 export type ResonanceFuturesSizingParams = {
   vol_lookback: number;

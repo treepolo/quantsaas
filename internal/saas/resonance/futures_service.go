@@ -193,7 +193,52 @@ func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBac
 	}
 
 	var conv []float64
-	if strings.TrimSpace(req.ModelMode) == "tri_engine" {
+	switch strings.TrimSpace(req.ModelMode) {
+	case "quad_futures":
+		pF1, err1 := loadSavedParams(23)
+		pF2, err2 := loadSavedParams(24)
+		pF3, err3 := loadSavedParams(25)
+		pF4, err4 := loadSavedParams(26)
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			return nil, fmt.Errorf("載入四引擎期貨專用模型失敗 (需模型 #23/#24/#25/#26)")
+		}
+		c1, r1, w1 := resengine.ExtractFuturesConviction(allBars, pF1)
+		c2, r2, w2 := resengine.ExtractFuturesConviction(allBars, pF2)
+		c3, r3, w3 := resengine.ExtractFuturesConviction(allBars, pF3)
+		c4, r4, w4 := resengine.ExtractFuturesConviction(allBars, pF4)
+		for _, w := range []int{w1, w2, w3, w4} {
+			if w > warmup {
+				warmup = w
+			}
+		}
+		base := resengine.BlendFuturesConvictionsCausal(
+			[][]float64{c1, c2, c3, c4},
+			[][]float64{r1, r2, r3, r4},
+			[]float64{1.2, 1.0, 0.8, 0.7},
+			30, 2.5, 0.01,
+		)
+		var mr []float64
+		if req.UseMR3 {
+			mr = resengine.ExtractRSI2MRConviction(allBars, 3, 20, 65, 100, 10)
+		} else {
+			mr = resengine.ExtractRSI2MRConviction(allBars, 2, 12, 68, 150, 8)
+		}
+		mrb := req.MRBoost
+		if mrb < 0 {
+			mrb = 0
+		}
+		conv = make([]float64, len(base))
+		for i := range base {
+			v := base[i] + mrb*mr[i]
+			if v > 1.0 {
+				v = 1.0
+			}
+			if v < -1.0 {
+				v = -1.0
+			}
+			conv[i] = v
+		}
+	case "tri_engine":
 		pU1, err1 := loadSavedParams(17)
 		pH6, err2 := loadSavedParams(21)
 		pW6, err3 := loadSavedParams(19)
@@ -232,7 +277,7 @@ func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBac
 			}
 			conv[i] = v
 		}
-	} else {
+	default:
 		mid := req.ModelID
 		if mid == 0 {
 			mid = 21 // Default H6-Pro

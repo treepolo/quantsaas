@@ -447,9 +447,121 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
   });
 
   const applyPreset = (
-    name: "tmf_h6_night" | "tmf_tri_night" | "tmf_h6_day_full" | "nyf_0050_h6"
+    name:
+      | "quad_strict_day"
+      | "quad_agg_night"
+      | "quad_agg_0050"
+      | "tmf_h6_night"
+      | "tmf_tri_night"
+      | "tmf_h6_day_full"
+      | "nyf_0050_h6"
   ) => {
-    if (name === "tmf_h6_night") {
+    if (name === "quad_strict_day") {
+      const sz: ResonanceFuturesSizingParams = {
+        vol_lookback: 20,
+        target_vol_pct: 95,
+        max_long_lev: 4.0,
+        max_short_lev: 2.4,
+        short_lev_scale: 0.75,
+        pyramid_mult: 4.0,
+        rebal_deadband: 0.15,
+        dn_vol_brake_lb: 8,
+        dn_vol_brake_pct: 45,
+        min_conviction: 0.12,
+        dd_gov_floor_pct: 0,
+        dd_gov_power: 1.5
+      };
+      setContractType("TMF");
+      setExecMode("next_day_open");
+      setInitialCapital(1000000);
+      setModelMode("quad_futures");
+      setMrBoost(0.25);
+      setUseMR3(false);
+      setSizing(sz);
+      setStartDate("2005-01-01");
+      setEndDate("");
+      runMutation.mutate({
+        contract_type: "TMF",
+        exec_mode: "next_day_open",
+        initial_capital: 1000000,
+        model_mode: "quad_futures",
+        mr_boost: 0.25,
+        use_mr3: false,
+        sizing: sz,
+        start_time_ms: new Date("2005-01-01T00:00:00Z").getTime(),
+        end_time_ms: undefined
+      });
+    } else if (name === "quad_agg_night") {
+      const sz: ResonanceFuturesSizingParams = {
+        vol_lookback: 20,
+        target_vol_pct: 120,
+        max_long_lev: 6.0,
+        max_short_lev: 3.5,
+        short_lev_scale: 0.75,
+        pyramid_mult: 12.0,
+        rebal_deadband: 0.15,
+        dn_vol_brake_lb: 8,
+        dn_vol_brake_pct: 65,
+        min_conviction: 0.12,
+        dd_gov_floor_pct: 0,
+        dd_gov_power: 1.5
+      };
+      setContractType("TMF");
+      setExecMode("after_hours_open");
+      setInitialCapital(1000000);
+      setModelMode("quad_futures");
+      setMrBoost(0.25);
+      setUseMR3(false);
+      setSizing(sz);
+      setStartDate("2017-05-16");
+      setEndDate("");
+      runMutation.mutate({
+        contract_type: "TMF",
+        exec_mode: "after_hours_open",
+        initial_capital: 1000000,
+        model_mode: "quad_futures",
+        mr_boost: 0.25,
+        use_mr3: false,
+        sizing: sz,
+        start_time_ms: new Date("2017-05-16T00:00:00Z").getTime(),
+        end_time_ms: undefined
+      });
+    } else if (name === "quad_agg_0050") {
+      const sz: ResonanceFuturesSizingParams = {
+        vol_lookback: 20,
+        target_vol_pct: 120,
+        max_long_lev: 6.0,
+        max_short_lev: 3.5,
+        short_lev_scale: 0.75,
+        pyramid_mult: 12.0,
+        rebal_deadband: 0.15,
+        dn_vol_brake_lb: 8,
+        dn_vol_brake_pct: 65,
+        min_conviction: 0.12,
+        dd_gov_floor_pct: 0,
+        dd_gov_power: 1.5
+      };
+      setContractType("NYF_0050");
+      setExecMode("next_day_open");
+      setInitialCapital(3000000);
+      setModelMode("quad_futures");
+      setMrBoost(0.25);
+      setUseMR3(false);
+      setSizing(sz);
+      setStartDate("2005-01-01");
+      setEndDate("");
+      runMutation.mutate({
+        contract_type: "NYF_0050",
+        exec_mode: "next_day_open",
+        initial_capital: 3000000,
+        model_mode: "quad_futures",
+        mr_boost: 0.25,
+        use_mr3: false,
+        sizing: sz,
+        start_time_ms: new Date("2005-01-01T00:00:00Z").getTime(),
+        end_time_ms: undefined
+      });
+    } else if (name === "tmf_h6_night") {
       const sz: ResonanceFuturesSizingParams = {
         vol_lookback: 20,
         target_vol_pct: 55,
@@ -649,6 +761,27 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
             <span className="font-semibold text-amber-300">一鍵套用驗證組合：</span>
             <button
               type="button"
+              onClick={() => applyPreset("quad_strict_day")}
+              className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/25"
+            >
+              🏆 四引擎期貨・嚴控回撤 (2005~今含海嘯)
+            </button>
+            <button
+              type="button"
+              onClick={() => applyPreset("quad_agg_night")}
+              className="rounded-lg border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 font-medium text-rose-200 hover:bg-rose-500/25"
+            >
+              🔥 四引擎期貨・高攻破百・夜盤 15:00
+            </button>
+            <button
+              type="button"
+              onClick={() => applyPreset("quad_agg_0050")}
+              className="rounded-lg border border-violet-400/50 bg-violet-500/15 px-2.5 py-1 font-medium text-violet-200 hover:bg-violet-500/25"
+            >
+              💎 四引擎期貨・0050股期 (2005~今含海嘯)
+            </button>
+            <button
+              type="button"
               onClick={() => applyPreset("tmf_h6_night")}
               className="rounded-lg border border-amber-400/30 bg-slate-900/80 px-2.5 py-1 text-amber-200 hover:bg-amber-500/20"
             >
@@ -660,20 +793,6 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
               className="rounded-lg border border-teal-400/30 bg-slate-900/80 px-2.5 py-1 text-teal-200 hover:bg-teal-500/20"
             >
               微台 TMF・三引擎正交融合・夜盤 15:00
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("tmf_h6_day_full")}
-              className="rounded-lg border border-sky-400/30 bg-slate-900/80 px-2.5 py-1 text-sky-200 hover:bg-sky-500/20"
-            >
-              微台 TMF・H6-Pro・隔日日盤 08:45 (2016+ 盲測)
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("nyf_0050_h6")}
-              className="rounded-lg border border-violet-400/30 bg-slate-900/80 px-2.5 py-1 text-violet-200 hover:bg-violet-500/20"
-            >
-              0050 股期 NYF・H6-Pro (300萬)
             </button>
           </div>
 
@@ -732,8 +851,9 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
                 value={modelMode}
                 onChange={(e) => setModelMode(e.target.value as ResonanceFuturesModelMode)}
               >
-                <option value="single">單一保存模型</option>
+                <option value="quad_futures">四引擎期貨專用共鳴 (F1+F2+F3+F4+MR2・&lt;2005訓)</option>
                 <option value="tri_engine">三引擎正交融合 (U1+H6P+W6+B2+MR)</option>
+                <option value="single">單一保存模型</option>
               </select>
             </div>
 
