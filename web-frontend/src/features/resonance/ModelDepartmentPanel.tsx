@@ -248,6 +248,7 @@ export function ModelDepartmentPanel({
   const [editingMetaId, setEditingMetaId] = useState<number | null>(null);
   const [editSourceMethod, setEditSourceMethod] = useState("");
   const [editStrategyNeed, setEditStrategyNeed] = useState("");
+  const [targetFilter, setTargetFilter] = useState<"stock" | "futures" | "all">("stock");
   const [ingredientGoal, setIngredientGoal] = useState("高進攻滿載型（單標的盡可能賺滿，交由策略層統一削減風險）");
 
   // Standard 4-market live benchmark evaluation state (persisted in localStorage — zero redundant recompute!)
@@ -295,9 +296,21 @@ export function ModelDepartmentPanel({
   const visibleModels = useMemo(() => {
     return allModels.filter((m) => {
       const roles = m.roles && m.roles.length > 0 ? m.roles : ["terminal"];
-      return roles.includes(department);
+      if (!roles.includes(department)) return false;
+      const t = m.asset_target || "stock";
+      if (targetFilter === "all") return true;
+      return t === targetFilter;
     });
-  }, [allModels, department]);
+  }, [allModels, department, targetFilter]);
+
+  const roleStockCount = useMemo(
+    () => allModels.filter((m) => (m.roles?.length ? m.roles : ["terminal"]).includes(department) && (m.asset_target || "stock") === "stock").length,
+    [allModels, department]
+  );
+  const roleFuturesCount = useMemo(
+    () => allModels.filter((m) => (m.roles?.length ? m.roles : ["terminal"]).includes(department) && (m.asset_target || "stock") === "futures").length,
+    [allModels, department]
+  );
 
   // Match the 4 standard benchmark sources from availableSources
   const benchmarkSources = useMemo(() => {
@@ -571,6 +584,36 @@ export function ModelDepartmentPanel({
             </button>
           </div>
         </div>
+        {subTab === "library" && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-slate-400">來源目標篩選：</span>
+              {(
+                [
+                  { key: "stock", label: `股票／ETF 目標 (${roleStockCount})` },
+                  { key: "futures", label: `期貨目標 (${roleFuturesCount})` },
+                  { key: "all", label: `全部含跨界 (${roleStockCount + roleFuturesCount})` }
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setTargetFilter(opt.key)}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    targetFilter === opt.key
+                      ? opt.key === "futures"
+                        ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50 font-medium"
+                        : "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50 font-medium"
+                      : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-slate-500">預設顯示股票／ETF 目標模型，可隨時切換跨界引用期貨模型</span>
+          </div>
+        )}
       </Card>
 
       {/* 子分頁 B：產出方法（終端方法與原料方法完全獨立！） */}
@@ -871,6 +914,15 @@ export function ModelDepartmentPanel({
                           </span>
                         )}
                         <CardTitle className="text-sm">{m.name}</CardTitle>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                            (m.asset_target || "stock") === "futures"
+                              ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                              : "border-sky-400/35 bg-sky-500/10 text-sky-200"
+                          }`}
+                        >
+                          {(m.asset_target || "stock") === "futures" ? "期貨目標" : "股票目標"}
+                        </span>
                         {beatsAll8 && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
                             <CheckCircle2 className="h-3 w-3" /> 8/8 達標可晉級

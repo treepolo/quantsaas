@@ -22,6 +22,7 @@ import { ControlResearchPage } from "../features/controlresearch/ControlResearch
 import { KlineInversePage } from "../features/klineinverse/KlineInversePage";
 import { EventStudyPage } from "../features/eventstudy/EventStudyPage";
 import { ResonanceSwingPage } from "../features/resonance/ResonanceSwingPage";
+import { FuturesHubPage } from "../features/resonance/FuturesHubPage";
 import { TWDispositionPage } from "../features/twdisposition/TWDispositionPage";
 
 function AuthGate() {
@@ -70,6 +71,7 @@ export function AppRouter() {
               <Route element={<FeatureGate feature="backtesting" />}>
                 <Route path="event-study" element={<EventStudyPage />} />
                 <Route path="resonance-swing" element={<ResonanceSwingPage />} />
+                <Route path="futures-leverage" element={<FuturesHubPage />} />
                 <Route path="tw-disposition" element={<TWDispositionPage />} />
                 <Route path="data" element={<MarketDataPage />} />
                 <Route path="generator" element={<MarketDataGeneratorPage />} />

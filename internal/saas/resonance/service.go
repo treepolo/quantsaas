@@ -108,6 +108,7 @@ type SavedModelDTO struct {
 	Notes          string            `json:"notes"`
 	Tags           string            `json:"tags"`
 	Roles          []string          `json:"roles,omitempty"`
+	AssetTarget    string            `json:"asset_target"`
 	SourceMethod   string            `json:"source_method,omitempty"`
 	StrategyNeed   string            `json:"strategy_need,omitempty"`
 	SourceTaskID   *uint             `json:"source_task_id,omitempty"`
@@ -129,6 +130,7 @@ type CreateSavedModelRequest struct {
 	Notes        string            `json:"notes"`
 	Tags         string            `json:"tags"`
 	Roles        []string          `json:"roles,omitempty"`
+	AssetTarget  string            `json:"asset_target,omitempty"`
 	SourceMethod string            `json:"source_method,omitempty"`
 	StrategyNeed string            `json:"strategy_need,omitempty"`
 	SourceTaskID *uint             `json:"source_task_id,omitempty"`
@@ -146,6 +148,7 @@ type UpdateSavedModelRequest struct {
 	Notes        string   `json:"notes"`
 	Tags         string   `json:"tags"`
 	Roles        []string `json:"roles,omitempty"`
+	AssetTarget  *string  `json:"asset_target,omitempty"`
 	SourceMethod *string  `json:"source_method,omitempty"`
 	StrategyNeed *string  `json:"strategy_need,omitempty"`
 }
@@ -1018,12 +1021,15 @@ func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedM
 	}
 	rolesBytes, _ := json.Marshal(roles)
 
+	assetTarget := normalizeAssetTarget(req.AssetTarget, req.Tags, req.SourceMethod)
+
 	row := saasstore.ResonanceSavedModel{
 		OwnerUserID:    userID,
 		Name:           name,
 		Notes:          strings.TrimSpace(req.Notes),
 		Tags:           strings.TrimSpace(req.Tags),
 		RolesJSON:      string(rolesBytes),
+		AssetTarget:    assetTarget,
 		SourceMethod:   strings.TrimSpace(req.SourceMethod),
 		StrategyNeed:   strings.TrimSpace(req.StrategyNeed),
 		SourceTaskID:   req.SourceTaskID,
@@ -1061,6 +1067,9 @@ func (s *Service) UpdateModel(ctx context.Context, userID uint, modelID uint, re
 	if req.Roles != nil {
 		b, _ := json.Marshal(req.Roles)
 		updates["roles_json"] = string(b)
+	}
+	if req.AssetTarget != nil {
+		updates["asset_target"] = normalizeAssetTarget(*req.AssetTarget, "", "")
 	}
 	if req.SourceMethod != nil {
 		updates["source_method"] = strings.TrimSpace(*req.SourceMethod)
@@ -1118,6 +1127,7 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 		Notes:          r.Notes,
 		Tags:           r.Tags,
 		Roles:          roles,
+		AssetTarget:    normalizeAssetTarget(r.AssetTarget, r.Tags, r.SourceMethod),
 		SourceMethod:   r.SourceMethod,
 		StrategyNeed:   r.StrategyNeed,
 		SourceTaskID:   r.SourceTaskID,
@@ -1159,6 +1169,7 @@ type PortfolioStrategyDTO struct {
 	RebalanceMode       string                         `json:"rebalance_mode"`
 	DispatchMethod      string                         `json:"dispatch_method,omitempty"`
 	BenchmarkScope      string                         `json:"benchmark_scope,omitempty"`
+	AssetTarget         string                         `json:"asset_target"`
 }
 
 type CreatePortfolioStrategyRequest struct {
@@ -1167,6 +1178,7 @@ type CreatePortfolioStrategyRequest struct {
 	Tags           string                         `json:"tags"`
 	DispatchMethod string                         `json:"dispatch_method,omitempty"`
 	BenchmarkScope string                         `json:"benchmark_scope,omitempty"`
+	AssetTarget    string                         `json:"asset_target,omitempty"`
 	Config         resengine.PortfolioConfig      `json:"config"`
 	Summary        resengine.PortfolioSummary     `json:"summary"`
 	Legs           []resengine.PortfolioLegResult `json:"legs,omitempty"`
@@ -1444,6 +1456,7 @@ func (s *Service) CreatePortfolioStrategy(ctx context.Context, userID uint, req 
 		RebalanceMode:       mode,
 		DispatchMethod:      strings.TrimSpace(req.DispatchMethod),
 		BenchmarkScope:      scope,
+		AssetTarget:         normalizeAssetTarget(req.AssetTarget, req.Tags, req.DispatchMethod),
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
@@ -1490,5 +1503,18 @@ func toPortfolioStrategyDTO(r saasstore.ResonancePortfolioStrategy) PortfolioStr
 		RebalanceMode:       r.RebalanceMode,
 		DispatchMethod:      r.DispatchMethod,
 		BenchmarkScope:      r.BenchmarkScope,
+		AssetTarget:         normalizeAssetTarget(r.AssetTarget, r.Tags, r.DispatchMethod),
 	}
+}
+
+func normalizeAssetTarget(explicit, tags, method string) string {
+	v := strings.ToLower(strings.TrimSpace(explicit))
+	if v == "futures" || v == "stock" {
+		return v
+	}
+	low := strings.ToLower(tags + " " + method)
+	if strings.Contains(low, "futures") || strings.Contains(low, "期貨") {
+		return "futures"
+	}
+	return "stock"
 }

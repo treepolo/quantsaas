@@ -405,3 +405,51 @@ func (h *ResonanceHandler) FuturesBacktest(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+func (h *ResonanceHandler) ListFuturesStrategies(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	items, err := h.service.ListFuturesStrategies(c.Request.Context(), currentUserID(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) CreateFuturesStrategy(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨策略庫服務未初始化"})
+		return
+	}
+	var req resonancesvc.CreateFuturesStrategyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	item, err := h.service.CreateFuturesStrategy(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *ResonanceHandler) DeleteFuturesStrategy(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨策略庫服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的期貨策略 ID"})
+		return
+	}
+	if err := h.service.DeleteFuturesStrategy(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}

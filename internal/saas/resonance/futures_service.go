@@ -11,6 +11,7 @@ import (
 	"time"
 
 	resengine "quantsaas/internal/resonance"
+	saasstore "quantsaas/internal/saas/store"
 )
 
 type FuturesBacktestRequest struct {
@@ -329,4 +330,127 @@ func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBac
 		Trades:  bt.Trades,
 		Yearly:  bt.Yearly,
 	}, nil
+}
+
+type FuturesStrategyDTO struct {
+	ID                  uint                             `json:"id"`
+	CreatedAt           time.Time                        `json:"created_at"`
+	UpdatedAt           time.Time                        `json:"updated_at"`
+	Name                string                           `json:"name"`
+	Notes               string                           `json:"notes"`
+	Tags                string                           `json:"tags"`
+	AssetTarget         string                           `json:"asset_target"`
+	ContractType        string                           `json:"contract_type"`
+	ExecMode            string                           `json:"exec_mode"`
+	ModelMode           string                           `json:"model_mode"`
+	Config              FuturesBacktestRequest           `json:"config"`
+	Summary             resengine.FuturesBacktestSummary `json:"summary"`
+	AnnualizedReturnPct float64                          `json:"annualized_return_pct"`
+	MaxDrawdownPct      float64                          `json:"max_drawdown_pct"`
+	CalmarRatio         float64                          `json:"calmar_ratio"`
+	MinMaintRatio       float64                          `json:"min_maint_ratio"`
+	MarginCallDays      int                              `json:"margin_call_days"`
+}
+
+type CreateFuturesStrategyRequest struct {
+	Name        string                 `json:"name"`
+	Notes       string                 `json:"notes"`
+	Tags        string                 `json:"tags"`
+	AssetTarget string                 `json:"asset_target,omitempty"`
+	Config      FuturesBacktestRequest `json:"config"`
+}
+
+func (s *Service) ListFuturesStrategies(ctx context.Context, userID uint) ([]FuturesStrategyDTO, error) {
+	var rows []saasstore.ResonanceFuturesStrategy
+	if err := s.db.WithContext(ctx).
+		Where("owner_user_id = ?", userID).
+		Order("id DESC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]FuturesStrategyDTO, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toFuturesStrategyDTO(r))
+	}
+	return out, nil
+}
+
+func (s *Service) CreateFuturesStrategy(ctx context.Context, userID uint, req CreateFuturesStrategyRequest) (*FuturesStrategyDTO, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = fmt.Sprintf("%s 期貨策略", strings.ToUpper(strings.TrimSpace(req.Config.ContractType)))
+	}
+	res, err := s.RunFuturesBacktest(ctx, userID, req.Config)
+	if err != nil {
+		return nil, fmt.Errorf("期貨策略實算失敗: %w", err)
+	}
+	cfgBytes, _ := json.Marshal(req.Config)
+	sumBytes, _ := json.Marshal(res.Summary)
+	at := strings.ToLower(strings.TrimSpace(req.AssetTarget))
+	if at != "stock" && at != "futures" {
+		at = "futures"
+	}
+	row := saasstore.ResonanceFuturesStrategy{
+		OwnerUserID:         userID,
+		Name:                name,
+		Notes:               strings.TrimSpace(req.Notes),
+		Tags:                strings.TrimSpace(req.Tags),
+		AssetTarget:         at,
+		ContractType:        res.Spec.Symbol,
+		ExecMode:            res.Spec.ExecMode,
+		ModelMode:           strings.TrimSpace(req.Config.ModelMode),
+		ConfigJSON:          string(cfgBytes),
+		SummaryJSON:         string(sumBytes),
+		AnnualizedReturnPct: res.Summary.AnnualizedReturnPct,
+		MaxDrawdownPct:      res.Summary.MaxDrawdownPct,
+		CalmarRatio:         res.Summary.CalmarRatio,
+		MinMaintRatio:       res.Summary.MinMaintRatio,
+		MarginCallDays:      res.Summary.MarginCallDays,
+	}
+	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
+		return nil, err
+	}
+	dto := toFuturesStrategyDTO(row)
+	return &dto, nil
+}
+
+func (s *Service) DeleteFuturesStrategy(ctx context.Context, userID uint, id uint) error {
+	res := s.db.WithContext(ctx).Where("id = ? AND owner_user_id = ?", id, userID).Delete(&saasstore.ResonanceFuturesStrategy{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("找不到指定的期貨策略")
+	}
+	return nil
+}
+
+func toFuturesStrategyDTO(r saasstore.ResonanceFuturesStrategy) FuturesStrategyDTO {
+	var cfg FuturesBacktestRequest
+	_ = json.Unmarshal([]byte(r.ConfigJSON), &cfg)
+	var sum resengine.FuturesBacktestSummary
+	_ = json.Unmarshal([]byte(r.SummaryJSON), &sum)
+	at := r.AssetTarget
+	if at == "" {
+		at = "futures"
+	}
+	return FuturesStrategyDTO{
+		ID:                  r.ID,
+		CreatedAt:           r.CreatedAt,
+		UpdatedAt:           r.UpdatedAt,
+		Name:                r.Name,
+		Notes:               r.Notes,
+		Tags:                r.Tags,
+		AssetTarget:         at,
+		ContractType:        r.ContractType,
+		ExecMode:            r.ExecMode,
+		ModelMode:           r.ModelMode,
+		Config:              cfg,
+		Summary:             sum,
+		AnnualizedReturnPct: r.AnnualizedReturnPct,
+		MaxDrawdownPct:      r.MaxDrawdownPct,
+		CalmarRatio:         r.CalmarRatio,
+		MinMaintRatio:       r.MinMaintRatio,
+		MarginCallDays:      r.MarginCallDays,
+	}
 }

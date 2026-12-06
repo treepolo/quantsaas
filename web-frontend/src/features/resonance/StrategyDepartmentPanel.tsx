@@ -84,6 +84,7 @@ export function StrategyDepartmentPanel({
   const qc = useQueryClient();
   const [subTab, setSubTab] = useState<"library" | "search" | "method">("library");
   const [scopeFilter, setScopeFilter] = useState<"all" | "standard_4" | "custom">("all");
+  const [targetFilter, setTargetFilter] = useState<"stock" | "futures" | "all">("stock");
 
   const strategiesQuery = useQuery({
     queryKey: ["resonance-portfolio-strategies"],
@@ -107,9 +108,13 @@ export function StrategyDepartmentPanel({
   const allStrategies = strategiesQuery.data?.items ?? [];
   const libraryModels = modelsQuery.data?.items ?? [];
   const filtered = useMemo(() => {
-    if (scopeFilter === "all") return allStrategies;
-    return allStrategies.filter((s) => (s.benchmark_scope || "custom") === scopeFilter);
-  }, [allStrategies, scopeFilter]);
+    return allStrategies.filter((s) => {
+      const t = s.asset_target || "stock";
+      if (targetFilter !== "all" && t !== targetFilter) return false;
+      if (scopeFilter === "all") return true;
+      return (s.benchmark_scope || "custom") === scopeFilter;
+    });
+  }, [allStrategies, scopeFilter, targetFilter]);
 
   const std4Count = allStrategies.filter((s) => s.benchmark_scope === "standard_4").length;
 
@@ -207,23 +212,43 @@ export function StrategyDepartmentPanel({
       {subTab === "library" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-xs">
-              {[
-                { key: "all" as const, label: `全部策略 (${allStrategies.length})` },
-                { key: "standard_4" as const, label: `標準四市基準 (${std4Count})` },
-                { key: "custom" as const, label: `歷史／其他成分 (${allStrategies.length - std4Count})` }
-              ].map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setScopeFilter(opt.key)}
-                  className={`rounded-md px-2.5 py-1 transition ${
-                    scopeFilter === opt.key ? "bg-sky-500/20 text-sky-200 font-medium" : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-xs">
+                {[
+                  { key: "stock" as const, label: "股票／ETF 策略" },
+                  { key: "futures" as const, label: "期貨策略" },
+                  { key: "all" as const, label: "全部" }
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setTargetFilter(opt.key)}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      targetFilter === opt.key ? "bg-teal-500/20 text-teal-200 font-medium" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-xs">
+                {[
+                  { key: "all" as const, label: `全部範圍 (${allStrategies.length})` },
+                  { key: "standard_4" as const, label: `標準四市基準 (${std4Count})` },
+                  { key: "custom" as const, label: `歷史／其他成分 (${allStrategies.length - std4Count})` }
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setScopeFilter(opt.key)}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      scopeFilter === opt.key ? "bg-sky-500/20 text-sky-200 font-medium" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <Button

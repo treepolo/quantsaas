@@ -2233,6 +2233,7 @@ type ResonanceSavedModel struct {
 	Notes          string  `gorm:"type:text"`
 	Tags           string  `gorm:"size:256"`
 	RolesJSON      string  `gorm:"type:text"` // JSON array e.g. ["terminal","ingredient"]
+	AssetTarget    string  `gorm:"size:24;not null;default:'stock';index"` // "stock" | "futures"
 	SourceMethod   string  `gorm:"size:128"`  // 來源方法
 	StrategyNeed   string  `gorm:"size:256"`  // 服務的策略需求
 	SourceTaskID   *uint   `gorm:"index"`
@@ -2272,10 +2273,36 @@ type ResonancePortfolioStrategy struct {
 	RebalanceMode       string  `gorm:"size:24;not null;default:quarterly"`
 	DispatchMethod      string  `gorm:"size:128"` // 策略調度方法說明
 	BenchmarkScope      string  `gorm:"size:32;not null;default:custom"` // "standard_4" | "custom"
+	AssetTarget         string  `gorm:"size:24;not null;default:'stock';index"` // "stock" | "futures"
 }
 
 func (ResonancePortfolioStrategy) TableName() string {
 	return "resonance_portfolio_strategies"
+}
+
+type ResonanceFuturesStrategy struct {
+	ID                  uint `gorm:"primaryKey"`
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	OwnerUserID         uint    `gorm:"not null;index"`
+	Name                string  `gorm:"size:128;not null"`
+	Notes               string  `gorm:"type:text"`
+	Tags                string  `gorm:"size:256"`
+	AssetTarget         string  `gorm:"size:24;not null;default:'futures';index"` // "futures" | "stock"
+	ContractType        string  `gorm:"size:32;not null;default:'TMF'"`
+	ExecMode            string  `gorm:"size:32;not null;default:'next_day_open'"`
+	ModelMode           string  `gorm:"size:32;not null;default:'quad_futures'"`
+	ConfigJSON          string  `gorm:"type:text;not null"`
+	SummaryJSON         string  `gorm:"type:text;not null"`
+	AnnualizedReturnPct float64 `gorm:"not null;default:0"`
+	MaxDrawdownPct      float64 `gorm:"not null;default:0"`
+	CalmarRatio         float64 `gorm:"not null;default:0"`
+	MinMaintRatio       float64 `gorm:"not null;default:0"`
+	MarginCallDays      int     `gorm:"not null;default:0"`
+}
+
+func (ResonanceFuturesStrategy) TableName() string {
+	return "resonance_futures_strategies"
 }
 
 type EventStateSnapshot struct {

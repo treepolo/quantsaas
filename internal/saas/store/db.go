@@ -201,6 +201,7 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&ResonanceSearchTask{},
 		&ResonanceSavedModel{},
 		&ResonancePortfolioStrategy{},
+		&ResonanceFuturesStrategy{},
 		&EventStateSnapshot{},
 	}
 

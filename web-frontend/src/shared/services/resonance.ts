@@ -341,6 +341,7 @@ export type ResonanceSavedModel = {
   notes: string;
   tags: string;
   roles?: Array<"terminal" | "ingredient">;
+  asset_target?: "stock" | "futures";
   source_method?: string;
   strategy_need?: string;
   source_task_id?: number;
@@ -489,6 +490,7 @@ export const resonanceApi = {
     notes?: string;
     tags?: string;
     roles?: Array<"terminal" | "ingredient">;
+    asset_target?: "stock" | "futures";
     source_method?: string;
     strategy_need?: string;
     source_task_id?: number;
@@ -512,6 +514,7 @@ export const resonanceApi = {
       notes?: string;
       tags?: string;
       roles?: Array<"terminal" | "ingredient">;
+      asset_target?: "stock" | "futures";
       source_method?: string;
       strategy_need?: string;
     }
@@ -585,7 +588,45 @@ export const resonanceApi = {
     apiFetch<ResonanceFuturesBacktestResponse>("/lab/resonance/futures/backtest", {
       method: "POST",
       body: JSON.stringify(payload)
-    })
+    }),
+
+  listFuturesStrategies: () =>
+    apiFetch<{ items: ResonanceFuturesStrategy[] }>("/lab/resonance/futures/strategies"),
+
+  createFuturesStrategy: (payload: {
+    name: string;
+    notes?: string;
+    tags?: string;
+    asset_target?: "futures" | "stock";
+    config: ResonanceFuturesBacktestRequest;
+  }) =>
+    apiFetch<ResonanceFuturesStrategy>("/lab/resonance/futures/strategies", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteFuturesStrategy: (id: number) =>
+    apiFetch<{ status: string }>(`/lab/resonance/futures/strategies/${id}`, { method: "DELETE" })
+};
+
+export type ResonanceFuturesStrategy = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  name: string;
+  notes: string;
+  tags: string;
+  asset_target: "futures" | "stock";
+  contract_type: ResonanceFuturesContractType | string;
+  exec_mode: ResonanceFuturesExecMode | string;
+  model_mode: ResonanceFuturesModelMode | string;
+  config: ResonanceFuturesBacktestRequest;
+  summary: ResonanceFuturesBacktestSummary;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  calmar_ratio: number;
+  min_maint_ratio: number;
+  margin_call_days: number;
 };
 
 export type ResonanceFuturesContractType = "TMF" | "MTX" | "TX" | "NYF_0050";
@@ -959,6 +1000,7 @@ export type ResonancePortfolioStrategy = {
   rebalance_mode: ResonanceRebalanceMode;
   dispatch_method?: string;
   benchmark_scope?: "standard_4" | "custom" | string;
+  asset_target?: "stock" | "futures";
 };
 
 export const STANDARD_4_BENCHMARKS = [

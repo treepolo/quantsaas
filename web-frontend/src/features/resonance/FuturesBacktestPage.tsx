@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Flame, Play, ShieldCheck } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, BookmarkPlus, CheckCircle2, Flame, Play, ShieldCheck } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -372,14 +372,27 @@ function FuturesKlineChart({
   );
 }
 
-export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSavedModel[] }) {
+export function FuturesBacktestPage({
+  savedModels,
+  mode = "strategy",
+  pendingConfig,
+  onClearPendingConfig
+}: {
+  savedModels: ResonanceSavedModel[];
+  mode?: "model" | "strategy";
+  pendingConfig?: Partial<ResonanceFuturesBacktestRequest> | null;
+  onClearPendingConfig?: () => void;
+}) {
+  const qc = useQueryClient();
   const [contractType, setContractType] = useState<ResonanceFuturesContractType>("TMF");
   const [execMode, setExecMode] = useState<ResonanceFuturesExecMode>("after_hours_open");
   const [initialCapital, setInitialCapital] = useState<number>(1000000);
-  const [modelMode, setModelMode] = useState<ResonanceFuturesModelMode>("single");
-  const [modelId, setModelId] = useState<number>(21);
-  const [mrBoost, setMrBoost] = useState<number>(0.35);
+  const [modelMode, setModelMode] = useState<ResonanceFuturesModelMode>(mode === "model" ? "single" : "quad_futures");
+  const [modelId, setModelId] = useState<number>(23);
+  const [modelSourceFilter, setModelSourceFilter] = useState<"futures" | "stock" | "all">("futures");
+  const [mrBoost, setMrBoost] = useState<number>(0.25);
   const [useMR3, setUseMR3] = useState<boolean>(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const [sizing, setSizing] = useState<ResonanceFuturesSizingParams>({
     vol_lookback: 20,
@@ -402,12 +415,63 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
   const [result, setResult] = useState<ResonanceFuturesBacktestResponse | null>(null);
   const [range, setRange] = useState<ChartRange | null>(null);
 
+  const filteredModels = useMemo(() => {
+    const list = savedModels.filter((m) => {
+      const t = m.asset_target || "stock";
+      if (modelSourceFilter === "all") return true;
+      return t === modelSourceFilter;
+    });
+    return list.length > 0 ? list : savedModels;
+  }, [savedModels, modelSourceFilter]);
+
   useEffect(() => {
-    if (savedModels.length > 0 && !savedModels.some((m) => m.id === modelId)) {
-      const h6 = savedModels.find((m) => m.id === 21 || /H6-Pro/i.test(m.name));
-      setModelId(h6 ? h6.id : savedModels[0].id);
+    if (filteredModels.length > 0 && !filteredModels.some((m) => m.id === modelId)) {
+      setModelId(filteredModels[0].id);
     }
-  }, [savedModels, modelId]);
+  }, [filteredModels, modelId]);
+
+  useEffect(() => {
+    if (mode === "model" && modelMode !== "single") {
+      setModelMode("single");
+    }
+  }, [mode, modelMode]);
+
+  const saveStrategyMutation = useMutation({
+    mutationFn: () => {
+      const defaultName =
+        modelMode === "quad_futures"
+          ? `四引擎期貨 (${contractType}・${execMode === "after_hours_open" ? "夜盤15:00" : "日盤08:45"}・上限${sizing.max_long_lev}x)`
+          : modelMode === "tri_engine"
+            ? `三引擎期貨 (${contractType}・上限${sizing.max_long_lev}x)`
+            : `單模型 #${modelId} 期貨 (${contractType}・上限${sizing.max_long_lev}x)`;
+      const name = window.prompt("請輸入期貨策略名稱：", defaultName);
+      if (!name || !name.trim()) return Promise.reject(new Error("已取消儲存"));
+      const sMs = startDate ? new Date(`${startDate}T00:00:00Z`).getTime() : undefined;
+      const eMs = endDate ? new Date(`${endDate}T23:59:59Z`).getTime() : undefined;
+      return resonanceApi.createFuturesStrategy({
+        name: name.trim(),
+        notes: `目標年化波動 ${sizing.target_vol_pct}% / 多上限 ${sizing.max_long_lev}x / 空上限 ${sizing.max_short_lev}x / 加碼 ${sizing.pyramid_mult}`,
+        tags: `futures,${contractType.toLowerCase()},${modelMode}`,
+        asset_target: "futures",
+        config: {
+          contract_type: contractType,
+          exec_mode: contractType === "NYF_0050" ? "next_day_open" : execMode,
+          initial_capital: initialCapital,
+          model_mode: modelMode,
+          model_id: modelId,
+          mr_boost: mrBoost,
+          use_mr3: useMR3,
+          sizing,
+          start_time_ms: sMs,
+          end_time_ms: eMs
+        }
+      });
+    },
+    onSuccess: (created) => {
+      setSaveNotice(`已存入期貨策略庫：${created.name}`);
+      qc.invalidateQueries({ queryKey: ["resonance-futures-strategies"] });
+    }
+  });
 
   const runMutation = useMutation({
     mutationFn: (override?: Partial<ResonanceFuturesBacktestRequest>) => {
@@ -445,6 +509,38 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
       setRange({ start: 0, end: Math.max(0, data.bars.length - 1) });
     }
   });
+
+  useEffect(() => {
+    if (!pendingConfig) return;
+    const ct = (pendingConfig.contract_type as ResonanceFuturesContractType) || "TMF";
+    const em: ResonanceFuturesExecMode =
+      ct === "NYF_0050" ? "next_day_open" : ((pendingConfig.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
+    const mm: ResonanceFuturesModelMode =
+      mode === "model" ? "single" : ((pendingConfig.model_mode as ResonanceFuturesModelMode) || "quad_futures");
+    setContractType(ct);
+    setExecMode(em);
+    if (pendingConfig.initial_capital) setInitialCapital(pendingConfig.initial_capital);
+    setModelMode(mm);
+    if (pendingConfig.model_id) {
+      setModelId(pendingConfig.model_id);
+      const targetModel = savedModels.find((m) => m.id === pendingConfig.model_id);
+      if (targetModel && (targetModel.asset_target || "stock") !== modelSourceFilter) {
+        setModelSourceFilter("all");
+      }
+    }
+    if (pendingConfig.mr_boost !== undefined) setMrBoost(pendingConfig.mr_boost);
+    if (pendingConfig.use_mr3 !== undefined) setUseMR3(pendingConfig.use_mr3);
+    if (pendingConfig.sizing) setSizing(pendingConfig.sizing);
+    setStartDate(pendingConfig.start_time_ms ? fmtDate(pendingConfig.start_time_ms) : "2005-01-01");
+    setEndDate(pendingConfig.end_time_ms ? fmtDate(pendingConfig.end_time_ms) : "");
+    runMutation.mutate({
+      ...pendingConfig,
+      contract_type: ct,
+      exec_mode: em,
+      model_mode: mm
+    });
+    onClearPendingConfig?.();
+  }, [pendingConfig]);
 
   const applyPreset = (
     name:
@@ -743,20 +839,43 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
             <div>
               <CardTitle className="flex items-center gap-2">
                 <Flame className="h-4 w-4 text-amber-400" />
-                期貨離散口數・浮動槓桿日線回測（台指期 / 0050 股期）
+                {mode === "model"
+                  ? "期貨單模型回測（離散整數口數・浮動槓桿）"
+                  : "期貨策略回測（多引擎合成・離散口數・日夜盤分離）"}
               </CardTitle>
               <p className="mt-1 text-xs text-slate-400">
                 嚴格日線（1d）收盤訊號、真實整數口數加減碼、期交所稅費滑價與換月價差扣算，並逐日以盤中極值檢核 Option B 零追繳防線（維持率永不低於 1.0x）。
               </p>
             </div>
-            <Button icon={Play} loading={runMutation.isPending} onClick={() => runMutation.mutate(undefined)}>
-              執行期貨回測
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button icon={Play} loading={runMutation.isPending} onClick={() => runMutation.mutate(undefined)}>
+                執行期貨回測
+              </Button>
+              {mode === "strategy" && result && (
+                <Button
+                  variant="secondary"
+                  icon={BookmarkPlus}
+                  loading={saveStrategyMutation.isPending}
+                  onClick={() => saveStrategyMutation.mutate()}
+                >
+                  存入期貨策略庫
+                </Button>
+              )}
+            </div>
           </div>
         </CardHeader>
 
         <div className="space-y-4 px-5 pb-5">
-          {/* 快速範例列 */}
+          {saveNotice && (
+            <div className="flex items-center justify-between rounded-lg border border-teal-500/40 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+              <span>{saveNotice}</span>
+              <button type="button" className="text-teal-300 hover:underline" onClick={() => setSaveNotice(null)}>
+                關閉
+              </button>
+            </div>
+          )}
+          {/* 快速範例列（僅策略回測顯示） */}
+          {mode === "strategy" && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs">
             <span className="font-semibold text-amber-300">一鍵套用驗證組合：</span>
             <button
@@ -764,37 +883,38 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
               onClick={() => applyPreset("quad_strict_day")}
               className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/25"
             >
-              🏆 四引擎期貨・嚴控回撤 (2005~今含海嘯)
+              四引擎期貨・穩健檔 (上限 4x・2005~今)
             </button>
             <button
               type="button"
               onClick={() => applyPreset("quad_agg_night")}
               className="rounded-lg border border-rose-400/50 bg-rose-500/15 px-2.5 py-1 font-medium text-rose-200 hover:bg-rose-500/25"
             >
-              🔥 四引擎期貨・高攻破百・夜盤 15:00
+              四引擎期貨・積極檔 (上限 6x・夜盤 15:00)
             </button>
             <button
               type="button"
               onClick={() => applyPreset("quad_agg_0050")}
               className="rounded-lg border border-violet-400/50 bg-violet-500/15 px-2.5 py-1 font-medium text-violet-200 hover:bg-violet-500/25"
             >
-              💎 四引擎期貨・0050股期 (2005~今含海嘯)
+              四引擎期貨・0050股期 (上限 6x・2005~今)
             </button>
             <button
               type="button"
               onClick={() => applyPreset("tmf_h6_night")}
               className="rounded-lg border border-amber-400/30 bg-slate-900/80 px-2.5 py-1 text-amber-200 hover:bg-amber-500/20"
             >
-              微台 TMF・H6-Pro・夜盤 15:00
+              微台 TMF・H6-Pro (股票模型跨界・夜盤)
             </button>
             <button
               type="button"
               onClick={() => applyPreset("tmf_tri_night")}
               className="rounded-lg border border-teal-400/30 bg-slate-900/80 px-2.5 py-1 text-teal-200 hover:bg-teal-500/20"
             >
-              微台 TMF・三引擎正交融合・夜盤 15:00
+              微台 TMF・三引擎融合 (股票模型跨界・夜盤)
             </button>
           </div>
+          )}
 
           {/* 第一排：契約、執行時點、初始本金、訊號來源 */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
@@ -844,6 +964,7 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
               />
             </div>
 
+            {mode === "strategy" && (
             <div>
               <label className={labelClass}>訊號引擎模式</label>
               <select
@@ -856,18 +977,43 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
                 <option value="single">單一保存模型</option>
               </select>
             </div>
+            )}
 
             {modelMode === "single" ? (
-              <div>
-                <label className={labelClass}>選擇訊號模型</label>
+              <div className={mode === "model" ? "lg:col-span-2" : ""}>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-400">選擇訊號模型</label>
+                  <div className="inline-flex gap-1 text-[10px]">
+                    {(
+                      [
+                        { key: "futures", label: "期貨" },
+                        { key: "stock", label: "股票" },
+                        { key: "all", label: "全部" }
+                      ] as const
+                    ).map((o) => (
+                      <button
+                        key={o.key}
+                        type="button"
+                        onClick={() => setModelSourceFilter(o.key)}
+                        className={`rounded px-1.5 py-0.5 ${
+                          modelSourceFilter === o.key
+                            ? "bg-amber-500/25 text-amber-200"
+                            : "bg-slate-900 text-slate-500 hover:text-slate-300"
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <select
                   className={inputClass}
                   value={modelId}
                   onChange={(e) => setModelId(Number(e.target.value))}
                 >
-                  {savedModels.map((m) => (
+                  {filteredModels.map((m) => (
                     <option key={m.id} value={m.id}>
-                      #{m.id} {formatModelSelectLabel(m)}
+                      [{(m.asset_target || "stock") === "futures" ? "期貨" : "股票"}] #{m.id} {formatModelSelectLabel(m)}
                     </option>
                   ))}
                 </select>
