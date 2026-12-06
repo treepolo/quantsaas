@@ -888,10 +888,20 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
                 className="rounded border border-white/10 bg-slate-900/70 px-2 py-1 text-slate-300 hover:border-teal-400/40"
                 onClick={() => {
                   setStartDate("2000-01-01");
-                  setEndDate("2015-12-31");
+                  setEndDate("2004-12-31");
                 }}
               >
-                訓練 (&lt;2016)
+                訓練 (&lt;2005 含網路泡沫)
+              </button>
+              <button
+                type="button"
+                className="rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-amber-200 hover:bg-amber-500/20"
+                onClick={() => {
+                  setStartDate("2005-01-01");
+                  setEndDate("");
+                }}
+              >
+                盲測 (2005~今 含金融海嘯)
               </button>
               <button
                 type="button"
@@ -901,7 +911,7 @@ export function FuturesBacktestPage({ savedModels }: { savedModels: ResonanceSav
                   setEndDate("");
                 }}
               >
-                盲測 (2016~今)
+                現代盲測 (2016~今)
               </button>
               <button
                 type="button"
