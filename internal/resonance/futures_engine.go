@@ -1,0 +1,1161 @@
+package resonance
+
+import (
+	"fmt"
+	"math"
+	"time"
+)
+
+const (
+	FuturesExecNextDayOpen    = "next_day_open"    // 日盤收盤訊號 -> 隔日日盤開盤執行
+	FuturesExecAfterHoursOpen = "after_hours_open" // 日盤收盤訊號 -> 當日下午夜盤(15:00)開盤執行
+)
+
+// FuturesBar 支援純日盤與夜盤分離檢核的期貨日線結構。
+type FuturesBar struct {
+	TimeMs  int64   `json:"time_ms"`
+	Open    float64 `json:"open"`
+	High    float64 `json:"high"`
+	Low     float64 `json:"low"`
+	Close   float64 `json:"close"`
+	Rolled  bool    `json:"rolled,omitempty"`   // 當日是否為近月換月轉倉日
+	RollGap float64 `json:"roll_gap,omitempty"` // 換月價差 (close_new(t-1) - close_old(t-1))，避免除息換月製造假跳空損益
+	AHOpen  float64 `json:"ah_open,omitempty"`
+	AHHigh  float64 `json:"ah_high,omitempty"`
+	AHLow   float64 `json:"ah_low,omitempty"`
+	AHClose float64 `json:"ah_close,omitempty"`
+}
+
+// FuturesContractSpec 定義台灣期交所或訓練市場的真實契約規格與交易摩擦。
+type FuturesContractSpec struct {
+	Symbol            string  `json:"symbol"`
+	Multiplier        float64 `json:"multiplier"`          // 微台=10, 小台=50, 大台=200, 0050股期=10000
+	InitialMarginRate float64 `json:"initial_margin_rate"` // 台指期 ~0.085, 0050股期 0.135
+	MaintMarginRate   float64 `json:"maint_margin_rate"`   // 台指期 ~0.065, 0050股期 0.1035
+	TaxRate           float64 `json:"tax_rate"`            // 期交稅單邊 0.00002 (十萬分之二)
+	FeeSlipRate       float64 `json:"fee_slip_rate"`       // 手續費+滑價單邊 (如 0.0002 = 2 bps)
+	InitialCapital    float64 `json:"initial_capital"`     // 初始本金 (TWD)，如 1,000,000
+	CashBufferRate    float64 `json:"cash_buffer_rate"`    // 預留現金緩衝比例，避免貼著原始保證金開倉
+	ExecMode          string  `json:"exec_mode"`           // next_day_open | after_hours_open
+}
+
+func SpecMicroTX(initialCapital float64, execMode string) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 1_000_000
+	}
+	if execMode == "" {
+		execMode = FuturesExecNextDayOpen
+	}
+	return FuturesContractSpec{
+		Symbol:            "TMF",
+		Multiplier:        10.0,
+		InitialMarginRate: 0.085,
+		MaintMarginRate:   0.065,
+		TaxRate:           0.00002,
+		FeeSlipRate:       0.00018, // ~4 pts on 22,000 (fee + 2-3 ticks slippage)
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          execMode,
+	}
+}
+
+func Spec0050Futures(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 3_000_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "NYF_0050",
+		Multiplier:        10_000.0, // 1口 = 10張 = 10,000股
+		InitialMarginRate: 0.135,
+		MaintMarginRate:   0.1035,
+		TaxRate:           0.00002,
+		FeeSlipRate:       0.00028, // 略高於台指期的流動性滑價
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+// SpecGenericTrainProxy 供美股/跨市場訓練使用的標準化期貨契約（將每口名目控制在初始資金的 ~2.5% 以模擬微台粒度）。
+func SpecGenericTrainProxy(symbol string, refPrice float64) FuturesContractSpec {
+	initCap := 1_000_000.0
+	mult := 1.0
+	if refPrice > 0 {
+		// Target ~25,000 notional per contract (same 2.5% granularity as TMF on 10M or ~20% on 1M -> use 10% granularity = 100,000)
+		mult = math.Max(1.0, math.Round(100_000.0/refPrice))
+	}
+	return FuturesContractSpec{
+		Symbol:            symbol,
+		Multiplier:        mult,
+		InitialMarginRate: 0.085,
+		MaintMarginRate:   0.065,
+		TaxRate:           0.00002,
+		FeeSlipRate:       0.00018,
+		InitialCapital:    initCap,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+// FuturesModelParams 通用期貨浮動槓桿模型參數（全部可由引擎搜尋，零手調）。
+type FuturesModelParams struct {
+	FastMA          int     `json:"fast_ma"`           // 快均線 (5..20)
+	MidMA           int     `json:"mid_ma"`            // 中均線 (15..45)
+	SlowMA          int     `json:"slow_ma"`           // 慢均線 (40..150)
+	BreakoutLen     int     `json:"breakout_len"`      // Donchian 突破窗口 (0=關, 10..60)
+	RSIPeriod       int     `json:"rsi_period"`        // RSI 週期 (14)
+	RSILongMin      float64 `json:"rsi_long_min"`      // 做多最低 RSI (45..58)
+	RSIShortMax     float64 `json:"rsi_short_max"`     // 做空最高 RSI (40..52)
+	ATRPeriod       int     `json:"atr_period"`        // ATR 週期 (14)
+	TrailATRMult    float64 `json:"trail_atr_mult"`    // 移動停損 ATR 倍數 (1.8..4.5)
+	ExitConfirmDays int     `json:"exit_confirm_days"` // 均線跌破確認天數 (1..3)
+	AllowShort      bool    `json:"allow_short"`       // 是否允許熊市放空
+	ShortLevScale   float64 `json:"short_lev_scale"`   // 做空槓桿縮放比例 (0.3..1.0)
+	VolLookback     int     `json:"vol_lookback"`      // 波動率回看天數 (10..30)
+	TargetVolPct    float64 `json:"target_vol_pct"`    // 目標年化波動率% (30..110)
+	MaxLongLev      float64 `json:"max_long_lev"`      // 做多最大浮動槓桿上限 (2.0..7.0)
+	MaxShortLev     float64 `json:"max_short_lev"`     // 做空最大浮動槓桿上限 (1.0..4.5)
+	PyramidMult     float64 `json:"pyramid_mult"`      // 浮盈利潤墊加碼係數 (0..12，浮盈 10% -> 加碼 1.2x)
+	RebalDeadband   float64 `json:"rebal_deadband"`    // 口數調整緩衝帶 (0.15..0.35)
+	DnVolBrakeLB    int     `json:"dn_vol_brake_lb"`   // 短期下行波動快煞車天數 (5..15, 0=關)
+	DnVolBrakePct   float64 `json:"dn_vol_brake_pct"`  // 短期下行波動煞車門檻% (30..75)
+}
+
+type FuturesEquityPoint struct {
+	TimeMs        int64   `json:"time_ms"`
+	Equity        float64 `json:"equity"`
+	Contracts     int     `json:"contracts"`
+	FloatLeverage float64 `json:"float_leverage"`
+	MaintRatio    float64 `json:"maint_ratio"` // 盤中最低維持率 (equity / maintMargin; < 1.0 = 追繳!)
+	DrawdownPct   float64 `json:"drawdown_pct"`
+}
+
+type FuturesTradeRecord struct {
+	Side          string  `json:"side"`
+	EntryTimeMs   int64   `json:"entry_time_ms"`
+	ExitTimeMs    int64   `json:"exit_time_ms"`
+	EntryPrice    float64 `json:"entry_price"`
+	ExitPrice     float64 `json:"exit_price"`
+	MaxContracts  int     `json:"max_contracts"`
+	PeakLeverage  float64 `json:"peak_leverage"`
+	PnL           float64 `json:"pnl"`
+	ReturnOnEqPct float64 `json:"return_on_eq_pct"`
+	HoldBars      int     `json:"hold_bars"`
+	ExitReason    string  `json:"exit_reason"`
+}
+
+type FuturesBacktestSummary struct {
+	InitialCapital      float64 `json:"initial_capital"`
+	FinalEquity         float64 `json:"final_equity"`
+	TotalReturnPct      float64 `json:"total_return_pct"`
+	AnnualizedReturnPct float64 `json:"annualized_return_pct"`
+	MaxDrawdownPct      float64 `json:"max_drawdown_pct"`
+	CalmarRatio         float64 `json:"calmar_ratio"`
+	MaxUnderwaterMonths float64 `json:"max_underwater_months"`
+	YearlyWinRatePct    float64 `json:"yearly_win_rate_pct"`
+	TradeCount          int     `json:"trade_count"`
+	WinRatePct          float64 `json:"win_rate_pct"`
+	AvgFloatLev         float64 `json:"avg_float_lev"`
+	PeakFloatLev        float64 `json:"peak_float_lev"`
+	MinMaintRatio       float64 `json:"min_maint_ratio"` // 全歷史盤中最低維持率 (>= 1.0 才通過 Option B!)
+	MarginCallDays      int     `json:"margin_call_days"`
+	BlownUp             bool    `json:"blown_up"`
+	TotalCostPaid       float64 `json:"total_cost_paid"`
+	RollCount           int     `json:"roll_count"`
+}
+
+type FuturesBacktestResult struct {
+	Spec    FuturesContractSpec    `json:"spec"`
+	Params  FuturesModelParams     `json:"params"`
+	Summary FuturesBacktestSummary `json:"summary"`
+	Equity  []FuturesEquityPoint   `json:"equity,omitempty"`
+	Trades  []FuturesTradeRecord   `json:"trades,omitempty"`
+	Yearly  map[int]float64        `json:"yearly,omitempty"`
+}
+
+// FuturesSizingParams 控制期貨浮動槓桿、浮盈加碼、下行波煞車與離散口數調倉緩衝。
+type FuturesSizingParams struct {
+	VolLookback   int     `json:"vol_lookback"`    // 波動率回看天數 (10..30)
+	TargetVolPct  float64 `json:"target_vol_pct"`  // 目標年化波動率% (35..160)
+	MaxLongLev    float64 `json:"max_long_lev"`    // 做多最大浮動槓桿上限 (2.0..8.0)
+	MaxShortLev   float64 `json:"max_short_lev"`   // 做空最大浮動槓桿上限 (1.0..5.0)
+	ShortLevScale float64 `json:"short_lev_scale"` // 做空槓桿縮放比例 (0.3..1.0)
+	PyramidMult   float64 `json:"pyramid_mult"`    // 浮盈利潤墊加碼係數 (0..15)
+	RebalDeadband float64 `json:"rebal_deadband"`  // 口數調整緩衝帶 (0.10..0.35)
+	DnVolBrakeLB  int     `json:"dn_vol_brake_lb"` // 短期下行波動快煞車天數 (5..15, 0=關)
+	DnVolBrakePct float64 `json:"dn_vol_brake_pct"`// 短期下行波動煞車門檻% (30..90)
+	MinConviction float64 `json:"min_conviction"`  // 最小開倉信念門檻 (0.05..0.40)
+	DDGovFloorPct float64 `json:"dd_gov_floor_pct"`// CPPI 回撤煞車地板% (如 45 = 回撤逼近 -45% 時指數降槓桿; 0=關)
+	DDGovPower    float64 `json:"dd_gov_power"`    // CPPI 降槓桿曲線指數 (1.0..2.5, 預設 1.5)
+}
+
+// RunFuturesFromConviction 以任意嚴格因果訊號信念序列 conv[i] ∈ [-1, +1] 執行離散整數口數期貨回測。
+// conv[i] 為 bar[i] 收盤時產生之訊號，於 bar[i+1] 開盤（或夜盤開盤）執行，嚴格無未來洩漏。
+func RunFuturesFromConviction(
+	bars []FuturesBar,
+	spec FuturesContractSpec,
+	conv []float64,
+	sz FuturesSizingParams,
+	warmup int,
+	keepCurves bool,
+) (FuturesBacktestResult, error) {
+	n := len(bars)
+	if n < 220 || len(conv) != n {
+		return FuturesBacktestResult{}, fmt.Errorf("K線與訊號長度不符 (%d vs %d)", n, len(conv))
+	}
+	if warmup < 25 {
+		warmup = 25
+	}
+	if warmup >= n-20 {
+		return FuturesBacktestResult{}, fmt.Errorf("暖機長度過長")
+	}
+
+	volLB := maxInt(5, sz.VolLookback)
+	dnLB := sz.DnVolBrakeLB
+	rets := make([]float64, n)
+	rvol := make([]float64, n)
+	dnvol := make([]float64, n)
+	for i := 1; i < n; i++ {
+		if bars[i-1].Close > 0 {
+			rets[i] = bars[i].Close/bars[i-1].Close - 1.0
+		}
+		if i >= volLB {
+			s2 := 0.0
+			for j := i - volLB + 1; j <= i; j++ {
+				s2 += rets[j] * rets[j]
+			}
+			rvol[i] = math.Max(0.06, math.Sqrt((s2/float64(volLB))*252.0))
+		} else {
+			rvol[i] = 0.20
+		}
+		if dnLB > 0 && i >= dnLB {
+			sn2 := 0.0
+			for j := i - dnLB + 1; j <= i; j++ {
+				if rets[j] < 0 {
+					sn2 += rets[j] * rets[j]
+				}
+			}
+			dnvol[i] = math.Max(0.05, math.Sqrt((sn2/float64(dnLB))*252.0))
+		}
+	}
+
+	equity := spec.InitialCapital
+	peakEq := equity
+	peakTime := bars[warmup].TimeMs
+	maxDD := 0.0
+	maxUWDays := 0
+
+	curN := 0
+	prevClose := bars[warmup].Close
+	entryEq := equity
+	entryPrice := 0.0
+	entryTime := int64(0)
+	maxAbsN := 0
+	peakTradeLev := 0.0
+	holdBars := 0
+
+	minMaintRatio := 999.0
+	marginCallDays := 0
+	blownUp := false
+	totalCost := 0.0
+	rollCount := 0
+	sumLev := 0.0
+	peakLev := 0.0
+	levDays := 0
+
+	var eqCurve []FuturesEquityPoint
+	var trades []FuturesTradeRecord
+	if keepCurves {
+		eqCurve = make([]FuturesEquityPoint, 0, n-warmup)
+	}
+	yrStart := make(map[int]float64)
+	yrEnd := make(map[int]float64)
+
+	plannedDir := 0
+	plannedTargetLev := 0.0
+	mult := spec.Multiplier
+	useAH := spec.ExecMode == FuturesExecAfterHoursOpen
+	minConv := sz.MinConviction
+	if minConv <= 0 {
+		minConv = 0.05
+	}
+
+	for i := warmup; i < n; i++ {
+		b := bars[i]
+		execPx := b.Open
+		if useAH && b.AHOpen > 0 {
+			execPx = b.AHOpen
+		}
+		if execPx <= 0 {
+			execPx = b.Close
+		}
+
+		// Step A: Overnight gap PnL on curN (subtract exact calendar-spread RollGap on roll days!)
+		if b.Rolled && b.RollGap != 0 {
+			prevClose += b.RollGap
+		}
+		if curN != 0 {
+			gapPnL := float64(curN) * mult * (execPx - prevClose)
+			equity += gapPnL
+			maintReq := math.Abs(float64(curN)) * mult * execPx * spec.MaintMarginRate
+			if maintReq > 0 {
+				mr := equity / maintReq
+				if mr < minMaintRatio {
+					minMaintRatio = mr
+				}
+				if mr < 1.0 {
+					marginCallDays++
+				}
+			}
+			if equity <= 0 {
+				blownUp = true
+				equity = 0
+				curN = 0
+				break
+			}
+		}
+
+		// Step B: Discrete integer target contracts
+		targetN := 0
+		if plannedDir != 0 && equity > 0 && plannedTargetLev > 0 {
+			refNotional := execPx * mult
+			rawN := int(math.Floor((equity * plannedTargetLev) / refNotional))
+			maxMarginN := int(math.Floor((equity * (1.0 - spec.CashBufferRate)) / (refNotional * spec.InitialMarginRate)))
+			if rawN > maxMarginN {
+				rawN = maxMarginN
+			}
+			if rawN < 0 {
+				rawN = 0
+			}
+			targetN = plannedDir * rawN
+		}
+		if curN != 0 && targetN != 0 && ((curN > 0 && targetN > 0) || (curN < 0 && targetN < 0)) {
+			diff := math.Abs(float64(targetN - curN))
+			if diff/math.Max(1.0, math.Abs(float64(curN))) < sz.RebalDeadband {
+				targetN = curN
+			}
+		}
+
+		// Step C: Execute delta contracts
+		dN := targetN - curN
+		if dN != 0 {
+			gapSize := math.Abs(execPx/prevClose - 1.0)
+			slipMult := 1.0
+			if gapSize >= 0.03 {
+				slipMult = 2.0
+			}
+			cost := math.Abs(float64(dN)) * mult * execPx * (spec.TaxRate + spec.FeeSlipRate*slipMult)
+			equity -= cost
+			totalCost += cost
+
+			if curN != 0 && (targetN == 0 || (curN > 0 && targetN < 0) || (curN < 0 && targetN > 0)) {
+				retOnEq := 0.0
+				if entryEq > 0 {
+					retOnEq = (equity/entryEq - 1.0) * 100.0
+				}
+				sideStr := "long"
+				if curN < 0 {
+					sideStr = "short"
+				}
+				trades = append(trades, FuturesTradeRecord{
+					Side:          sideStr,
+					EntryTimeMs:   entryTime,
+					ExitTimeMs:    b.TimeMs,
+					EntryPrice:    entryPrice,
+					ExitPrice:     execPx,
+					MaxContracts:  maxAbsN,
+					PeakLeverage:  round2(peakTradeLev),
+					PnL:           round2(equity - entryEq),
+					ReturnOnEqPct: round2(retOnEq),
+					HoldBars:      holdBars,
+					ExitReason:    "訊號平倉",
+				})
+				curN = 0
+				holdBars = 0
+				maxAbsN = 0
+				peakTradeLev = 0
+			}
+			if curN == 0 && targetN != 0 {
+				entryEq = equity
+				entryPrice = execPx
+				entryTime = b.TimeMs
+				holdBars = 0
+				maxAbsN = int(math.Abs(float64(targetN)))
+				peakTradeLev = (float64(maxAbsN) * mult * execPx) / math.Max(1.0, equity)
+			}
+			curN = targetN
+			if absN := int(math.Abs(float64(curN))); absN > maxAbsN {
+				maxAbsN = absN
+			}
+		}
+
+		if b.Rolled && curN != 0 {
+			rollCost := math.Abs(float64(curN)) * mult * execPx * (spec.TaxRate*2.0 + spec.FeeSlipRate*1.5)
+			equity -= rollCost
+			totalCost += rollCost
+			rollCount++
+		}
+
+		// Step D: Intraday Option B Worst-Case Margin Check
+		dayMaintRatio := 999.0
+		if curN != 0 {
+			worstPx := b.Low
+			if curN < 0 {
+				worstPx = b.High
+			}
+			if useAH && b.AHLow > 0 && b.AHHigh > 0 {
+				if curN > 0 && b.AHLow < worstPx {
+					worstPx = b.AHLow
+				}
+				if curN < 0 && b.AHHigh > worstPx {
+					worstPx = b.AHHigh
+				}
+			}
+			worstEq := equity + float64(curN)*mult*(worstPx-execPx)
+			maintReq := math.Abs(float64(curN)) * mult * worstPx * spec.MaintMarginRate
+			if maintReq > 0 {
+				dayMaintRatio = worstEq / maintReq
+				if dayMaintRatio < minMaintRatio {
+					minMaintRatio = dayMaintRatio
+				}
+				if dayMaintRatio < 1.0 {
+					marginCallDays++
+				}
+			}
+			if worstEq <= 0 {
+				blownUp = true
+				equity = 0
+				curN = 0
+				break
+			}
+			equity += float64(curN) * mult * (b.Close - execPx)
+			if equity <= 0 {
+				blownUp = true
+				equity = 0
+				curN = 0
+				break
+			}
+			holdBars++
+		}
+
+		floatLev := 0.0
+		if curN != 0 && equity > 0 {
+			floatLev = (math.Abs(float64(curN)) * mult * b.Close) / equity
+			if floatLev > peakLev {
+				peakLev = floatLev
+			}
+			if floatLev > peakTradeLev {
+				peakTradeLev = floatLev
+			}
+		}
+		sumLev += floatLev
+		levDays++
+
+		if equity >= peakEq {
+			peakEq = equity
+			peakTime = b.TimeMs
+		} else {
+			dd := (equity/peakEq - 1.0) * 100.0
+			if dd < maxDD {
+				maxDD = dd
+			}
+			dDays := int((b.TimeMs - peakTime) / (86400 * 1000))
+			if dDays > maxUWDays {
+				maxUWDays = dDays
+			}
+		}
+		curDD := (equity/peakEq - 1.0) * 100.0
+		yr := time.UnixMilli(b.TimeMs).UTC().Year()
+		if _, ok := yrStart[yr]; !ok {
+			yrStart[yr] = equity
+		}
+		yrEnd[yr] = equity
+
+		if keepCurves {
+			eqCurve = append(eqCurve, FuturesEquityPoint{
+				TimeMs:        b.TimeMs,
+				Equity:        round2(equity),
+				Contracts:     curN,
+				FloatLeverage: round2(floatLev),
+				MaintRatio:    round2(math.Min(99.9, dayMaintRatio)),
+				DrawdownPct:   round2(curDD),
+			})
+		}
+
+		// Step E: End-of-day causal conviction -> next-day target floating leverage
+		prevClose = b.Close
+		cv := conv[i]
+		if math.Abs(cv) < minConv {
+			plannedDir = 0
+			plannedTargetLev = 0
+		} else {
+			if cv > 0 {
+				plannedDir = 1
+			} else {
+				plannedDir = -1
+			}
+			baseLev := (sz.TargetVolPct / 100.0) / math.Max(0.06, rvol[i])
+			if sz.DnVolBrakeLB > 0 && sz.DnVolBrakePct > 0 && dnvol[i] > 0 {
+				brakeLev := (sz.DnVolBrakePct / 100.0) / dnvol[i]
+				if brakeLev < baseLev {
+					baseLev = brakeLev
+				}
+			}
+			if sz.PyramidMult > 0 && curN != 0 && ((curN > 0 && plannedDir > 0) || (curN < 0 && plannedDir < 0)) && entryEq > 0 {
+				openProfitFrac := (equity - entryEq) / entryEq
+				if openProfitFrac > 0 {
+					baseLev += sz.PyramidMult * openProfitFrac
+				}
+			}
+			// Scale smoothly by conviction magnitude |cv| ∈ (0, 1]
+			baseLev *= math.Min(1.0, math.Abs(cv))
+			// CPPI Drawdown Governor: smoothly throttle floating leverage as drawdown approaches DDGovFloorPct
+			if sz.DDGovFloorPct > 5 && curDD < 0 {
+				remFrac := math.Max(0.10, 1.0-(-curDD)/sz.DDGovFloorPct)
+				powG := sz.DDGovPower
+				if powG <= 0 {
+					powG = 1.5
+				}
+				baseLev *= math.Pow(remFrac, powG)
+			}
+			if plannedDir < 0 {
+				sScale := sz.ShortLevScale
+				if sScale <= 0 {
+					sScale = 0.6
+				}
+				baseLev *= sScale
+				if baseLev > sz.MaxShortLev {
+					baseLev = sz.MaxShortLev
+				}
+			} else {
+				if baseLev > sz.MaxLongLev {
+					baseLev = sz.MaxLongLev
+				}
+			}
+			plannedTargetLev = baseLev
+		}
+	}
+
+	yrs := float64(bars[n-1].TimeMs-bars[warmup].TimeMs) / (365.25 * 86400 * 1000)
+	totRet := (equity/spec.InitialCapital - 1.0) * 100.0
+	cagr := -100.0
+	if !blownUp && equity > 0 && yrs > 0.05 {
+		cagr = (math.Pow(equity/spec.InitialCapital, 1.0/yrs) - 1.0) * 100.0
+	}
+	calmar := 0.0
+	if maxDD < -0.1 {
+		calmar = cagr / (-maxDD)
+	}
+	winTrades := 0
+	for _, tr := range trades {
+		if tr.PnL > 0 {
+			winTrades++
+		}
+	}
+	winRate := 0.0
+	if len(trades) > 0 {
+		winRate = float64(winTrades) / float64(len(trades)) * 100.0
+	}
+	yrRet := make(map[int]float64, len(yrStart))
+	posY, totY := 0, 0
+	for y, se := range yrStart {
+		if ee, ok := yrEnd[y]; ok && se > 0 {
+			r := (ee/se - 1.0) * 100.0
+			yrRet[y] = round2(r)
+			totY++
+			if r > 0 {
+				posY++
+			}
+		}
+	}
+	yrWinPct := 0.0
+	if totY > 0 {
+		yrWinPct = float64(posY) / float64(totY) * 100.0
+	}
+	avgLev := 0.0
+	if levDays > 0 {
+		avgLev = sumLev / float64(levDays)
+	}
+	if minMaintRatio > 900 {
+		minMaintRatio = 99.9
+	}
+
+	return FuturesBacktestResult{
+		Spec: spec,
+		Summary: FuturesBacktestSummary{
+			InitialCapital:      spec.InitialCapital,
+			FinalEquity:         round2(equity),
+			TotalReturnPct:      round2(totRet),
+			AnnualizedReturnPct: round2(cagr),
+			MaxDrawdownPct:      round2(maxDD),
+			CalmarRatio:         round2(calmar),
+			MaxUnderwaterMonths: round2(float64(maxUWDays) / 30.4375),
+			YearlyWinRatePct:    round2(yrWinPct),
+			TradeCount:          len(trades),
+			WinRatePct:          round2(winRate),
+			AvgFloatLev:         round2(avgLev),
+			PeakFloatLev:        round2(peakLev),
+			MinMaintRatio:       round2(minMaintRatio),
+			MarginCallDays:      marginCallDays,
+			BlownUp:             blownUp,
+			TotalCostPaid:       round2(totalCost),
+			RollCount:           rollCount,
+		},
+		Equity: eqCurve,
+		Trades: trades,
+		Yearly: yrRet,
+	}, nil
+}
+
+// RunFuturesBacktest 執行嚴格因果、真實離散整數口數、盤中極值零追繳檢核的期貨回測。
+func RunFuturesBacktest(bars []FuturesBar, spec FuturesContractSpec, p FuturesModelParams, keepCurves bool) (FuturesBacktestResult, error) {
+	n := len(bars)
+	if n < 220 {
+		return FuturesBacktestResult{}, fmt.Errorf("K線筆數不足 (%d)", n)
+	}
+	if spec.Multiplier <= 0 || spec.InitialCapital <= 0 || spec.MaintMarginRate <= 0 {
+		return FuturesBacktestResult{}, fmt.Errorf("期貨契約規格無效")
+	}
+
+	// 1. Precompute strictly causal indicators on day-session Close/High/Low
+	fastEMA := make([]float64, n)
+	midEMA := make([]float64, n)
+	slowEMA := make([]float64, n)
+	atr := make([]float64, n)
+	rsi := make([]float64, n)
+	rvol := make([]float64, n)
+	dnvol := make([]float64, n)
+	donHi := make([]float64, n)
+	donLo := make([]float64, n)
+
+	kFast := 2.0 / float64(maxInt(2, p.FastMA)+1)
+	kMid := 2.0 / float64(maxInt(3, p.MidMA)+1)
+	kSlow := 2.0 / float64(maxInt(5, p.SlowMA)+1)
+	atrN := maxInt(5, p.ATRPeriod)
+	rsiN := maxInt(5, p.RSIPeriod)
+	volLB := maxInt(5, p.VolLookback)
+	dnLB := p.DnVolBrakeLB
+
+	rets := make([]float64, n)
+	fastEMA[0], midEMA[0], slowEMA[0] = bars[0].Close, bars[0].Close, bars[0].Close
+	avgG, avgL := 0.0, 0.0
+
+	for i := 1; i < n; i++ {
+		c := bars[i].Close
+		pc := bars[i-1].Close
+		if pc > 0 {
+			rets[i] = c/pc - 1.0
+		}
+		fastEMA[i] = fastEMA[i-1] + kFast*(c-fastEMA[i-1])
+		midEMA[i] = midEMA[i-1] + kMid*(c-midEMA[i-1])
+		slowEMA[i] = slowEMA[i-1] + kSlow*(c-slowEMA[i-1])
+
+		tr := math.Max(bars[i].High-bars[i].Low, math.Max(math.Abs(bars[i].High-pc), math.Abs(bars[i].Low-pc)))
+		if i <= atrN {
+			atr[i] = (atr[i-1]*float64(i-1) + tr) / float64(i)
+		} else {
+			atr[i] = (atr[i-1]*float64(atrN-1) + tr) / float64(atrN)
+		}
+
+		chg := c - pc
+		g, l := 0.0, 0.0
+		if chg > 0 {
+			g = chg
+		} else {
+			l = -chg
+		}
+		if i <= rsiN {
+			avgG += g / float64(rsiN)
+			avgL += l / float64(rsiN)
+		} else {
+			avgG = (avgG*float64(rsiN-1) + g) / float64(rsiN)
+			avgL = (avgL*float64(rsiN-1) + l) / float64(rsiN)
+		}
+		if avgL == 0 {
+			rsi[i] = 100
+		} else {
+			rsi[i] = 100.0 - 100.0/(1.0+avgG/avgL)
+		}
+
+		if i >= volLB {
+			s2 := 0.0
+			for j := i - volLB + 1; j <= i; j++ {
+				s2 += rets[j] * rets[j]
+			}
+			rvol[i] = math.Max(0.06, math.Sqrt((s2/float64(volLB))*252.0))
+		} else {
+			rvol[i] = 0.20
+		}
+
+		if dnLB > 0 && i >= dnLB {
+			sn2 := 0.0
+			for j := i - dnLB + 1; j <= i; j++ {
+				if rets[j] < 0 {
+					sn2 += rets[j] * rets[j]
+				}
+			}
+			dnvol[i] = math.Max(0.05, math.Sqrt((sn2/float64(dnLB))*252.0))
+		}
+
+		if p.BreakoutLen > 0 && i >= p.BreakoutLen {
+			hi, lo := bars[i-p.BreakoutLen].High, bars[i-p.BreakoutLen].Low
+			for j := i - p.BreakoutLen + 1; j < i; j++ {
+				if bars[j].High > hi {
+					hi = bars[j].High
+				}
+				if bars[j].Low < lo {
+					lo = bars[j].Low
+				}
+			}
+			donHi[i] = hi
+			donLo[i] = lo
+		}
+	}
+
+	warmup := maxInt(p.SlowMA+5, maxInt(p.BreakoutLen+5, volLB+5))
+	if warmup >= n-20 {
+		return FuturesBacktestResult{}, fmt.Errorf("暖機長度過長")
+	}
+
+	// 2. Simulation state (Mark-to-Market + Discrete Integer Contracts + Intraday Option B Check)
+	equity := spec.InitialCapital
+	peakEq := equity
+	peakTime := bars[warmup].TimeMs
+	maxDD := 0.0
+	maxUWDays := 0
+
+	curN := 0 // signed integer contracts (+long, -short, 0 flat)
+	prevClose := bars[warmup].Close
+	entryEq := equity
+	entryPrice := 0.0
+	entryTime := int64(0)
+	maxAbsN := 0
+	peakTradeLev := 0.0
+	holdBars := 0
+	peakFavPrice := 0.0
+	exitConfirmCnt := 0
+
+	minMaintRatio := 999.0
+	marginCallDays := 0
+	blownUp := false
+	totalCost := 0.0
+	rollCount := 0
+	sumLev := 0.0
+	peakLev := 0.0
+	levDays := 0
+
+	var eqCurve []FuturesEquityPoint
+	var trades []FuturesTradeRecord
+	if keepCurves {
+		eqCurve = make([]FuturesEquityPoint, 0, n-warmup)
+	}
+	yrStart := make(map[int]float64)
+	yrEnd := make(map[int]float64)
+
+	// Next-day planned order decided at close[i-1]
+	plannedDir := 0
+	plannedTargetLev := 0.0
+	plannedExitReason := ""
+
+	mult := spec.Multiplier
+	useAH := spec.ExecMode == FuturesExecAfterHoursOpen
+
+	for i := warmup; i < n; i++ {
+		b := bars[i]
+		// Determine execution price for orders decided at close[i-1]
+		execPx := b.Open
+		if useAH && b.AHOpen > 0 {
+			execPx = b.AHOpen
+		}
+		if execPx <= 0 {
+			execPx = b.Close
+		}
+
+		// Step A: Overnight gap PnL on existing position curN from prevClose -> execPx
+		if curN != 0 {
+			gapPnL := float64(curN) * mult * (execPx - prevClose)
+			equity += gapPnL
+			// Check Option B at execution gap open
+			maintReq := math.Abs(float64(curN)) * mult * execPx * spec.MaintMarginRate
+			if maintReq > 0 {
+				mr := equity / maintReq
+				if mr < minMaintRatio {
+					minMaintRatio = mr
+				}
+				if mr < 1.0 {
+					marginCallDays++
+				}
+			}
+			if equity <= 0 {
+				blownUp = true
+				equity = 0
+				curN = 0
+				break
+			}
+		}
+
+		// Step B: Compute discrete integer target contracts from plannedDir & plannedTargetLev
+		targetN := 0
+		if plannedDir != 0 && equity > 0 && plannedTargetLev > 0 {
+			refNotional := execPx * mult
+			rawN := int(math.Floor((equity * plannedTargetLev) / refNotional))
+			maxMarginN := int(math.Floor((equity * (1.0 - spec.CashBufferRate)) / (refNotional * spec.InitialMarginRate)))
+			if rawN > maxMarginN {
+				rawN = maxMarginN
+			}
+			if rawN < 0 {
+				rawN = 0
+			}
+			targetN = plannedDir * rawN
+		}
+
+		// Apply rebalance deadband when staying in same direction
+		if curN != 0 && targetN != 0 && ((curN > 0 && targetN > 0) || (curN < 0 && targetN < 0)) {
+			diff := math.Abs(float64(targetN - curN))
+			if diff/math.Max(1.0, math.Abs(float64(curN))) < p.RebalDeadband {
+				targetN = curN
+			}
+		}
+
+		// Step C: Execute delta contracts & pay real TAIFEX friction (double slippage on >3% gap days)
+		dN := targetN - curN
+		if dN != 0 {
+			gapSize := math.Abs(execPx/prevClose - 1.0)
+			slipMult := 1.0
+			if gapSize >= 0.03 {
+				slipMult = 2.0
+			}
+			cost := math.Abs(float64(dN)) * mult * execPx * (spec.TaxRate + spec.FeeSlipRate*slipMult)
+			equity -= cost
+			totalCost += cost
+
+			// Track trade open/close
+			if curN != 0 && (targetN == 0 || (curN > 0 && targetN < 0) || (curN < 0 && targetN > 0)) {
+				retOnEq := 0.0
+				if entryEq > 0 {
+					retOnEq = (equity/entryEq - 1.0) * 100.0
+				}
+				sideStr := "long"
+				if curN < 0 {
+					sideStr = "short"
+				}
+				reason := plannedExitReason
+				if reason == "" {
+					reason = "訊號平倉"
+				}
+				trades = append(trades, FuturesTradeRecord{
+					Side:          sideStr,
+					EntryTimeMs:   entryTime,
+					ExitTimeMs:    b.TimeMs,
+					EntryPrice:    entryPrice,
+					ExitPrice:     execPx,
+					MaxContracts:  maxAbsN,
+					PeakLeverage:  round2(peakTradeLev),
+					PnL:           round2(equity - entryEq),
+					ReturnOnEqPct: round2(retOnEq),
+					HoldBars:      holdBars,
+					ExitReason:    reason,
+				})
+				curN = 0
+				holdBars = 0
+				maxAbsN = 0
+				peakTradeLev = 0
+			}
+
+			if curN == 0 && targetN != 0 {
+				entryEq = equity
+				entryPrice = execPx
+				entryTime = b.TimeMs
+				peakFavPrice = execPx
+				holdBars = 0
+				maxAbsN = int(math.Abs(float64(targetN)))
+				peakTradeLev = (float64(maxAbsN) * mult * execPx) / math.Max(1.0, equity)
+			}
+			curN = targetN
+			if absN := int(math.Abs(float64(curN))); absN > maxAbsN {
+				maxAbsN = absN
+			}
+		}
+
+		// Contract roll cost if holding across monthly roll day
+		if b.Rolled && curN != 0 {
+			rollCost := math.Abs(float64(curN)) * mult * execPx * (spec.TaxRate*2.0 + spec.FeeSlipRate*1.5)
+			equity -= rollCost
+			totalCost += rollCost
+			rollCount++
+		}
+
+		// Step D: Intraday Option B Worst-Case Margin Check (High/Low + AH High/Low when night-session mode!)
+		dayMaintRatio := 999.0
+		if curN != 0 {
+			worstPx := b.Low
+			if curN < 0 {
+				worstPx = b.High
+			}
+			if useAH && b.AHLow > 0 && b.AHHigh > 0 {
+				if curN > 0 && b.AHLow < worstPx {
+					worstPx = b.AHLow
+				}
+				if curN < 0 && b.AHHigh > worstPx {
+					worstPx = b.AHHigh
+				}
+			}
+			worstEq := equity + float64(curN)*mult*(worstPx-execPx)
+			maintReq := math.Abs(float64(curN)) * mult * worstPx * spec.MaintMarginRate
+			if maintReq > 0 {
+				dayMaintRatio = worstEq / maintReq
+				if dayMaintRatio < minMaintRatio {
+					minMaintRatio = dayMaintRatio
+				}
+				if dayMaintRatio < 1.0 {
+					marginCallDays++
+				}
+			}
+			if worstEq <= 0 {
+				blownUp = true
+				equity = 0
+				curN = 0
+				break
+			}
+
+			// Mark-to-market at day Close
+			equity += float64(curN) * mult * (b.Close - execPx)
+			if equity <= 0 {
+				blownUp = true
+				equity = 0
+				curN = 0
+				break
+			}
+			holdBars++
+			if curN > 0 && b.High > peakFavPrice {
+				peakFavPrice = b.High
+			}
+			if curN < 0 && b.Low < peakFavPrice {
+				peakFavPrice = b.Low
+			}
+		}
+
+		// Compute end-of-day floating leverage & drawdown
+		floatLev := 0.0
+		if curN != 0 && equity > 0 {
+			floatLev = (math.Abs(float64(curN)) * mult * b.Close) / equity
+			if floatLev > peakLev {
+				peakLev = floatLev
+			}
+			if floatLev > peakTradeLev {
+				peakTradeLev = floatLev
+			}
+		}
+		sumLev += floatLev
+		levDays++
+
+		if equity >= peakEq {
+			peakEq = equity
+			peakTime = b.TimeMs
+		} else {
+			dd := (equity/peakEq - 1.0) * 100.0
+			if dd < maxDD {
+				maxDD = dd
+			}
+			dDays := int((b.TimeMs - peakTime) / (86400 * 1000))
+			if dDays > maxUWDays {
+				maxUWDays = dDays
+			}
+		}
+		curDD := (equity/peakEq - 1.0) * 100.0
+		yr := time.UnixMilli(b.TimeMs).UTC().Year()
+		if _, ok := yrStart[yr]; !ok {
+			yrStart[yr] = equity
+		}
+		yrEnd[yr] = equity
+
+		if keepCurves {
+			eqCurve = append(eqCurve, FuturesEquityPoint{
+				TimeMs:        b.TimeMs,
+				Equity:        round2(equity),
+				Contracts:     curN,
+				FloatLeverage: round2(floatLev),
+				MaintRatio:    round2(math.Min(99.9, dayMaintRatio)),
+				DrawdownPct:   round2(curDD),
+			})
+		}
+
+		// Step E: Strictly causal end-of-day signal & target floating leverage for bar i+1
+		prevClose = b.Close
+		plannedExitReason = ""
+
+		// 1. Trend & Breakout signal
+		bullTrend := b.Close > slowEMA[i] && fastEMA[i] > midEMA[i] && rsi[i] >= p.RSILongMin
+		bullBreak := p.BreakoutLen > 0 && donHi[i] > 0 && b.Close > donHi[i] && b.Close > slowEMA[i]
+		bearTrend := p.AllowShort && b.Close < slowEMA[i] && fastEMA[i] < midEMA[i] && rsi[i] <= p.RSIShortMax
+		bearBreak := p.AllowShort && p.BreakoutLen > 0 && donLo[i] > 0 && b.Close < donLo[i] && b.Close < slowEMA[i]
+
+		nextDir := 0
+		if curN > 0 {
+			// Check ATR trailing stop or trend exit
+			trailStop := peakFavPrice - p.TrailATRMult*atr[i]
+			if p.TrailATRMult > 0 && b.Close < trailStop {
+				nextDir = 0
+				plannedExitReason = "ATR移動停損"
+				exitConfirmCnt = 0
+			} else if fastEMA[i] < midEMA[i] || b.Close < slowEMA[i] {
+				exitConfirmCnt++
+				if exitConfirmCnt >= maxInt(1, p.ExitConfirmDays) {
+					nextDir = 0
+					plannedExitReason = "趨勢轉弱出場"
+					exitConfirmCnt = 0
+				} else {
+					nextDir = 1
+				}
+			} else {
+				exitConfirmCnt = 0
+				nextDir = 1
+			}
+			// Allow immediate flip to short if strong bear signal
+			if nextDir == 0 && (bearTrend || bearBreak) {
+				nextDir = -1
+			}
+		} else if curN < 0 {
+			trailStop := peakFavPrice + p.TrailATRMult*atr[i]
+			if p.TrailATRMult > 0 && b.Close > trailStop {
+				nextDir = 0
+				plannedExitReason = "空單ATR停損"
+				exitConfirmCnt = 0
+			} else if fastEMA[i] > midEMA[i] || b.Close > slowEMA[i] {
+				exitConfirmCnt++
+				if exitConfirmCnt >= maxInt(1, p.ExitConfirmDays) {
+					nextDir = 0
+					plannedExitReason = "空單趨勢反轉回補"
+					exitConfirmCnt = 0
+				} else {
+					nextDir = -1
+				}
+			} else {
+				exitConfirmCnt = 0
+				nextDir = -1
+			}
+			if nextDir == 0 && (bullTrend || bullBreak) {
+				nextDir = 1
+			}
+		} else {
+			exitConfirmCnt = 0
+			if bullTrend || bullBreak {
+				nextDir = 1
+			} else if bearTrend || bearBreak {
+				nextDir = -1
+			}
+		}
+
+		// 2. Dynamic Volatility-Targeted + Profit-Cushion Floating Leverage
+		plannedDir = nextDir
+		if nextDir != 0 {
+			baseLev := (p.TargetVolPct / 100.0) / math.Max(0.06, rvol[i])
+			// Short-term downside-vol fast brake (compresses leverage before crash gaps!)
+			if p.DnVolBrakeLB > 0 && p.DnVolBrakePct > 0 && dnvol[i] > 0 {
+				brakeLev := (p.DnVolBrakePct / 100.0) / dnvol[i]
+				if brakeLev < baseLev {
+					baseLev = brakeLev
+				}
+			}
+			// Profit-cushion pyramiding ONLY when existing trade is already in profit
+			if p.PyramidMult > 0 && curN != 0 && ((curN > 0 && nextDir > 0) || (curN < 0 && nextDir < 0)) && entryEq > 0 {
+				openProfitFrac := (equity - entryEq) / entryEq
+				if openProfitFrac > 0 {
+					baseLev += p.PyramidMult * openProfitFrac
+				}
+			}
+			if nextDir < 0 {
+				sScale := p.ShortLevScale
+				if sScale <= 0 {
+					sScale = 0.6
+				}
+				baseLev *= sScale
+				if baseLev > p.MaxShortLev {
+					baseLev = p.MaxShortLev
+				}
+			} else {
+				if baseLev > p.MaxLongLev {
+					baseLev = p.MaxLongLev
+				}
+			}
+			if baseLev < 0.5 {
+				baseLev = 0.5
+			}
+			plannedTargetLev = baseLev
+		} else {
+			plannedTargetLev = 0
+		}
+	}
+
+	// Summary stats
+	yrs := float64(bars[n-1].TimeMs-bars[warmup].TimeMs) / (365.25 * 86400 * 1000)
+	totRet := (equity/spec.InitialCapital - 1.0) * 100.0
+	cagr := -100.0
+	if !blownUp && equity > 0 && yrs > 0.05 {
+		cagr = (math.Pow(equity/spec.InitialCapital, 1.0/yrs) - 1.0) * 100.0
+	}
+	calmar := 0.0
+	if maxDD < -0.1 {
+		calmar = cagr / (-maxDD)
+	}
+	winTrades := 0
+	for _, tr := range trades {
+		if tr.PnL > 0 {
+			winTrades++
+		}
+	}
+	winRate := 0.0
+	if len(trades) > 0 {
+		winRate = float64(winTrades) / float64(len(trades)) * 100.0
+	}
+	yrRet := make(map[int]float64, len(yrStart))
+	posY, totY := 0, 0
+	for y, se := range yrStart {
+		if ee, ok := yrEnd[y]; ok && se > 0 {
+			r := (ee/se - 1.0) * 100.0
+			yrRet[y] = round2(r)
+			totY++
+			if r > 0 {
+				posY++
+			}
+		}
+	}
+	yrWinPct := 0.0
+	if totY > 0 {
+		yrWinPct = float64(posY) / float64(totY) * 100.0
+	}
+	avgLev := 0.0
+	if levDays > 0 {
+		avgLev = sumLev / float64(levDays)
+	}
+	if minMaintRatio > 900 {
+		minMaintRatio = 99.9
+	}
+
+	return FuturesBacktestResult{
+		Spec:   spec,
+		Params: p,
+		Summary: FuturesBacktestSummary{
+			InitialCapital:      spec.InitialCapital,
+			FinalEquity:         round2(equity),
+			TotalReturnPct:      round2(totRet),
+			AnnualizedReturnPct: round2(cagr),
+			MaxDrawdownPct:      round2(maxDD),
+			CalmarRatio:         round2(calmar),
+			MaxUnderwaterMonths: round2(float64(maxUWDays) / 30.4375),
+			YearlyWinRatePct:    round2(yrWinPct),
+			TradeCount:          len(trades),
+			WinRatePct:          round2(winRate),
+			AvgFloatLev:         round2(avgLev),
+			PeakFloatLev:        round2(peakLev),
+			MinMaintRatio:       round2(minMaintRatio),
+			MarginCallDays:      marginCallDays,
+			BlownUp:             blownUp,
+			TotalCostPaid:       round2(totalCost),
+			RollCount:           rollCount,
+		},
+		Equity: eqCurve,
+		Trades: trades,
+		Yearly: yrRet,
+	}, nil
+}
