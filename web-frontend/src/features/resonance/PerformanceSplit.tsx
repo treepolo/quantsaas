@@ -99,7 +99,13 @@ export function SplitMetricsTable({
 }
 
 /** 結構化模型設定標籤（直接由參數讀取，模型卡與策略卡共用）。 */
-export function ModelSpecChips({ params }: { params: ResonanceParams }) {
+export function ModelSpecChips({
+  params,
+  futuresSignalOnly = false
+}: {
+  params: ResonanceParams;
+  futuresSignalOnly?: boolean;
+}) {
   const p = params;
   const chip = "rounded bg-slate-800 px-1.5 py-0.5";
   return (
@@ -108,12 +114,20 @@ export function ModelSpecChips({ params }: { params: ResonanceParams }) {
       <span className={chip}>
         MA={p.fast_ma}/{p.mid_ma}/{p.slow_ma}
       </span>
-      <span className={chip}>
-        槓桿={p.long_leverage}x{p.allow_short ? `/-${p.short_leverage}x` : "(純多)"}
-      </span>
-      <span className={`${chip} text-amber-200`}>
-        控倉={p.target_vol_pct ? `TV${p.target_vol_pct}%/帶${p.rebalance_deadband_pct ?? 15}%` : "100%滿倉"}
-      </span>
+      {futuresSignalOnly ? (
+        <span className={`${chip} ${p.allow_short ? "text-sky-200" : "text-emerald-200"}`}>
+          方向={p.allow_short ? "多空雙向" : "純做多"}
+        </span>
+      ) : (
+        <>
+          <span className={chip}>
+            槓桿={p.long_leverage}x{p.allow_short ? `/-${p.short_leverage}x` : "(純多)"}
+          </span>
+          <span className={`${chip} text-amber-200`}>
+            控倉={p.target_vol_pct ? `TV${p.target_vol_pct}%/帶${p.rebalance_deadband_pct ?? 15}%` : "100%滿倉"}
+          </span>
+        </>
+      )}
       {(p.ibs_threshold ?? 0) > 0 && <span className={chip}>IBS&lt;{p.ibs_threshold}</span>}
       {(p.calm_vol_cap_pct ?? 0) > 0 && (
         <span className={chip}>

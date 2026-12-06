@@ -37,6 +37,7 @@ export function FuturesHubPage() {
   const [modelTargetFilter, setModelTargetFilter] = useState<TargetFilter>("futures");
   const [strategyTargetFilter, setStrategyTargetFilter] = useState<TargetFilter>("futures");
   const [pendingConfig, setPendingConfig] = useState<Partial<ResonanceFuturesBacktestRequest> | null>(null);
+  const [pendingStrategyId, setPendingStrategyId] = useState<number | null>(null);
 
   const modelsQuery = useQuery({
     queryKey: ["resonance-models"],
@@ -94,6 +95,7 @@ export function FuturesHubPage() {
   }, [allFuturesStrategies, strategyTargetFilter]);
 
   const sendModelToBacktest = (m: ResonanceSavedModel) => {
+    setPendingStrategyId(null);
     setPendingConfig({
       contract_type: "TMF",
       exec_mode: "next_day_open",
@@ -118,6 +120,7 @@ export function FuturesHubPage() {
   };
 
   const loadStrategyToBacktest = (st: ResonanceFuturesStrategy) => {
+    setPendingStrategyId(st.id);
     setPendingConfig(st.config);
     setActiveTab("strategy_backtest");
   };
@@ -423,7 +426,14 @@ export function FuturesHubPage() {
                     ? { key: "full", label: "全區間", hint: `${splits.full.start_date} ~ ${splits.full.end_date}`, data: splits.full }
                     : null,
                   splits?.train
-                    ? { key: "train", label: "訓練集", hint: `${splits.train.start_date} ~ ${splits.train.end_date} (<2005)`, data: splits.train }
+                    ? {
+                        key: "train",
+                        label: "訓練集",
+                        hint: isNight
+                          ? `${splits.train.start_date} ~ ${splits.train.end_date} (<2005 日盤訓練，2017.5前無夜盤)`
+                          : `${splits.train.start_date} ~ ${splits.train.end_date} (<2005)`,
+                        data: splits.train
+                      }
                     : null,
                   splits?.test
                     ? {
@@ -519,7 +529,7 @@ export function FuturesHubPage() {
                                   <span className="ml-1.5 text-amber-200">先驗×{sub.prior}</span>
                                 )}
                               </div>
-                              {matched && <ModelSpecChips params={matched.params} />}
+                              {matched && <ModelSpecChips params={matched.params} futuresSignalOnly />}
                             </div>
                           );
                         })}
@@ -624,7 +634,11 @@ export function FuturesHubPage() {
           savedStrategies={allFuturesStrategies}
           mode="strategy"
           pendingConfig={pendingConfig}
-          onClearPendingConfig={() => setPendingConfig(null)}
+          pendingStrategyId={pendingStrategyId}
+          onClearPendingConfig={() => {
+            setPendingConfig(null);
+            setPendingStrategyId(null);
+          }}
         />
       )}
     </div>

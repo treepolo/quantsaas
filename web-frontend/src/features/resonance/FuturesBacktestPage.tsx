@@ -404,15 +404,18 @@ export function FuturesBacktestPage({
   savedStrategies = [],
   mode = "strategy",
   pendingConfig,
+  pendingStrategyId,
   onClearPendingConfig
 }: {
   savedModels: ResonanceSavedModel[];
   savedStrategies?: ResonanceFuturesStrategy[];
   mode?: "model" | "strategy";
   pendingConfig?: Partial<ResonanceFuturesBacktestRequest> | null;
+  pendingStrategyId?: number | null;
   onClearPendingConfig?: () => void;
 }) {
   const qc = useQueryClient();
+  const didInitRef = useRef(false);
   const [selectedStrategyId, setSelectedStrategyId] = useState<number>(0);
   const [contractType, setContractType] = useState<ResonanceFuturesContractType>("TMF");
   const [execMode, setExecMode] = useState<ResonanceFuturesExecMode>("after_hours_open");
@@ -478,7 +481,9 @@ export function FuturesBacktestPage({
   };
 
   useEffect(() => {
+    if (didInitRef.current) return;
     if (mode === "strategy" && !pendingConfig && selectedStrategyId === 0 && savedStrategies.length > 0) {
+      didInitRef.current = true;
       applyStrategyRecord(savedStrategies[0]);
     }
   }, [mode, pendingConfig, selectedStrategyId, savedStrategies]);
@@ -561,6 +566,10 @@ export function FuturesBacktestPage({
 
   useEffect(() => {
     if (!pendingConfig) return;
+    didInitRef.current = true;
+    if (pendingStrategyId) {
+      setSelectedStrategyId(pendingStrategyId);
+    }
     const ct = (pendingConfig.contract_type as ResonanceFuturesContractType) || "TMF";
     const em: ResonanceFuturesExecMode =
       ct === "NYF_0050" ? "next_day_open" : ((pendingConfig.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
@@ -589,7 +598,7 @@ export function FuturesBacktestPage({
       model_mode: mm
     });
     onClearPendingConfig?.();
-  }, [pendingConfig]);
+  }, [pendingConfig, pendingStrategyId]);
 
   const rangeStartMs = result && range ? result.bars[range.start]?.time_ms : undefined;
   const rangeEndMs = result && range ? result.bars[range.end]?.time_ms : undefined;
@@ -763,7 +772,10 @@ export function FuturesBacktestPage({
                   onChange={(e) => {
                     const id = Number(e.target.value);
                     const found = savedStrategies.find((s) => s.id === id);
-                    if (found) applyStrategyRecord(found);
+                    if (found) {
+                      applyStrategyRecord(found);
+                      runMutation.mutate(found.config);
+                    }
                   }}
                 >
                   {savedStrategies.length === 0 ? (
@@ -844,13 +856,15 @@ export function FuturesBacktestPage({
               <label className={labelClass}>下單執行時點（日夜盤嚴格分離）</label>
               <select
                 className={inputClass}
-                value={contractType === "NYF_0050" ? "next_day_open" : execMode}
-                disabled={contractType === "NYF_0050"}
+                value={execMode}
                 onChange={(e) => setExecMode(e.target.value as ResonanceFuturesExecMode)}
               >
                 <option value="next_day_open">隔日日盤 08:45 開盤 (純日盤)</option>
                 <option value="after_hours_open">當日夜盤 15:00 開盤 (獨立夜盤)</option>
               </select>
+              {contractType === "NYF_0050" && execMode === "after_hours_open" && (
+                <div className="mt-1 text-[10px] text-amber-300">0050 股期僅日盤交易，執行時將自動對齊日盤開盤。</div>
+              )}
             </div>
 
             <div>

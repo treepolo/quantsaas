@@ -419,13 +419,15 @@ func (s *Service) ComputeFuturesSplits(ctx context.Context, userID uint, cfg Fut
 		splits.Full = toFuturesSplitWindow(fullRes)
 	}
 
-	if !isNight {
-		trainCfg := cfg
-		trainCfg.StartTimeMs = 0
-		trainCfg.EndTimeMs = trainEndMs
-		if trRes, err := s.RunFuturesBacktest(ctx, userID, trainCfg); err == nil {
-			splits.Train = toFuturesSplitWindow(trRes)
-		}
+	trainCfg := cfg
+	trainCfg.StartTimeMs = 0
+	trainCfg.EndTimeMs = trainEndMs
+	if isNight {
+		// 台指期夜盤於 2017/05 上線，2005 以前訓練期一律以同一日盤台指期契約實算
+		trainCfg.ExecMode = resengine.FuturesExecNextDayOpen
+	}
+	if trRes, err := s.RunFuturesBacktest(ctx, userID, trainCfg); err == nil {
+		splits.Train = toFuturesSplitWindow(trRes)
 	}
 
 	testCfg := cfg
