@@ -1159,3 +1159,179 @@ func RunFuturesBacktest(bars []FuturesBar, spec FuturesContractSpec, p FuturesMo
 		Yearly: yrRet,
 	}, nil
 }
+
+// FuturesBarsToStdBars builds ratio-adjusted continuous bars for indicator calculation (always strictly positive).
+func FuturesBarsToStdBars(fb []FuturesBar) []Bar {
+	n := len(fb)
+	out := make([]Bar, n)
+	cumRatio := 1.0
+	ratios := make([]float64, n)
+	for i := n - 1; i >= 0; i-- {
+		ratios[i] = cumRatio
+		if fb[i].Rolled && i > 0 && fb[i-1].Close > 0 && fb[i].RollGap != 0 {
+			r := (fb[i-1].Close + fb[i].RollGap) / fb[i-1].Close
+			if r > 0.5 && r < 1.5 {
+				cumRatio *= r
+			}
+		}
+	}
+	for i, b := range fb {
+		r := ratios[i]
+		out[i] = Bar{TimeMs: b.TimeMs, Open: b.Open * r, High: b.High * r, Low: b.Low * r, Close: b.Close * r}
+	}
+	return out
+}
+
+// ExtractFuturesConviction extracts strictly causal end-of-day conviction conv[i] ∈ [-1, +1] from RunBacktest.
+func ExtractFuturesConviction(fb []FuturesBar, p Params) ([]float64, []float64, int) {
+	p1 := p
+	p1.LongLeverage = 1.0
+	p1.ShortLeverage = 1.0
+	p1.AnnualDragPct = 0
+	p1.DividendYieldPct = 0
+	std := FuturesBarsToStdBars(fb)
+	bt, err := RunBacktest(std, p1)
+	if err != nil {
+		return nil, nil, 0
+	}
+	n := len(fb)
+	conv := make([]float64, n)
+	dayRet := make([]float64, n)
+	eqByMs := make(map[int64]EquityPoint, len(bt.Equity))
+	for _, pt := range bt.Equity {
+		eqByMs[pt.TimeMs] = pt
+	}
+	prevEq := 1.0
+	for i, b := range fb {
+		if pt, ok := eqByMs[b.TimeMs]; ok {
+			w := math.Abs(pt.WeightPct) / 100.0
+			if w == 0 && pt.Position != 0 {
+				w = 1.0
+			}
+			val := 0.0
+			if pt.Position > 0 {
+				val = math.Min(1.0, w)
+			} else if pt.Position < 0 {
+				val = -math.Min(1.0, w)
+			}
+			if i > 0 {
+				conv[i-1] = val
+			}
+			if prevEq > 0 && pt.Equity > 0 {
+				dayRet[i] = pt.Equity/prevEq - 1.0
+			}
+			if pt.Equity > 0 {
+				prevEq = pt.Equity
+			}
+		}
+	}
+	return conv, dayRet, WarmupBars(p1)
+}
+
+// ExtractRSI2MRConviction produces a strictly causal Connors-style short-term RSI(n) dip-bounce conviction ∈ [0, +1].
+func ExtractRSI2MRConviction(fb []FuturesBar, rsiLen int, entryRSI, exitRSI float64, trendMA int, maxHold int) []float64 {
+	std := FuturesBarsToStdBars(fb)
+	n := len(std)
+	conv := make([]float64, n)
+	if n < trendMA+20 {
+		return conv
+	}
+	rsi := make([]float64, n)
+	sma := make([]float64, n)
+	avgG, avgL := 0.0, 0.0
+	for i := 1; i < n; i++ {
+		chg := std[i].Close - std[i-1].Close
+		g, l := 0.0, 0.0
+		if chg > 0 {
+			g = chg
+		} else {
+			l = -chg
+		}
+		if i <= rsiLen {
+			avgG += g / float64(rsiLen)
+			avgL += l / float64(rsiLen)
+		} else {
+			avgG = (avgG*float64(rsiLen-1) + g) / float64(rsiLen)
+			avgL = (avgL*float64(rsiLen-1) + l) / float64(rsiLen)
+		}
+		if avgL == 0 {
+			rsi[i] = 100
+		} else {
+			rsi[i] = 100.0 - 100.0/(1.0+avgG/avgL)
+		}
+	}
+	sumC := 0.0
+	for i := 0; i < n; i++ {
+		sumC += std[i].Close
+		if i >= trendMA {
+			sumC -= std[i-trendMA].Close
+			sma[i] = sumC / float64(trendMA)
+		} else if i == trendMA-1 {
+			sma[i] = sumC / float64(trendMA)
+		}
+	}
+	pos, hold := 0, 0
+	startIdx := maxInt(trendMA, rsiLen+5)
+	for i := 1; i < n; i++ {
+		if pos == 1 {
+			hold++
+		}
+		if i >= startIdx {
+			if pos == 0 {
+				above := trendMA <= 0 || std[i].Close > sma[i]
+				if above && rsi[i] < entryRSI {
+					pos = 1
+					hold = 0
+				}
+			} else if rsi[i] > exitRSI || hold >= maxHold {
+				pos = 0
+				hold = 0
+			}
+		}
+		if pos == 1 {
+			conv[i] = 1.0
+		}
+	}
+	return conv
+}
+
+// BlendFuturesConvictionsCausal blends multiple model conviction streams via strictly causal 1/dnVol^pow weighting.
+func BlendFuturesConvictionsCausal(convs [][]float64, rets [][]float64, priors []float64, lb int, pow float64, eps float64) []float64 {
+	mCnt := len(convs)
+	if mCnt == 0 {
+		return nil
+	}
+	n := len(convs[0])
+	out := make([]float64, n)
+	w := make([]float64, mCnt)
+	for m := 0; m < mCnt; m++ {
+		w[m] = 1.0 / float64(mCnt)
+	}
+	for i := 0; i < n; i++ {
+		if i >= lb+5 && (i%5 == 0) {
+			sumW := 0.0
+			for m := 0; m < mCnt; m++ {
+				sn2 := 0.0
+				for j := i - lb; j < i; j++ {
+					if rets[m][j] < 0 {
+						sn2 += rets[m][j] * rets[m][j]
+					}
+				}
+				dv := math.Sqrt((sn2/float64(lb))*252.0) + eps
+				w[m] = priors[m] / math.Pow(dv, pow)
+				sumW += w[m]
+			}
+			if sumW > 0 {
+				for m := 0; m < mCnt; m++ {
+					w[m] /= sumW
+				}
+			}
+		}
+		net := 0.0
+		for m := 0; m < mCnt; m++ {
+			net += w[m] * convs[m][i]
+		}
+		out[i] = net
+	}
+	return out
+}

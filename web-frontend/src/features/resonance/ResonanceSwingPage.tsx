@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Award, BookmarkPlus, Compass, Layers, Play, Radar } from "lucide-react";
+import { Award, BookmarkPlus, Compass, Flame, Layers, Play, Radar } from "lucide-react";
+import { FuturesBacktestPage } from "./FuturesBacktestPage";
 import { ModelDepartmentPanel } from "./ModelDepartmentPanel";
 import { StrategyDepartmentPanel } from "./StrategyDepartmentPanel";
 import { StrategyBacktestPage } from "./StrategyBacktestPage";
@@ -519,7 +520,7 @@ export function ResonanceSwingPage() {
   );
 
   const [activeTab, setActiveTab] = useState<
-    "terminal" | "ingredient" | "model_backtest" | "strategy" | "strategy_backtest"
+    "terminal" | "ingredient" | "model_backtest" | "strategy" | "strategy_backtest" | "futures"
   >("terminal");
   const [pendingStrategy, setPendingStrategy] = useState<ResonancePortfolioStrategy | null>(null);
   const [pendingStrategyModel, setPendingStrategyModel] = useState<ResonanceSavedModel | null>(null);
@@ -955,6 +956,24 @@ export function ResonanceSwingPage() {
           <Play className="h-3.5 w-3.5" />
           5. 策略回測
         </button>
+
+        <span className="mx-1 h-4 w-px bg-white/15" />
+
+        <span className="rounded bg-amber-950/70 px-2 py-1 text-[10px] font-semibold tracking-wider text-amber-300">
+          期貨區
+        </span>
+        <button
+          type="button"
+          onClick={() => setActiveTab("futures")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "futures"
+              ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50"
+              : "bg-slate-900/60 text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Flame className="h-3.5 w-3.5" />
+          6. 期貨浮動槓桿
+        </button>
       </div>
 
       {saveNotice && (
@@ -966,7 +985,8 @@ export function ResonanceSwingPage() {
         </div>
       )}
 
-      {/* 日期區間快速切片列（搜尋與回測共用） */}
+      {/* 日期區間快速切片列（搜尋與回測共用；期貨區有專屬日／夜盤區間列） */}
+      {activeTab !== "futures" && (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-slate-400">區間篩選：</span>
@@ -1030,6 +1050,9 @@ export function ResonanceSwingPage() {
           </button>
         </div>
       </div>
+      )}
+
+      {activeTab === "futures" && <FuturesBacktestPage savedModels={savedModels} />}
 
       {(activeTab === "terminal" || activeTab === "ingredient") && (
         <ModelDepartmentPanel

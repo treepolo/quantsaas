@@ -579,7 +579,123 @@ export const resonanceApi = {
     apiFetch<ResonanceStrategySearchJob>(`/lab/resonance/portfolio/search/${id}`),
 
   cancelStrategySearch: (id: string) =>
-    apiFetch<{ status: string }>(`/lab/resonance/portfolio/search/${id}`, { method: "DELETE" })
+    apiFetch<{ status: string }>(`/lab/resonance/portfolio/search/${id}`, { method: "DELETE" }),
+
+  futuresBacktest: (payload: ResonanceFuturesBacktestRequest) =>
+    apiFetch<ResonanceFuturesBacktestResponse>("/lab/resonance/futures/backtest", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    })
+};
+
+export type ResonanceFuturesContractType = "TMF" | "MTX" | "TX" | "NYF_0050";
+export type ResonanceFuturesExecMode = "next_day_open" | "after_hours_open";
+export type ResonanceFuturesModelMode = "single" | "tri_engine";
+
+export type ResonanceFuturesSizingParams = {
+  vol_lookback: number;
+  target_vol_pct: number;
+  max_long_lev: number;
+  max_short_lev: number;
+  short_lev_scale: number;
+  pyramid_mult: number;
+  rebal_deadband: number;
+  dn_vol_brake_lb: number;
+  dn_vol_brake_pct: number;
+  min_conviction: number;
+  dd_gov_floor_pct?: number;
+  dd_gov_power?: number;
+};
+
+export type ResonanceFuturesBacktestRequest = {
+  contract_type: ResonanceFuturesContractType;
+  exec_mode: ResonanceFuturesExecMode;
+  initial_capital: number;
+  model_mode: ResonanceFuturesModelMode;
+  model_id?: number;
+  mr_boost?: number;
+  use_mr3?: boolean;
+  sizing: ResonanceFuturesSizingParams;
+  start_time_ms?: number;
+  end_time_ms?: number;
+};
+
+export type ResonanceFuturesBar = {
+  time_ms: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  rolled?: boolean;
+  roll_gap?: number;
+  ah_open?: number;
+  ah_high?: number;
+  ah_low?: number;
+  ah_close?: number;
+};
+
+export type ResonanceFuturesContractSpec = {
+  symbol: string;
+  multiplier: number;
+  initial_margin_rate: number;
+  maint_margin_rate: number;
+  tax_rate: number;
+  fee_slip_rate: number;
+  initial_capital: number;
+  cash_buffer_rate: number;
+  exec_mode: ResonanceFuturesExecMode;
+};
+
+export type ResonanceFuturesEquityPoint = {
+  time_ms: number;
+  equity: number;
+  contracts: number;
+  float_leverage: number;
+  maint_ratio: number;
+  drawdown_pct: number;
+};
+
+export type ResonanceFuturesTradeRecord = {
+  side: "long" | "short" | string;
+  entry_time_ms: number;
+  exit_time_ms: number;
+  entry_price: number;
+  exit_price: number;
+  max_contracts: number;
+  peak_leverage: number;
+  pnl: number;
+  return_on_eq_pct: number;
+  hold_bars: number;
+  exit_reason: string;
+};
+
+export type ResonanceFuturesBacktestSummary = {
+  initial_capital: number;
+  final_equity: number;
+  total_return_pct: number;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  calmar_ratio: number;
+  max_underwater_months: number;
+  yearly_win_rate_pct: number;
+  trade_count: number;
+  win_rate_pct: number;
+  avg_float_lev: number;
+  peak_float_lev: number;
+  min_maint_ratio: number;
+  margin_call_days: number;
+  blown_up: boolean;
+  total_cost_paid: number;
+  roll_count: number;
+};
+
+export type ResonanceFuturesBacktestResponse = {
+  spec: ResonanceFuturesContractSpec;
+  summary: ResonanceFuturesBacktestSummary;
+  bars: ResonanceFuturesBar[];
+  equity: ResonanceFuturesEquityPoint[];
+  trades: ResonanceFuturesTradeRecord[];
+  yearly: Record<string, number>;
 };
 
 export type ResonanceRebalanceMode = "none" | "monthly" | "quarterly" | "yearly" | "momentum" | "inv_vol";

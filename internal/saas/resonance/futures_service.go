@@ -1,0 +1,287 @@
+package resonance
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	resengine "quantsaas/internal/resonance"
+)
+
+type FuturesBacktestRequest struct {
+	ContractType   string                        `json:"contract_type"` // "TMF" | "MTX" | "TX" | "NYF_0050"
+	ExecMode       string                        `json:"exec_mode"`     // "next_day_open" | "after_hours_open"
+	InitialCapital float64                       `json:"initial_capital"`
+	ModelMode      string                        `json:"model_mode"`    // "single" | "tri_engine"
+	ModelID        uint                          `json:"model_id"`      // when model_mode == "single"
+	MRBoost        float64                       `json:"mr_boost"`      // when model_mode == "tri_engine" (default 0.35)
+	UseMR3         bool                          `json:"use_mr3"`
+	Sizing         resengine.FuturesSizingParams `json:"sizing"`
+	StartTimeMs    int64                         `json:"start_time_ms,omitempty"`
+	EndTimeMs      int64                         `json:"end_time_ms,omitempty"`
+}
+
+type FuturesBacktestAPIResponse struct {
+	Spec    resengine.FuturesContractSpec    `json:"spec"`
+	Summary resengine.FuturesBacktestSummary `json:"summary"`
+	Bars    []resengine.FuturesBar           `json:"bars"`
+	Equity  []resengine.FuturesEquityPoint   `json:"equity"`
+	Trades  []resengine.FuturesTradeRecord   `json:"trades"`
+	Yearly  map[int]float64                  `json:"yearly"`
+}
+
+func loadTXRollGaps() map[int64]float64 {
+	out := make(map[int64]float64)
+	candidates := []string{
+		filepath.Join("data", "tx_roll_gaps.json"),
+		`d:\量化交易\data\tx_roll_gaps.json`,
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var tmp map[string]float64
+		if json.Unmarshal(raw, &tmp) == nil {
+			for k, v := range tmp {
+				if ms, err := strconv.ParseInt(k, 10, 64); err == nil {
+					out[ms] = v
+				}
+			}
+			return out
+		}
+	}
+	return out
+}
+
+func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBacktestRequest) (*FuturesBacktestAPIResponse, error) {
+	ct := strings.ToUpper(strings.TrimSpace(req.ContractType))
+	if ct == "" {
+		ct = "TMF"
+	}
+	execMode := strings.TrimSpace(req.ExecMode)
+	if execMode == "" {
+		execMode = resengine.FuturesExecNextDayOpen
+	}
+
+	var spec resengine.FuturesContractSpec
+	var dbSymbol string
+	switch ct {
+	case "TMF":
+		spec = resengine.SpecMicroTX(req.InitialCapital, execMode)
+		dbSymbol = "TX_DAY"
+	case "MTX":
+		spec = resengine.SpecMicroTX(req.InitialCapital, execMode)
+		spec.Symbol = "MTX"
+		spec.Multiplier = 50.0
+		dbSymbol = "TX_DAY"
+	case "TX":
+		spec = resengine.SpecMicroTX(req.InitialCapital, execMode)
+		spec.Symbol = "TX"
+		spec.Multiplier = 200.0
+		dbSymbol = "TX_DAY"
+	case "NYF_0050":
+		spec = resengine.Spec0050Futures(req.InitialCapital)
+		spec.ExecMode = resengine.FuturesExecNextDayOpen
+		dbSymbol = "0050.TW"
+	default:
+		return nil, fmt.Errorf("不支援的期貨契約類型: %s", ct)
+	}
+
+	type klineRow struct {
+		OpenTime int64
+		Open     float64
+		High     float64
+		Low      float64
+		Close    float64
+	}
+	var rows []klineRow
+	if err := s.db.WithContext(ctx).
+		Raw("SELECT open_time, open, high, low, close FROM k_lines WHERE symbol = ? AND interval = '1d' ORDER BY open_time ASC", dbSymbol).
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("讀取 %s 日線資料失敗: %w", dbSymbol, err)
+	}
+	if len(rows) < 220 {
+		return nil, fmt.Errorf("%s 日線筆數不足 (%d)", dbSymbol, len(rows))
+	}
+
+	// Load separate TX_NIGHT bars when TX after-hours execution is selected
+	ahByDay := make(map[string]klineRow)
+	if dbSymbol == "TX_DAY" && spec.ExecMode == resengine.FuturesExecAfterHoursOpen {
+		var ahRows []klineRow
+		if err := s.db.WithContext(ctx).
+			Raw("SELECT open_time, open, high, low, close FROM k_lines WHERE symbol = 'TX_NIGHT' AND interval = '1d' ORDER BY open_time ASC").
+			Scan(&ahRows).Error; err == nil {
+			for _, r := range ahRows {
+				d := time.UnixMilli(r.OpenTime).UTC().Format("2006-01-02")
+				ahByDay[d] = r
+			}
+		}
+	}
+
+	rollGaps := map[int64]float64{}
+	if dbSymbol == "TX_DAY" {
+		rollGaps = loadTXRollGaps()
+	}
+
+	allBars := make([]resengine.FuturesBar, 0, len(rows))
+	for _, r := range rows {
+		if req.EndTimeMs > 0 && r.OpenTime > req.EndTimeMs {
+			continue
+		}
+		fb := resengine.FuturesBar{
+			TimeMs: r.OpenTime,
+			Open:   r.Open,
+			High:   r.High,
+			Low:    r.Low,
+			Close:  r.Close,
+		}
+		if rg, ok := rollGaps[r.OpenTime]; ok {
+			fb.Rolled = true
+			fb.RollGap = rg
+		}
+		if len(ahByDay) > 0 {
+			d := time.UnixMilli(r.OpenTime).UTC().Format("2006-01-02")
+			if ah, ok := ahByDay[d]; ok {
+				fb.AHOpen = ah.Open
+				fb.AHHigh = ah.High
+				fb.AHLow = ah.Low
+				fb.AHClose = ah.Close
+			}
+		}
+		allBars = append(allBars, fb)
+	}
+
+	// Apply start_time_ms with 220-bar pre-warmup so indicators are fully warmed up
+	warmup := 160
+	if req.StartTimeMs > 0 {
+		cut := 0
+		for i, b := range allBars {
+			if b.TimeMs >= req.StartTimeMs {
+				cut = i
+				break
+			}
+		}
+		st := cut - 220
+		if st < 0 {
+			st = 0
+		}
+		allBars = allBars[st:]
+		if w := cut - st; w > warmup {
+			warmup = w
+		}
+	}
+	if len(allBars) < warmup+20 {
+		return nil, fmt.Errorf("所選區間內有效 K 棒不足")
+	}
+
+	loadSavedParams := func(id uint) (resengine.Params, error) {
+		var pStr string
+		if err := s.db.WithContext(ctx).Raw("SELECT params_json FROM resonance_saved_models WHERE id = ?", id).Scan(&pStr).Error; err != nil || pStr == "" {
+			return resengine.Params{}, fmt.Errorf("找不到模型 #%d", id)
+		}
+		var p resengine.Params
+		if err := json.Unmarshal([]byte(pStr), &p); err != nil {
+			return resengine.Params{}, err
+		}
+		return p, nil
+	}
+
+	var conv []float64
+	if strings.TrimSpace(req.ModelMode) == "tri_engine" {
+		pU1, err1 := loadSavedParams(17)
+		pH6, err2 := loadSavedParams(21)
+		pW6, err3 := loadSavedParams(19)
+		pB2, err4 := loadSavedParams(16)
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			return nil, fmt.Errorf("載入三引擎基礎模型失敗 (需模型 #16/#17/#19/#21)")
+		}
+		cU1, rU1, _ := resengine.ExtractFuturesConviction(allBars, pU1)
+		cH6, rH6, _ := resengine.ExtractFuturesConviction(allBars, pH6)
+		cW6, rW6, _ := resengine.ExtractFuturesConviction(allBars, pW6)
+		cB2, rB2, _ := resengine.ExtractFuturesConviction(allBars, pB2)
+		base := resengine.BlendFuturesConvictionsCausal(
+			[][]float64{cU1, cH6, cW6, cB2},
+			[][]float64{rU1, rH6, rW6, rB2},
+			[]float64{3.0, 5.0, 1.0, 1.0},
+			30, 3.5, 0.01,
+		)
+		var mr []float64
+		if req.UseMR3 {
+			mr = resengine.ExtractRSI2MRConviction(allBars, 3, 20, 65, 100, 10)
+		} else {
+			mr = resengine.ExtractRSI2MRConviction(allBars, 2, 12, 68, 150, 8)
+		}
+		mrb := req.MRBoost
+		if mrb < 0 {
+			mrb = 0
+		}
+		conv = make([]float64, len(base))
+		for i := range base {
+			v := base[i] + mrb*mr[i]
+			if v > 1.0 {
+				v = 1.0
+			}
+			if v < -1.0 {
+				v = -1.0
+			}
+			conv[i] = v
+		}
+	} else {
+		mid := req.ModelID
+		if mid == 0 {
+			mid = 21 // Default H6-Pro
+		}
+		p, err := loadSavedParams(mid)
+		if err != nil {
+			return nil, err
+		}
+		c, _, w := resengine.ExtractFuturesConviction(allBars, p)
+		conv = c
+		if w > warmup {
+			warmup = w
+		}
+	}
+
+	sz := req.Sizing
+	if sz.VolLookback <= 0 {
+		sz.VolLookback = 20
+	}
+	if sz.TargetVolPct <= 0 {
+		sz.TargetVolPct = 35
+	}
+	if sz.MaxLongLev <= 0 {
+		sz.MaxLongLev = 2.5
+	}
+	if sz.MaxShortLev <= 0 {
+		sz.MaxShortLev = 2.0
+	}
+	if sz.ShortLevScale <= 0 {
+		sz.ShortLevScale = 0.75
+	}
+	if sz.RebalDeadband <= 0 {
+		sz.RebalDeadband = 0.20
+	}
+	if sz.MinConviction <= 0 {
+		sz.MinConviction = 0.05
+	}
+
+	bt, err := resengine.RunFuturesFromConviction(allBars, spec, conv, sz, warmup, true)
+	if err != nil {
+		return nil, err
+	}
+
+	return &FuturesBacktestAPIResponse{
+		Spec:    bt.Spec,
+		Summary: bt.Summary,
+		Bars:    allBars[warmup:],
+		Equity:  bt.Equity,
+		Trades:  bt.Trades,
+		Yearly:  bt.Yearly,
+	}, nil
+}

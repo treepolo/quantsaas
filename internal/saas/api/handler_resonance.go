@@ -387,3 +387,21 @@ func (h *ResonanceHandler) DeletePortfolioStrategy(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
 }
+
+func (h *ResonanceHandler) FuturesBacktest(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨回測服務未初始化"})
+		return
+	}
+	var req resonancesvc.FuturesBacktestRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.RunFuturesBacktest(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
