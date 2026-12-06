@@ -378,6 +378,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 	resonanceAPI.GET("/futures/strategies", resonanceHandler.ListFuturesStrategies)
 	resonanceAPI.POST("/futures/strategies", resonanceHandler.CreateFuturesStrategy)
 	resonanceAPI.DELETE("/futures/strategies/:id", resonanceHandler.DeleteFuturesStrategy)
+	resonanceAPI.POST("/futures/strategies/refresh", resonanceHandler.RefreshFuturesStrategies)
 
 	twDispService := deps.TWDisposition
 	if twDispService == nil {

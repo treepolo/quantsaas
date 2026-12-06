@@ -453,3 +453,16 @@ func (h *ResonanceHandler) DeleteFuturesStrategy(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
 }
+
+func (h *ResonanceHandler) RefreshFuturesStrategies(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨策略庫服務未初始化"})
+		return
+	}
+	updated, err := h.service.RefreshAllFuturesStrategies(c.Request.Context(), currentUserID(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": updated})
+}

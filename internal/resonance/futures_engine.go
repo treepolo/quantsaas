@@ -144,24 +144,47 @@ type FuturesTradeRecord struct {
 	ExitReason    string  `json:"exit_reason"`
 }
 
-type FuturesBacktestSummary struct {
-	InitialCapital      float64 `json:"initial_capital"`
-	FinalEquity         float64 `json:"final_equity"`
-	TotalReturnPct      float64 `json:"total_return_pct"`
+type FuturesSplitWindow struct {
+	StartDate           string  `json:"start_date"`
+	EndDate             string  `json:"end_date"`
 	AnnualizedReturnPct float64 `json:"annualized_return_pct"`
 	MaxDrawdownPct      float64 `json:"max_drawdown_pct"`
 	CalmarRatio         float64 `json:"calmar_ratio"`
 	MaxUnderwaterMonths float64 `json:"max_underwater_months"`
 	YearlyWinRatePct    float64 `json:"yearly_win_rate_pct"`
-	TradeCount          int     `json:"trade_count"`
 	WinRatePct          float64 `json:"win_rate_pct"`
+	TradeCount          int     `json:"trade_count"`
 	AvgFloatLev         float64 `json:"avg_float_lev"`
 	PeakFloatLev        float64 `json:"peak_float_lev"`
-	MinMaintRatio       float64 `json:"min_maint_ratio"` // 全歷史盤中最低維持率 (>= 1.0 才通過 Option B!)
+	MinMaintRatio       float64 `json:"min_maint_ratio"`
 	MarginCallDays      int     `json:"margin_call_days"`
-	BlownUp             bool    `json:"blown_up"`
-	TotalCostPaid       float64 `json:"total_cost_paid"`
-	RollCount           int     `json:"roll_count"`
+}
+
+type FuturesSplitSummaries struct {
+	Full  *FuturesSplitWindow `json:"full,omitempty"`
+	Train *FuturesSplitWindow `json:"train,omitempty"`
+	Test  *FuturesSplitWindow `json:"test,omitempty"`
+}
+
+type FuturesBacktestSummary struct {
+	InitialCapital      float64                `json:"initial_capital"`
+	FinalEquity         float64                `json:"final_equity"`
+	TotalReturnPct      float64                `json:"total_return_pct"`
+	AnnualizedReturnPct float64                `json:"annualized_return_pct"`
+	MaxDrawdownPct      float64                `json:"max_drawdown_pct"`
+	CalmarRatio         float64                `json:"calmar_ratio"`
+	MaxUnderwaterMonths float64                `json:"max_underwater_months"`
+	YearlyWinRatePct    float64                `json:"yearly_win_rate_pct"`
+	TradeCount          int                    `json:"trade_count"`
+	WinRatePct          float64                `json:"win_rate_pct"`
+	AvgFloatLev         float64                `json:"avg_float_lev"`
+	PeakFloatLev        float64                `json:"peak_float_lev"`
+	MinMaintRatio       float64                `json:"min_maint_ratio"` // 全歷史盤中最低維持率 (>= 1.0 才通過 Option B!)
+	MarginCallDays      int                    `json:"margin_call_days"`
+	BlownUp             bool                   `json:"blown_up"`
+	TotalCostPaid       float64                `json:"total_cost_paid"`
+	RollCount           int                    `json:"roll_count"`
+	Splits              *FuturesSplitSummaries `json:"splits,omitempty"`
 }
 
 type FuturesBacktestResult struct {

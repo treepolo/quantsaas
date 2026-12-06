@@ -375,12 +375,79 @@ func (s *Service) ListFuturesStrategies(ctx context.Context, userID uint) ([]Fut
 	return out, nil
 }
 
+func toFuturesSplitWindow(res *FuturesBacktestAPIResponse) *resengine.FuturesSplitWindow {
+	if res == nil || len(res.Bars) == 0 {
+		return nil
+	}
+	return &resengine.FuturesSplitWindow{
+		StartDate:           time.UnixMilli(res.Bars[0].TimeMs).UTC().Format("2006-01-02"),
+		EndDate:             time.UnixMilli(res.Bars[len(res.Bars)-1].TimeMs).UTC().Format("2006-01-02"),
+		AnnualizedReturnPct: res.Summary.AnnualizedReturnPct,
+		MaxDrawdownPct:      res.Summary.MaxDrawdownPct,
+		CalmarRatio:         res.Summary.CalmarRatio,
+		MaxUnderwaterMonths: res.Summary.MaxUnderwaterMonths,
+		YearlyWinRatePct:    res.Summary.YearlyWinRatePct,
+		WinRatePct:          res.Summary.WinRatePct,
+		TradeCount:          res.Summary.TradeCount,
+		AvgFloatLev:         res.Summary.AvgFloatLev,
+		PeakFloatLev:        res.Summary.PeakFloatLev,
+		MinMaintRatio:       res.Summary.MinMaintRatio,
+		MarginCallDays:      res.Summary.MarginCallDays,
+	}
+}
+
+func (s *Service) ComputeFuturesSplits(ctx context.Context, userID uint, cfg FuturesBacktestRequest) (*FuturesBacktestAPIResponse, *resengine.FuturesSplitSummaries, error) {
+	primaryRes, err := s.RunFuturesBacktest(ctx, userID, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	isNight := strings.TrimSpace(cfg.ExecMode) == resengine.FuturesExecAfterHoursOpen &&
+		strings.ToUpper(strings.TrimSpace(cfg.ContractType)) != "NYF_0050"
+	nightStartMs := time.Date(2017, 5, 16, 0, 0, 0, 0, time.UTC).UnixMilli()
+	trainEndMs := time.Date(2004, 12, 31, 23, 59, 59, 0, time.UTC).UnixMilli()
+	testStartMs := time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+
+	splits := &resengine.FuturesSplitSummaries{}
+
+	fullCfg := cfg
+	fullCfg.StartTimeMs = 0
+	fullCfg.EndTimeMs = 0
+	if isNight {
+		fullCfg.StartTimeMs = nightStartMs
+	}
+	if fullRes, err := s.RunFuturesBacktest(ctx, userID, fullCfg); err == nil {
+		splits.Full = toFuturesSplitWindow(fullRes)
+	}
+
+	if !isNight {
+		trainCfg := cfg
+		trainCfg.StartTimeMs = 0
+		trainCfg.EndTimeMs = trainEndMs
+		if trRes, err := s.RunFuturesBacktest(ctx, userID, trainCfg); err == nil {
+			splits.Train = toFuturesSplitWindow(trRes)
+		}
+	}
+
+	testCfg := cfg
+	testCfg.StartTimeMs = testStartMs
+	testCfg.EndTimeMs = 0
+	if isNight {
+		testCfg.StartTimeMs = nightStartMs
+	}
+	if teRes, err := s.RunFuturesBacktest(ctx, userID, testCfg); err == nil {
+		splits.Test = toFuturesSplitWindow(teRes)
+	}
+
+	primaryRes.Summary.Splits = splits
+	return primaryRes, splits, nil
+}
+
 func (s *Service) CreateFuturesStrategy(ctx context.Context, userID uint, req CreateFuturesStrategyRequest) (*FuturesStrategyDTO, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = fmt.Sprintf("%s 期貨策略", strings.ToUpper(strings.TrimSpace(req.Config.ContractType)))
 	}
-	res, err := s.RunFuturesBacktest(ctx, userID, req.Config)
+	res, _, err := s.ComputeFuturesSplits(ctx, userID, req.Config)
 	if err != nil {
 		return nil, fmt.Errorf("期貨策略實算失敗: %w", err)
 	}
@@ -412,6 +479,43 @@ func (s *Service) CreateFuturesStrategy(ctx context.Context, userID uint, req Cr
 	}
 	dto := toFuturesStrategyDTO(row)
 	return &dto, nil
+}
+
+func (s *Service) RefreshAllFuturesStrategies(ctx context.Context, userID uint) (int, error) {
+	var rows []saasstore.ResonanceFuturesStrategy
+	q := s.db.WithContext(ctx)
+	if userID > 0 {
+		q = q.Where("owner_user_id = ?", userID)
+	}
+	if err := q.Order("id ASC").Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, r := range rows {
+		var cfg FuturesBacktestRequest
+		if err := json.Unmarshal([]byte(r.ConfigJSON), &cfg); err != nil {
+			continue
+		}
+		res, _, err := s.ComputeFuturesSplits(ctx, r.OwnerUserID, cfg)
+		if err != nil {
+			continue
+		}
+		sumBytes, _ := json.Marshal(res.Summary)
+		if err := s.db.WithContext(ctx).
+			Model(&saasstore.ResonanceFuturesStrategy{}).
+			Where("id = ?", r.ID).
+			Updates(map[string]any{
+				"summary_json":          string(sumBytes),
+				"annualized_return_pct": res.Summary.AnnualizedReturnPct,
+				"max_drawdown_pct":      res.Summary.MaxDrawdownPct,
+				"calmar_ratio":          res.Summary.CalmarRatio,
+				"min_maint_ratio":       res.Summary.MinMaintRatio,
+				"margin_call_days":      res.Summary.MarginCallDays,
+			}).Error; err == nil {
+			updated++
+		}
+	}
+	return updated, nil
 }
 
 func (s *Service) DeleteFuturesStrategy(ctx context.Context, userID uint, id uint) error {

@@ -606,7 +606,10 @@ export const resonanceApi = {
     }),
 
   deleteFuturesStrategy: (id: number) =>
-    apiFetch<{ status: string }>(`/lab/resonance/futures/strategies/${id}`, { method: "DELETE" })
+    apiFetch<{ status: string }>(`/lab/resonance/futures/strategies/${id}`, { method: "DELETE" }),
+
+  refreshFuturesStrategies: () =>
+    apiFetch<{ updated: number }>("/lab/resonance/futures/strategies/refresh", { method: "POST" })
 };
 
 export type ResonanceFuturesStrategy = {
@@ -710,6 +713,22 @@ export type ResonanceFuturesTradeRecord = {
   exit_reason: string;
 };
 
+export type ResonanceFuturesSplitWindow = {
+  start_date: string;
+  end_date: string;
+  annualized_return_pct: number;
+  max_drawdown_pct: number;
+  calmar_ratio: number;
+  max_underwater_months: number;
+  yearly_win_rate_pct: number;
+  win_rate_pct: number;
+  trade_count: number;
+  avg_float_lev: number;
+  peak_float_lev: number;
+  min_maint_ratio: number;
+  margin_call_days: number;
+};
+
 export type ResonanceFuturesBacktestSummary = {
   initial_capital: number;
   final_equity: number;
@@ -728,6 +747,11 @@ export type ResonanceFuturesBacktestSummary = {
   blown_up: boolean;
   total_cost_paid: number;
   roll_count: number;
+  splits?: {
+    full?: ResonanceFuturesSplitWindow;
+    train?: ResonanceFuturesSplitWindow;
+    test?: ResonanceFuturesSplitWindow;
+  };
 };
 
 export type ResonanceFuturesBacktestResponse = {
