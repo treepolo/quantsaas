@@ -231,6 +231,10 @@ func simulateTriCore(bars []Bar, ind indicatorSeries, p Params) (Summary, []Equi
 				}
 			}
 		}
+		openW := 0.0
+		if openTot := cash + longShares*lOpen + shortShares*sOpen; openTot > 0 {
+			openW = math.Min(100.0, (longShares*lOpen+shortShares*sOpen)/openTot*100.0)
+		}
 
 		// 2) Mark-to-market at bar i CLOSE
 		longValClose := longShares * lClose
@@ -276,10 +280,11 @@ func simulateTriCore(bars []Bar, ind indicatorSeries, p Params) (Summary, []Equi
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        round2(grossW * 100.0),
+			OpenWeightPct:    openW,
 		}
 
 		// 3) Compute bar i close signal for next-day OPEN (strict zero leakage!)
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 
@@ -442,43 +447,46 @@ func simulateTriCore(bars []Bar, ind indicatorSeries, p Params) (Summary, []Equi
 		} else {
 			targetW = 0
 		}
+		setCausalNextTarget(&equityCurve[i], targetW)
 
-		if prevTarget <= 0 && targetW > 0 {
-			if e1Trend && e2Trend {
-				pendingReason = "雙核共振趨勢做多"
-			} else if e1Trend || e2Trend {
-				pendingReason = "單核趨勢做多"
-			} else if e3Long {
-				pendingReason = "普適IBS低點買進"
-			} else {
-				pendingReason = "恐慌超賣搶反彈"
+		if i < n-1 {
+			if prevTarget <= 0 && targetW > 0 {
+				if e1Trend && e2Trend {
+					pendingReason = "雙核共振趨勢做多"
+				} else if e1Trend || e2Trend {
+					pendingReason = "單核趨勢做多"
+				} else if e3Long {
+					pendingReason = "普適IBS低點買進"
+				} else {
+					pendingReason = "恐慌超賣搶反彈"
+				}
+				sigType := SignalRightEntry
+				if !e1Trend && !e2Trend {
+					sigType = SignalLeftBuy
+				}
+				signals = append(signals, SignalMarker{
+					Index: i, TimeMs: bars[i].TimeMs, Price: c,
+					Type: sigType, Score: 1, Reasons: []string{pendingReason},
+				})
+			} else if prevTarget >= 0 && targetW < 0 {
+				pendingReason = "熊市極端超買做空(RSI2>92)"
+				signals = append(signals, SignalMarker{
+					Index: i, TimeMs: bars[i].TimeMs, Price: c,
+					Type: SignalRightExit, Score: 1, Reasons: []string{pendingReason},
+				})
+			} else if prevTarget > 0 && targetW == 0 {
+				pendingReason = "三核同步平多防禦"
+				signals = append(signals, SignalMarker{
+					Index: i, TimeMs: bars[i].TimeMs, Price: c,
+					Type: SignalLongExit, Score: 0, Reasons: []string{"三核同步出場"},
+				})
+			} else if prevTarget < 0 && targetW == 0 {
+				pendingReason = "熊市空單獲利回補"
+				signals = append(signals, SignalMarker{
+					Index: i, TimeMs: bars[i].TimeMs, Price: c,
+					Type: SignalShortCover, Score: 0, Reasons: []string{"空單回補"},
+				})
 			}
-			sigType := SignalRightEntry
-			if !e1Trend && !e2Trend {
-				sigType = SignalLeftBuy
-			}
-			signals = append(signals, SignalMarker{
-				Index: i, TimeMs: bars[i].TimeMs, Price: c,
-				Type: sigType, Score: 1, Reasons: []string{pendingReason},
-			})
-		} else if prevTarget >= 0 && targetW < 0 {
-			pendingReason = "熊市極端超買做空(RSI2>92)"
-			signals = append(signals, SignalMarker{
-				Index: i, TimeMs: bars[i].TimeMs, Price: c,
-				Type: SignalRightExit, Score: 1, Reasons: []string{pendingReason},
-			})
-		} else if prevTarget > 0 && targetW == 0 {
-			pendingReason = "三核同步平多防禦"
-			signals = append(signals, SignalMarker{
-				Index: i, TimeMs: bars[i].TimeMs, Price: c,
-				Type: SignalLongExit, Score: 0, Reasons: []string{"三核同步出場"},
-			})
-		} else if prevTarget < 0 && targetW == 0 {
-			pendingReason = "熊市空單獲利回補"
-			signals = append(signals, SignalMarker{
-				Index: i, TimeMs: bars[i].TimeMs, Price: c,
-				Type: SignalShortCover, Score: 0, Reasons: []string{"空單回補"},
-			})
 		}
 	}
 

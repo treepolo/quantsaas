@@ -252,6 +252,10 @@ func simulateUniversalShield(bars []Bar, p Params) (Summary, []EquityPoint, []Tr
 				}
 			}
 		}
+		openW := 0.0
+		if openTot := cash + longShares*lOpen + shortShares*sOpen; openTot > 0 {
+			openW = math.Min(100.0, (longShares*lOpen+shortShares*sOpen)/openTot*100.0)
+		}
 
 		// 2) Mark-to-market at bar i CLOSE
 		longValClose := longShares * lClose
@@ -300,6 +304,7 @@ func simulateUniversalShield(bars []Bar, p Params) (Summary, []EquityPoint, []Tr
 			DrawdownPct:      round2(dd),
 			Position:         pos,
 			WeightPct:        round2(grossW * 100.0),
+			OpenWeightPct:    openW,
 		}
 
 		// 3) Compute next-day signed targetW strictly from bar i CLOSE (zero leakage!)
@@ -373,6 +378,7 @@ func simulateUniversalShield(bars []Bar, p Params) (Summary, []EquityPoint, []Tr
 		if targetW < -1.0 {
 			targetW = -1.0
 		}
+		setCausalNextTarget(&equityCurve[i], targetW)
 
 		// Emit visual signal markers on directional transitions
 		if prevTarget <= 0 && targetW > 0 {

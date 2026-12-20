@@ -26,15 +26,16 @@ type FuturesBar struct {
 	AHClose float64 `json:"ah_close,omitempty"`
 }
 
-// FuturesContractSpec 定義台灣期交所或訓練市場的真實契約規格與交易摩擦。
+// FuturesContractSpec 定義台灣期交所或海外／通用期貨的真實契約規格與交易摩擦。
 type FuturesContractSpec struct {
 	Symbol            string  `json:"symbol"`
-	Multiplier        float64 `json:"multiplier"`          // 微台=10, 小台=50, 大台=200, 0050股期=10000
+	Currency          string  `json:"currency,omitempty"`  // TWD | USD
+	Multiplier        float64 `json:"multiplier"`          // 微台=10, 小台=50, 大台=200, 0050股期=10000, 1OZ黃金=1
 	InitialMarginRate float64 `json:"initial_margin_rate"` // 台指期 ~0.085, 0050股期 0.135
 	MaintMarginRate   float64 `json:"maint_margin_rate"`   // 台指期 ~0.065, 0050股期 0.1035
 	TaxRate           float64 `json:"tax_rate"`            // 期交稅單邊 0.00002 (十萬分之二)
 	FeeSlipRate       float64 `json:"fee_slip_rate"`       // 手續費+滑價單邊 (如 0.0002 = 2 bps)
-	InitialCapital    float64 `json:"initial_capital"`     // 初始本金 (TWD)，如 1,000,000
+	InitialCapital    float64 `json:"initial_capital"`     // 初始本金
 	CashBufferRate    float64 `json:"cash_buffer_rate"`    // 預留現金緩衝比例，避免貼著原始保證金開倉
 	ExecMode          string  `json:"exec_mode"`           // next_day_open | after_hours_open
 }
@@ -48,6 +49,7 @@ func SpecMicroTX(initialCapital float64, execMode string) FuturesContractSpec {
 	}
 	return FuturesContractSpec{
 		Symbol:            "TMF",
+		Currency:          "TWD",
 		Multiplier:        10.0,
 		InitialMarginRate: 0.085,
 		MaintMarginRate:   0.065,
@@ -65,11 +67,173 @@ func Spec0050Futures(initialCapital float64) FuturesContractSpec {
 	}
 	return FuturesContractSpec{
 		Symbol:            "NYF_0050",
+		Currency:          "TWD",
 		Multiplier:        10_000.0, // 1口 = 10張 = 10,000股
 		InitialMarginRate: 0.135,
 		MaintMarginRate:   0.1035,
 		TaxRate:           0.00002,
 		FeeSlipRate:       0.00028, // 略高於台指期的流動性滑價
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecSmall0050Futures(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 300_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "SRF_0050",
+		Currency:          "TWD",
+		Multiplier:        1_000.0, // 小型元大台灣50 ETF期貨 (SRF): 1口 = 1張 = 1,000股
+		InitialMarginRate: 0.135,
+		MaintMarginRate:   0.1035,
+		TaxRate:           0.00002,
+		FeeSlipRate:       0.00028,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecGold1OZ(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 10_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "1OZ_GOLD",
+		Currency:          "USD",
+		Multiplier:        1.0,
+		InitialMarginRate: 0.065,
+		MaintMarginRate:   0.055,
+		TaxRate:           0,
+		FeeSlipRate:       0.00025,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecMicroGold(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 30_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "MGC_GOLD",
+		Currency:          "USD",
+		Multiplier:        10.0,
+		InitialMarginRate: 0.065,
+		MaintMarginRate:   0.055,
+		TaxRate:           0,
+		FeeSlipRate:       0.00025,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecGold100OZ(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 300_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "GC_GOLD",
+		Currency:          "USD",
+		Multiplier:        100.0,
+		InitialMarginRate: 0.065,
+		MaintMarginRate:   0.055,
+		TaxRate:           0,
+		FeeSlipRate:       0.0002,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecMicroSilver(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 50_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "SIL_SILVER",
+		Currency:          "USD",
+		Multiplier:        1000.0,
+		InitialMarginRate: 0.09,
+		MaintMarginRate:   0.075,
+		TaxRate:           0,
+		FeeSlipRate:       0.0003,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecMicroNQ(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 30_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "MNQ_NDX",
+		Currency:          "USD",
+		Multiplier:        2.0,
+		InitialMarginRate: 0.08,
+		MaintMarginRate:   0.07,
+		TaxRate:           0,
+		FeeSlipRate:       0.00018,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+func SpecMicroES(initialCapital float64) FuturesContractSpec {
+	if initialCapital <= 0 {
+		initialCapital = 30_000
+	}
+	return FuturesContractSpec{
+		Symbol:            "MES_SPX",
+		Currency:          "USD",
+		Multiplier:        5.0,
+		InitialMarginRate: 0.065,
+		MaintMarginRate:   0.055,
+		TaxRate:           0,
+		FeeSlipRate:       0.00015,
+		InitialCapital:    initialCapital,
+		CashBufferRate:    0.15,
+		ExecMode:          FuturesExecNextDayOpen,
+	}
+}
+
+// SpecGenericSymbolFutures 供資料庫任意標的以標準化保證金契約進行離散浮動槓桿期貨模擬。
+func SpecGenericSymbolFutures(symbol string, refPrice, initialCapital float64, currency string) FuturesContractSpec {
+	cur := currency
+	if cur == "" {
+		cur = "USD"
+	}
+	if initialCapital <= 0 {
+		if cur == "TWD" {
+			initialCapital = 1_000_000
+		} else {
+			initialCapital = 100_000
+		}
+	}
+	mult := 1.0
+	if refPrice > 0 {
+		if refPrice > initialCapital*0.15 {
+			mult = 0.01
+		} else {
+			mult = math.Max(1.0, math.Round((initialCapital*0.05)/refPrice))
+		}
+	}
+	return FuturesContractSpec{
+		Symbol:            symbol,
+		Currency:          cur,
+		Multiplier:        mult,
+		InitialMarginRate: 0.085,
+		MaintMarginRate:   0.065,
+		TaxRate:           0,
+		FeeSlipRate:       0.00025,
 		InitialCapital:    initialCapital,
 		CashBufferRate:    0.15,
 		ExecMode:          FuturesExecNextDayOpen,
@@ -207,9 +371,141 @@ type FuturesSizingParams struct {
 	RebalDeadband float64 `json:"rebal_deadband"`  // 口數調整緩衝帶 (0.10..0.35)
 	DnVolBrakeLB  int     `json:"dn_vol_brake_lb"` // 短期下行波動快煞車天數 (5..15, 0=關)
 	DnVolBrakePct float64 `json:"dn_vol_brake_pct"`// 短期下行波動煞車門檻% (30..90)
-	MinConviction float64 `json:"min_conviction"`  // 最小開倉信念門檻 (0.05..0.40)
-	DDGovFloorPct float64 `json:"dd_gov_floor_pct"`// CPPI 回撤煞車地板% (如 45 = 回撤逼近 -45% 時指數降槓桿; 0=關)
-	DDGovPower    float64 `json:"dd_gov_power"`    // CPPI 降槓桿曲線指數 (1.0..2.5, 預設 1.5)
+	MinConviction        float64 `json:"min_conviction"`                   // 最小開倉信念門檻 (0.05..0.40)
+	DDGovFloorPct        float64 `json:"dd_gov_floor_pct"`                 // CPPI 回撤煞車地板% (如 45 = 回撤逼近 -45% 時指數降槓桿; 0=關)
+	DDGovPower           float64 `json:"dd_gov_power"`                     // CPPI 降槓桿曲線指數 (1.0..2.5, 預設 1.5)
+	MaxContracts         int     `json:"max_contracts,omitempty"`          // 單邊最大口數上限 (0=不限；避免無限流動性複利失真)
+	IntradayTrailATRMult float64 `json:"intraday_trail_atr_mult,omitempty"`// 盤中真實 ATR 移動停損倍數 (0=關; 嚴格用前日 ATR 與前高點)
+	IntradayStopPct      float64 `json:"intraday_stop_pct,omitempty"`      // 盤中固定停損 % (0=關; 嚴格以當日最低/最高價觸價結算)
+	UseUSLead            bool    `json:"use_us_lead,omitempty"`            // 啟用美股清晨收盤領先訊號 (date < d_tw，僅用於日盤 08:45 開盤)
+	USLeadBoost          float64 `json:"us_lead_boost,omitempty"`          // 美股強攻共鳴時於 08:45 順風加碼倍率 (如 0.35)
+	USCrashCutPct        float64 `json:"us_crash_cut_pct,omitempty"`       // 美股昨夜加權跌幅超過此 % 時今早 08:45 強制撤防 (如 2.0)
+}
+
+// USLeadSignal 代表台指 08:45 開盤前已收盤（date < d_tw）之美股領先指標快照。
+type USLeadSignal struct {
+	RetWeighted float64 // 昨夜加權漲跌幅 (0.5*SOX + 0.3*NDX + 0.2*SPX)
+	TrendScore  float64 // 三指數對 EMA20 / SMA50 之趨勢共鳴分數 ∈ [-1, +1]
+	DnVol10     float64 // 美股近 10 日年化下行波動率
+	Valid       bool
+}
+
+type usBarStats struct {
+	date   string
+	ret    float64
+	trend  float64
+	dnv10  float64
+}
+
+func computeUSBarStats(bars []Bar) []usBarStats {
+	n := len(bars)
+	if n == 0 {
+		return nil
+	}
+	e20 := computeEMA(bars, 20)
+	s50 := computeSMA(bars, 50)
+	out := make([]usBarStats, n)
+	rets := make([]float64, n)
+	for i := 0; i < n; i++ {
+		if i > 0 && bars[i-1].Close > 0 {
+			rets[i] = bars[i].Close/bars[i-1].Close - 1.0
+		}
+		tr := 0.0
+		if i >= 50 && s50[i] > 0 {
+			if bars[i].Close > e20[i] && bars[i].Close > s50[i] {
+				tr = 1.0
+			} else if bars[i].Close > s50[i] || bars[i].Close > e20[i] {
+				tr = 0.25
+			} else if bars[i].Close < e20[i] && bars[i].Close < s50[i] {
+				tr = -1.0
+			} else {
+				tr = -0.25
+			}
+		} else if i >= 20 && e20[i] > 0 {
+			if bars[i].Close > e20[i] {
+				tr = 0.5
+			} else {
+				tr = -0.5
+			}
+		}
+		dv := 0.0
+		if i >= 10 {
+			sn2 := 0.0
+			for j := i - 9; j <= i; j++ {
+				if rets[j] < 0 {
+					sn2 += rets[j] * rets[j]
+				}
+			}
+			dv = math.Sqrt((sn2 / 10.0) * 252.0)
+		}
+		out[i] = usBarStats{
+			date:  time.UnixMilli(bars[i].TimeMs).UTC().Format("2006-01-02"),
+			ret:   rets[i],
+			trend: tr,
+			dnv10: dv,
+		}
+	}
+	return out
+}
+
+// BuildUSLeadSeries 為台灣期貨日線逐日對齊「嚴格早於當日 (us_date < tw_date)」的最新已收盤美股領先訊號（零前視洩漏）。
+func BuildUSLeadSeries(twBars []FuturesBar, soxBars, ndxBars, spxBars []Bar) []USLeadSignal {
+	n := len(twBars)
+	out := make([]USLeadSignal, n)
+	if n == 0 {
+		return out
+	}
+	soxSt := computeUSBarStats(soxBars)
+	ndxSt := computeUSBarStats(ndxBars)
+	spxSt := computeUSBarStats(spxBars)
+
+	iSox, iNdx, iSpx := 0, 0, 0
+	for i, tb := range twBars {
+		dTw := time.UnixMilli(tb.TimeMs).UTC().Format("2006-01-02")
+		for iSox < len(soxSt) && soxSt[iSox].date < dTw {
+			iSox++
+		}
+		for iNdx < len(ndxSt) && ndxSt[iNdx].date < dTw {
+			iNdx++
+		}
+		for iSpx < len(spxSt) && spxSt[iSpx].date < dTw {
+			iSpx++
+		}
+
+		type srcItem struct {
+			w  float64
+			st usBarStats
+		}
+		var items []srcItem
+		if iSox > 0 {
+			items = append(items, srcItem{0.50, soxSt[iSox-1]})
+		}
+		if iNdx > 0 {
+			items = append(items, srcItem{0.30, ndxSt[iNdx-1]})
+		}
+		if iSpx > 0 {
+			items = append(items, srcItem{0.20, spxSt[iSpx-1]})
+		}
+		if len(items) == 0 {
+			continue
+		}
+		wSum, rSum, tSum, dvSum := 0.0, 0.0, 0.0, 0.0
+		for _, it := range items {
+			wSum += it.w
+			rSum += it.w * it.st.ret
+			tSum += it.w * it.st.trend
+			dvSum += it.w * it.st.dnv10
+		}
+		if wSum > 0 {
+			out[i] = USLeadSignal{
+				RetWeighted: rSum / wSum,
+				TrendScore:  tSum / wSum,
+				DnVol10:     dvSum / wSum,
+				Valid:       true,
+			}
+		}
+	}
+	return out
 }
 
 // RunFuturesFromConviction 以任意嚴格因果訊號信念序列 conv[i] ∈ [-1, +1] 執行離散整數口數期貨回測。
@@ -218,6 +514,19 @@ func RunFuturesFromConviction(
 	bars []FuturesBar,
 	spec FuturesContractSpec,
 	conv []float64,
+	sz FuturesSizingParams,
+	warmup int,
+	keepCurves bool,
+) (FuturesBacktestResult, error) {
+	return RunFuturesFromConvictionWithLead(bars, spec, conv, nil, sz, warmup, keepCurves)
+}
+
+// RunFuturesFromConvictionWithLead 同 RunFuturesFromConviction，另支援美股清晨收盤領先訊號與盤中真實移動停損（皆嚴格零前視）。
+func RunFuturesFromConvictionWithLead(
+	bars []FuturesBar,
+	spec FuturesContractSpec,
+	conv []float64,
+	lead []USLeadSignal,
 	sz FuturesSizingParams,
 	warmup int,
 	keepCurves bool,
@@ -238,9 +547,30 @@ func RunFuturesFromConviction(
 	rets := make([]float64, n)
 	rvol := make([]float64, n)
 	dnvol := make([]float64, n)
-	for i := 1; i < n; i++ {
-		if bars[i-1].Close > 0 {
+	atrSeries := make([]float64, n)
+	const atrAlpha = 1.0 / 14.0
+	for i := 0; i < n; i++ {
+		if i > 0 && bars[i-1].Close > 0 {
 			rets[i] = bars[i].Close/bars[i-1].Close - 1.0
+		}
+		// Strictly causal Wilder ATR(14) with RollGap adjustment
+		tr := bars[i].High - bars[i].Low
+		if i > 0 {
+			pc := bars[i-1].Close
+			if bars[i].Rolled && bars[i].RollGap != 0 {
+				pc += bars[i].RollGap
+			}
+			dH := math.Abs(bars[i].High - pc)
+			dL := math.Abs(bars[i].Low - pc)
+			if dH > tr {
+				tr = dH
+			}
+			if dL > tr {
+				tr = dL
+			}
+			atrSeries[i] = atrAlpha*tr + (1.0-atrAlpha)*atrSeries[i-1]
+		} else {
+			atrSeries[0] = tr
 		}
 		if i >= volLB {
 			s2 := 0.0
@@ -273,6 +603,8 @@ func RunFuturesFromConviction(
 	entryEq := equity
 	entryPrice := 0.0
 	entryTime := int64(0)
+	trailPeak := 0.0
+	trailTrough := 0.0
 	maxAbsN := 0
 	peakTradeLev := 0.0
 	holdBars := 0
@@ -316,6 +648,15 @@ func RunFuturesFromConviction(
 		// Step A: Overnight gap PnL on curN (subtract exact calendar-spread RollGap on roll days!)
 		if b.Rolled && b.RollGap != 0 {
 			prevClose += b.RollGap
+			if curN != 0 {
+				entryPrice += b.RollGap
+				if trailPeak > 0 {
+					trailPeak += b.RollGap
+				}
+				if trailTrough > 0 {
+					trailTrough += b.RollGap
+				}
+			}
 		}
 		if curN != 0 {
 			gapPnL := float64(curN) * mult * (execPx - prevClose)
@@ -338,19 +679,59 @@ func RunFuturesFromConviction(
 			}
 		}
 
+		// Pre-open causal US overnight lead adjustment (available ~05:00 TST before 08:45 TW open)
+		effDir := plannedDir
+		effLev := plannedTargetLev
+		if sz.UseUSLead && !useAH && len(lead) == n && lead[i].Valid && effDir != 0 {
+			ld := lead[i]
+			cutPct := sz.USCrashCutPct
+			if cutPct <= 0 {
+				cutPct = 2.5
+			}
+			cutFrac := cutPct / 100.0
+			if sz.DnVolBrakePct > 0 && ld.DnVol10 > 1.5*(sz.DnVolBrakePct/100.0) {
+				usBrake := (1.5 * sz.DnVolBrakePct / 100.0) / ld.DnVol10
+				if usBrake < effLev {
+					effLev = usBrake
+				}
+			}
+			if ld.RetWeighted <= -cutFrac {
+				if effDir > 0 {
+					if ld.TrendScore <= 0.0 {
+						effDir = 0
+						effLev = 0
+					} else {
+						effLev *= 0.45
+					}
+				} else if effDir < 0 && sz.USLeadBoost > 0 {
+					effLev = math.Min(sz.MaxShortLev, effLev*(1.0+sz.USLeadBoost))
+				}
+			} else if ld.RetWeighted >= math.Max(0.010, cutFrac*0.6) && ld.TrendScore >= 0.30 {
+				if effDir > 0 && sz.USLeadBoost > 0 {
+					effLev = math.Min(sz.MaxLongLev, effLev*(1.0+sz.USLeadBoost))
+				} else if effDir < 0 {
+					effDir = 0
+					effLev = 0
+				}
+			}
+		}
+
 		// Step B: Discrete integer target contracts
 		targetN := 0
-		if plannedDir != 0 && equity > 0 && plannedTargetLev > 0 {
+		if effDir != 0 && equity > 0 && effLev > 0 {
 			refNotional := execPx * mult
-			rawN := int(math.Floor((equity * plannedTargetLev) / refNotional))
+			rawN := int(math.Floor((equity * effLev) / refNotional))
 			maxMarginN := int(math.Floor((equity * (1.0 - spec.CashBufferRate)) / (refNotional * spec.InitialMarginRate)))
 			if rawN > maxMarginN {
 				rawN = maxMarginN
 			}
+			if sz.MaxContracts > 0 && rawN > sz.MaxContracts {
+				rawN = sz.MaxContracts
+			}
 			if rawN < 0 {
 				rawN = 0
 			}
-			targetN = plannedDir * rawN
+			targetN = effDir * rawN
 		}
 		if curN != 0 && targetN != 0 && ((curN > 0 && targetN > 0) || (curN < 0 && targetN < 0)) {
 			diff := math.Abs(float64(targetN - curN))
@@ -402,6 +783,8 @@ func RunFuturesFromConviction(
 				entryEq = equity
 				entryPrice = execPx
 				entryTime = b.TimeMs
+				trailPeak = execPx
+				trailTrough = execPx
 				holdBars = 0
 				maxAbsN = int(math.Abs(float64(targetN)))
 				peakTradeLev = (float64(maxAbsN) * mult * execPx) / math.Max(1.0, equity)
@@ -419,8 +802,133 @@ func RunFuturesFromConviction(
 			rollCount++
 		}
 
-		// Step D: Intraday Option B Worst-Case Margin Check
+		// Step D: Real Intraday Trailing Stop + Option B Worst-Case Margin Check
 		dayMaintRatio := 999.0
+		stoppedToday := false
+		stoppedDir := 0
+		atrPrev := 0.0
+		if i > 0 {
+			atrPrev = atrSeries[i-1]
+		}
+		if curN != 0 && (sz.IntradayTrailATRMult > 0 || sz.IntradayStopPct > 0) {
+			stopPx := 0.0
+			hasStop := false
+			if curN > 0 {
+				if sz.IntradayStopPct > 0 && entryPrice > 0 {
+					s := entryPrice * (1.0 - sz.IntradayStopPct/100.0)
+					if !hasStop || s > stopPx {
+						stopPx, hasStop = s, true
+					}
+				}
+				if sz.IntradayTrailATRMult > 0 && atrPrev > 0 && trailPeak > 0 {
+					s := trailPeak - sz.IntradayTrailATRMult*atrPrev
+					if !hasStop || s > stopPx {
+						stopPx, hasStop = s, true
+					}
+				}
+				worstLow := b.Low
+				if useAH && b.AHLow > 0 && b.AHLow < worstLow {
+					worstLow = b.AHLow
+				}
+				if hasStop && stopPx > 0 && worstLow <= stopPx {
+					fill := stopPx
+					if execPx < fill {
+						fill = execPx
+					}
+					fillEq := equity + float64(curN)*mult*(fill-execPx)
+					mReq := math.Abs(float64(curN)) * mult * fill * spec.MaintMarginRate
+					if mReq > 0 {
+						dayMaintRatio = fillEq / mReq
+						if dayMaintRatio < minMaintRatio {
+							minMaintRatio = dayMaintRatio
+						}
+						if dayMaintRatio < 1.0 {
+							marginCallDays++
+						}
+					}
+					if fillEq <= 0 {
+						blownUp = true
+						equity = 0
+						curN = 0
+						break
+					}
+					stopCost := math.Abs(float64(curN)) * mult * fill * (spec.TaxRate + spec.FeeSlipRate*1.5)
+					equity = fillEq - stopCost
+					totalCost += stopCost
+					retOnEq := 0.0
+					if entryEq > 0 {
+						retOnEq = (equity/entryEq - 1.0) * 100.0
+					}
+					trades = append(trades, FuturesTradeRecord{
+						Side: "long", EntryTimeMs: entryTime, ExitTimeMs: b.TimeMs,
+						EntryPrice: entryPrice, ExitPrice: fill, MaxContracts: maxAbsN,
+						PeakLeverage: round2(peakTradeLev), PnL: round2(equity - entryEq),
+						ReturnOnEqPct: round2(retOnEq), HoldBars: holdBars + 1, ExitReason: "盤中移動停損",
+					})
+					curN, holdBars, maxAbsN, peakTradeLev = 0, 0, 0, 0
+					trailPeak, trailTrough = 0, 0
+					stoppedToday = true
+					stoppedDir = 1
+				}
+			} else {
+				if sz.IntradayStopPct > 0 && entryPrice > 0 {
+					s := entryPrice * (1.0 + sz.IntradayStopPct/100.0)
+					if !hasStop || s < stopPx {
+						stopPx, hasStop = s, true
+					}
+				}
+				if sz.IntradayTrailATRMult > 0 && atrPrev > 0 && trailTrough > 0 {
+					s := trailTrough + sz.IntradayTrailATRMult*atrPrev
+					if !hasStop || s < stopPx {
+						stopPx, hasStop = s, true
+					}
+				}
+				worstHigh := b.High
+				if useAH && b.AHHigh > 0 && b.AHHigh > worstHigh {
+					worstHigh = b.AHHigh
+				}
+				if hasStop && stopPx > 0 && worstHigh >= stopPx {
+					fill := stopPx
+					if execPx > fill {
+						fill = execPx
+					}
+					fillEq := equity + float64(curN)*mult*(fill-execPx)
+					mReq := math.Abs(float64(curN)) * mult * fill * spec.MaintMarginRate
+					if mReq > 0 {
+						dayMaintRatio = fillEq / mReq
+						if dayMaintRatio < minMaintRatio {
+							minMaintRatio = dayMaintRatio
+						}
+						if dayMaintRatio < 1.0 {
+							marginCallDays++
+						}
+					}
+					if fillEq <= 0 {
+						blownUp = true
+						equity = 0
+						curN = 0
+						break
+					}
+					stopCost := math.Abs(float64(curN)) * mult * fill * (spec.TaxRate + spec.FeeSlipRate*1.5)
+					equity = fillEq - stopCost
+					totalCost += stopCost
+					retOnEq := 0.0
+					if entryEq > 0 {
+						retOnEq = (equity/entryEq - 1.0) * 100.0
+					}
+					trades = append(trades, FuturesTradeRecord{
+						Side: "short", EntryTimeMs: entryTime, ExitTimeMs: b.TimeMs,
+						EntryPrice: entryPrice, ExitPrice: fill, MaxContracts: maxAbsN,
+						PeakLeverage: round2(peakTradeLev), PnL: round2(equity - entryEq),
+						ReturnOnEqPct: round2(retOnEq), HoldBars: holdBars + 1, ExitReason: "盤中移動停損",
+					})
+					curN, holdBars, maxAbsN, peakTradeLev = 0, 0, 0, 0
+					trailPeak, trailTrough = 0, 0
+					stoppedToday = true
+					stoppedDir = -1
+				}
+			}
+		}
 		if curN != 0 {
 			worstPx := b.Low
 			if curN < 0 {
@@ -457,6 +965,24 @@ func RunFuturesFromConviction(
 				equity = 0
 				curN = 0
 				break
+			}
+			// Update trailing extremes STRICTLY AFTER close so bar i High never leaks into bar i Low
+			if curN > 0 {
+				hi := b.High
+				if useAH && b.AHHigh > hi {
+					hi = b.AHHigh
+				}
+				if hi > trailPeak {
+					trailPeak = hi
+				}
+			} else {
+				lo := b.Low
+				if useAH && b.AHLow > 0 && b.AHLow < lo {
+					lo = b.AHLow
+				}
+				if lo > 0 && (trailTrough == 0 || lo < trailTrough) {
+					trailTrough = lo
+				}
 			}
 			holdBars++
 		}
@@ -556,6 +1082,10 @@ func RunFuturesFromConviction(
 				}
 			}
 			plannedTargetLev = baseLev
+		}
+		if stoppedToday && plannedDir == stoppedDir {
+			plannedDir = 0
+			plannedTargetLev = 0
 		}
 	}
 
@@ -1183,29 +1713,26 @@ func RunFuturesBacktest(bars []FuturesBar, spec FuturesContractSpec, p FuturesMo
 	}, nil
 }
 
-// FuturesBarsToStdBars builds ratio-adjusted continuous bars for indicator calculation (always strictly positive).
+// FuturesBarsToStdBars builds strictly causal forward ratio-adjusted continuous bars for indicator calculation.
 func FuturesBarsToStdBars(fb []FuturesBar) []Bar {
 	n := len(fb)
 	out := make([]Bar, n)
 	cumRatio := 1.0
-	ratios := make([]float64, n)
-	for i := n - 1; i >= 0; i-- {
-		ratios[i] = cumRatio
-		if fb[i].Rolled && i > 0 && fb[i-1].Close > 0 && fb[i].RollGap != 0 {
-			r := (fb[i-1].Close + fb[i].RollGap) / fb[i-1].Close
+	for i := 0; i < n; i++ {
+		if i > 0 && fb[i].Rolled && fb[i-1].Close > 0 && fb[i].RollGap != 0 {
+			r := fb[i-1].Close / (fb[i-1].Close + fb[i].RollGap)
 			if r > 0.5 && r < 1.5 {
 				cumRatio *= r
 			}
 		}
-	}
-	for i, b := range fb {
-		r := ratios[i]
-		out[i] = Bar{TimeMs: b.TimeMs, Open: b.Open * r, High: b.High * r, Low: b.Low * r, Close: b.Close * r}
+		b := fb[i]
+		out[i] = Bar{TimeMs: b.TimeMs, Open: b.Open * cumRatio, High: b.High * cumRatio, Low: b.Low * cumRatio, Close: b.Close * cumRatio}
 	}
 	return out
 }
 
 // ExtractFuturesConviction extracts strictly causal end-of-day conviction conv[i] ∈ [-1, +1] from RunBacktest.
+// conv[i] uses ONLY NextTargetPos/NextTargetWeight decided at bar[i] close (never leaking bar[i+1] intraday stops!).
 func ExtractFuturesConviction(fb []FuturesBar, p Params) ([]float64, []float64, int) {
 	p1 := p
 	p1.LongLeverage = 1.0
@@ -1227,18 +1754,14 @@ func ExtractFuturesConviction(fb []FuturesBar, p Params) ([]float64, []float64, 
 	prevEq := 1.0
 	for i, b := range fb {
 		if pt, ok := eqByMs[b.TimeMs]; ok {
-			w := math.Abs(pt.WeightPct) / 100.0
-			if w == 0 && pt.Position != 0 {
+			w := math.Min(1.0, math.Abs(pt.NextTargetWeight))
+			if w == 0 && pt.NextTargetPos != 0 {
 				w = 1.0
 			}
-			val := 0.0
-			if pt.Position > 0 {
-				val = math.Min(1.0, w)
-			} else if pt.Position < 0 {
-				val = -math.Min(1.0, w)
-			}
-			if i > 0 {
-				conv[i-1] = val
+			if pt.NextTargetPos > 0 {
+				conv[i] = w
+			} else if pt.NextTargetPos < 0 {
+				conv[i] = -w
 			}
 			if prevEq > 0 && pt.Equity > 0 {
 				dayRet[i] = pt.Equity/prevEq - 1.0

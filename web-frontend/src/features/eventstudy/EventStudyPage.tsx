@@ -275,15 +275,10 @@ export function EventStudyPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
-            <GitBranch className="h-5 w-5 text-teal-400" />
-            事件條件統計與當前市場狀態報告
-          </h1>
-          <p className="text-xs text-slate-400">
-            自動偵測當前市場真實位置並比對歷史相似事件產出狀態報告，亦可切換自訂條件做多層情境分支鑽探。
-          </p>
-        </div>
+        <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
+          <GitBranch className="h-5 w-5 text-teal-400" />
+          事件條件統計與當前市場狀態報告
+        </h1>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-[240px]">
             <select

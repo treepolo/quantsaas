@@ -84,6 +84,24 @@ func (h *MarketDataHandler) DeleteInstrument(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
 }
 
+func (h *MarketDataHandler) DeleteInstrumentKLines(c *gin.Context) {
+	if !h.canUseLab() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "lab/dev only"})
+		return
+	}
+	interval := strings.TrimSpace(c.Query("interval"))
+	deleted, err := h.service.DeleteInstrumentIntervalKLines(c.Request.Context(), c.Param("id"), interval)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, marketdata.ErrUnsupportedInstrument) || errors.Is(err, marketdata.ErrUnsupportedInterval) {
+			status = http.StatusBadRequest
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted_bars": deleted, "interval": interval})
+}
+
 func (h *MarketDataHandler) ReorderInstruments(c *gin.Context) {
 	if !h.canUseLab() {
 		c.JSON(http.StatusForbidden, gin.H{"error": "lab/dev only"})

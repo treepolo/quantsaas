@@ -199,9 +199,15 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&DailyExecutionSnapshot{},
 		&TWDispositionEvent{},
 		&ResonanceSearchTask{},
+		&ResonanceStrategySearchTask{},
+		&ResonanceFuturesSearchTask{},
 		&ResonanceSavedModel{},
 		&ResonancePortfolioStrategy{},
 		&ResonanceFuturesStrategy{},
+		&ResearchAblationRun{},
+		&ResearchDynamicRun{},
+		&ResearchWatchlistGroup{},
+		&ResearchWatchlistItem{},
 		&EventStateSnapshot{},
 	}
 

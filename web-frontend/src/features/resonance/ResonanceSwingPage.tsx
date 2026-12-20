@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useContainerWidth } from "../../shared/lib/useContainerWidth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Award, BookmarkPlus, Compass, Layers, Lock, Play, Radar, Unlock } from "lucide-react";
 import { ModelDepartmentPanel } from "./ModelDepartmentPanel";
@@ -6,6 +7,7 @@ import { StrategyDepartmentPanel } from "./StrategyDepartmentPanel";
 import { StrategyBacktestPage } from "./StrategyBacktestPage";
 import { UnderwaterChart } from "./UnderwaterChart";
 import { MarketSourcePicker } from "./MarketSourcePicker";
+import { ModelRuleTransparencyCard } from "./ModelRuleTransparencyCard";
 import {
   Area,
   AreaChart,
@@ -18,6 +20,7 @@ import {
   XAxis,
   YAxis
 } from "recharts";
+import { KeepAlivePane, useRouteTabScroll } from "../../shared/lib/keepAlive";
 import { marketSourceKey } from "../../shared/lib/marketChartSources";
 import { marketDataApi, type MarketChartSource } from "../../shared/services/marketData";
 import {
@@ -168,7 +171,8 @@ function ResonanceSignalChart({
     return m;
   }, [tradeMarkers]);
 
-  const width = 960;
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const width = useContainerWidth(chartContainerRef, 960);
   const height = 400;
   const left = 68;
   const right = 24;
@@ -209,7 +213,7 @@ function ResonanceSignalChart({
   };
 
   const stepPx = plotW / Math.max(1, visibleBars.length);
-  const candleW = Math.max(1.2, Math.min(8, stepPx * 0.65));
+  const candleW = Math.max(1.5, Math.min(stepPx * 0.84, plotW * 0.35));
   const hoveredBar = hoverIdx !== null && visibleBars[hoverIdx] ? visibleBars[hoverIdx] : null;
   const hoveredSignals = hoverIdx !== null ? signalMap.get(start + hoverIdx) ?? [] : [];
   const hoveredTradeMarkers = hoverIdx !== null ? tradeMarkerMap.get(start + hoverIdx) ?? [] : [];
@@ -298,7 +302,7 @@ function ResonanceSignalChart({
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      <div ref={chartContainerRef} className="overflow-x-auto">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-[340px] w-full min-w-[600px] cursor-crosshair select-none rounded-xl border border-white/10 bg-[#070d1b] sm:h-[400px]"
@@ -547,6 +551,7 @@ export function ResonanceSwingPage() {
   const [activeTab, setActiveTab] = useState<
     "terminal" | "ingredient" | "model_backtest" | "strategy" | "strategy_backtest"
   >("terminal");
+  useRouteTabScroll("/resonance-swing", activeTab);
   const [pendingStrategy, setPendingStrategy] = useState<ResonancePortfolioStrategy | null>(null);
   const [pendingStrategyModel, setPendingStrategyModel] = useState<ResonanceSavedModel | null>(null);
   const [pendingDispatchMode, setPendingDispatchMode] = useState<ResonanceRebalanceMode | null>(null);
@@ -626,6 +631,8 @@ export function ResonanceSwingPage() {
       instrument_id?: string;
       version_id?: number;
       interval?: string;
+      spec_type?: string;
+      multi_engine_spec?: import("../../shared/services/resonance").MultiEngineSpec;
     }) => {
       const targetParams = override?.params ?? params;
       const instId = override?.instrument_id !== undefined ? override.instrument_id : selectedSource?.version_id ? undefined : selectedSource?.instrument.id;
@@ -640,7 +647,9 @@ export function ResonanceSwingPage() {
         interval,
         start_time_ms: startTimeMs,
         end_time_ms: endTimeMs,
-        params: targetParams
+        params: targetParams,
+        spec_type: override?.spec_type,
+        multi_engine_spec: override?.multi_engine_spec
       });
     },
     onSuccess: (data) => setResult(data)
@@ -672,7 +681,8 @@ export function ResonanceSwingPage() {
 
   const handleInspectBacktest = (
     nextParams: ResonanceParams,
-    overrideSource?: { instrument_id: string; version_id: number; interval: string }
+    overrideSource?: { instrument_id: string; version_id: number; interval: string },
+    multiEngine?: { spec_type?: string; multi_engine_spec?: import("../../shared/services/resonance").MultiEngineSpec }
   ) => {
     setParams(nextParams);
     setActiveTab("model_backtest");
@@ -689,11 +699,17 @@ export function ResonanceSwingPage() {
         params: nextParams,
         instrument_id: overrideSource.version_id ? undefined : overrideSource.instrument_id,
         version_id: overrideSource.version_id || undefined,
-        interval: overrideSource.interval
+        interval: overrideSource.interval,
+        spec_type: multiEngine?.spec_type,
+        multi_engine_spec: multiEngine?.multi_engine_spec
       });
       return;
     }
-    runMutation.mutate({ params: nextParams });
+    runMutation.mutate({
+      params: nextParams,
+      spec_type: multiEngine?.spec_type,
+      multi_engine_spec: multiEngine?.multi_engine_spec
+    });
   };
 
   const patchParam = <K extends keyof ResonanceParams>(key: K, value: ResonanceParams[K]) => {
@@ -910,9 +926,6 @@ export function ResonanceSwingPage() {
             <Radar className="h-5 w-5 text-teal-400" />
             多指標共鳴波段（股票／ETF）
           </h1>
-          <p className="text-xs text-slate-400">
-            支援背景自動參數搜尋（卡瑪比率優先＋樣本內/外防過擬合）、模型保存庫與完整左右側訊號 K 線回測。
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1089,10 +1102,9 @@ export function ResonanceSwingPage() {
         </div>
       </div>
 
-      {(activeTab === "terminal" || activeTab === "ingredient") && (
+      <KeepAlivePane active={activeTab === "terminal"}>
         <ModelDepartmentPanel
-          key={activeTab}
-          department={activeTab}
+          department="terminal"
           selectedSource={selectedSource ?? null}
           availableSources={sources}
           baseParams={params}
@@ -1107,9 +1119,28 @@ export function ResonanceSwingPage() {
           }}
           onAddCompare={handleAddCompare}
         />
-      )}
+      </KeepAlivePane>
 
-      {activeTab === "strategy" && (
+      <KeepAlivePane active={activeTab === "ingredient"}>
+        <ModelDepartmentPanel
+          department="ingredient"
+          selectedSource={selectedSource ?? null}
+          availableSources={sources}
+          baseParams={params}
+          startTimeMs={startTimeMs}
+          endTimeMs={endTimeMs}
+          onInspectBacktest={handleInspectBacktest}
+          onSendToStrategyBacktest={(model) => {
+            setPendingStrategy(null);
+            setPendingDispatchMode(null);
+            setPendingStrategyModel(model);
+            setActiveTab("strategy_backtest");
+          }}
+          onAddCompare={handleAddCompare}
+        />
+      </KeepAlivePane>
+
+      <KeepAlivePane active={activeTab === "strategy"}>
         <StrategyDepartmentPanel
           availableSources={sources}
           onLoadStrategyToBacktest={(strategy) => {
@@ -1125,9 +1156,9 @@ export function ResonanceSwingPage() {
             setActiveTab("strategy_backtest");
           }}
         />
-      )}
+      </KeepAlivePane>
 
-      {activeTab === "strategy_backtest" && (
+      <KeepAlivePane active={activeTab === "strategy_backtest"}>
         <StrategyBacktestPage
           availableSources={sources}
           startTimeMs={startTimeMs}
@@ -1136,10 +1167,9 @@ export function ResonanceSwingPage() {
           initialModel={pendingStrategyModel}
           initialDispatchMode={pendingDispatchMode}
         />
-      )}
+      </KeepAlivePane>
 
-      {activeTab === "model_backtest" && (
-      <>
+      <KeepAlivePane active={activeTab === "model_backtest"} className="space-y-4">
       {/* 精簡回測控制列：只保留模型選擇、槓桿與動態倉位，不混雜搜尋參數 */}
       <Card>
         <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
@@ -1225,6 +1255,10 @@ export function ResonanceSwingPage() {
               布林軌
             </label>
           </div>
+        </div>
+
+        <div className="mt-3">
+          <ModelRuleTransparencyCard params={params} contextLabel="目前模型" />
         </div>
 
         {runMutation.error && (
@@ -1851,8 +1885,7 @@ export function ResonanceSwingPage() {
           </Card>
         </>
       )}
-      </>
-      )}
+      </KeepAlivePane>
     </div>
   );
 }

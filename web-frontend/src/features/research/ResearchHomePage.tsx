@@ -1,108 +1,214 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
-  AreaChart,
-  BrainCircuit,
+  ArrowRight,
+  Compass,
+  Cpu,
   Database,
-  Dices,
+  Flame,
   FlaskConical,
-  Gauge,
-  GitBranch,
-  Grid3X3,
-  LineChart,
+  Layers3,
   Radar,
-  ShieldAlert
+  SlidersHorizontal,
+  WandSparkles,
+  Workflow
 } from "lucide-react";
-import { useI18n } from "../../i18n/useI18n";
-import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
-
-const independentTools = [
-  {
-    to: "/event-study",
-    icon: GitBranch,
-    title: "事件條件統計與情境分支",
-    body: "以動態門檻與波段觸發統計漲跌機率、幅度、耗時與收復速度，並支援多層假設分支。"
-  },
-  {
-    to: "/resonance-swing",
-    icon: Radar,
-    title: "多指標共鳴波段系統",
-    body: "結合 MA / RSI / MACD / KDJ / BOLL 五指標共鳴，繪製左右側訊號並以滿倉多空停損回測。"
-  },
-  {
-    to: "/tw-disposition",
-    icon: ShieldAlert,
-    title: "台股處置股極簡策略研究",
-    body: "同步 TWSE / TPEx 官方處置公告與 2026/08 新舊制分盤資訊，按需補抓個股日 K 回測。"
-  }
-];
-
-const dataAndCoreItems = [
-  { to: "/data", icon: Database, title: "行情資料", body: "匯入加密貨幣、美股與台股日線行情並檢視 K 線圖。" },
-  { to: "/backtesting", icon: AreaChart, title: "核心策略回測", body: "用歷史資料檢查主策略參數表現與淨值變化。" },
-  { to: "/evolution", icon: FlaskConical, title: "參數實驗室", body: "管理候選、已採用參數與歷史進化搜尋任務。" },
-  { to: "/robustness", icon: Grid3X3, title: "參數穩健性", body: "用一維、二維與多尺度區域檢查參數附近是否穩定。" },
-  { to: "/status", icon: Gauge, title: "市場狀態", body: "查看目前市場判斷與主策略狀態。" },
-  { to: "/dynamic-parameters", icon: BrainCircuit, title: "預測與動態參數", body: "建立樣本外預測、結構狀態與每日有效參數。" },
-  { to: "/control-analysis", icon: Dices, title: "隨機對照研究", body: "比較合法隨機參數、無意義規則與曝險順序打亂結果。" },
-  { to: "/kline-inverse", icon: LineChart, title: "K 線樣貌反推", body: "固定參數，搜尋可跑贏基準且具多樣性的合成 K 線樣貌。" }
-];
+import { resonanceApi } from "../../shared/services/resonance";
+import { Card } from "../../shared/ui/Card";
 
 export function ResearchHomePage() {
-  const { t } = useI18n();
+  const factorCov = useQuery({ queryKey: ["factor-research-coverage"], queryFn: () => resonanceApi.factorResearchCoverage() });
+  const engineCov = useQuery({ queryKey: ["engine-research-coverage"], queryFn: () => resonanceApi.engineResearchCoverage() });
+  const dynamicCov = useQuery({ queryKey: ["factor-dynamic-coverage"], queryFn: () => resonanceApi.factorDynamicCoverage() });
+  const behaviorCov = useQuery({ queryKey: ["behavior-research-coverage"], queryFn: () => resonanceApi.behaviorResearchCoverage() });
 
   return (
     <section className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-100">{t("research.title")}</h1>
-        <p className="mt-1 text-sm text-slate-400">{t("research.subtitle")}</p>
+        <h1 className="text-2xl font-bold text-slate-100">量化研究架構總覽</h1>
+        <p className="mt-1 text-sm text-slate-400">
+          邏輯：<span className="font-semibold text-teal-300">因子</span> →{" "}
+          <span className="font-semibold text-sky-300">引擎</span> →{" "}
+          <span className="font-semibold text-amber-300">模型</span> →{" "}
+          <span className="font-semibold text-emerald-300">策略</span>{" "}
+          <span className="text-slate-600">｜</span>{" "}
+          行為：<span className="font-semibold text-cyan-300">方向 / 槓桿 / 倉位 / 停損停利</span>{" "}
+          <span className="text-slate-600">｜</span>{" "}
+          橫切：<span className="font-semibold text-violet-300">動態</span>
+        </p>
       </div>
 
-      <div className="space-y-2.5">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-teal-300">獨立研究工具</h2>
-        <div className="grid gap-3 md:grid-cols-3">
-          {independentTools.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link key={item.to} to={item.to} className="block">
-                <Card className="h-full border-teal-400/20 transition hover:border-teal-400/50 hover:bg-white/[0.04]">
-                  <CardHeader className="mb-0">
-                    <div>
-                      <CardTitle>{item.title}</CardTitle>
-                      <CardDescription>{item.body}</CardDescription>
-                    </div>
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#2dd4bf]/25 bg-[#2dd4bf]/10">
-                      <Icon className="h-5 w-5 text-[#99f6e4]" />
-                    </div>
-                  </CardHeader>
-                </Card>
-              </Link>
-            );
-          })}
-        </div>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <Link to="/factor-research" className="block">
+          <Card className="h-full border-teal-400/25 transition hover:border-teal-400/60">
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full bg-teal-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-teal-200">
+                1. 單引擎
+              </span>
+              <FlaskConical className="h-5 w-5 text-teal-300" />
+            </div>
+            <h2 className="mt-3 text-base font-bold text-slate-100">因子研究</h2>
+            <p className="mt-1.5 text-xs leading-5 text-slate-400">
+              單／雙／多因子以 AND 連結的參數地形，驗證後永久快取。
+            </p>
+            <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs">
+              <span className="font-mono text-teal-300">
+                {factorCov.data ? `${factorCov.data.coverage_pct}% (${factorCov.data.completed_cells}/${factorCov.data.total_cells})` : "…"}
+              </span>
+              <span className="inline-flex items-center gap-1 text-teal-200">
+                進入 <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Card>
+        </Link>
+
+        <Link to="/engine-research" className="block">
+          <Card className="h-full border-sky-400/20 transition hover:border-sky-400/55">
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full bg-sky-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200">
+                2. 多引擎
+              </span>
+              <Cpu className="h-5 w-5 text-sky-300" />
+            </div>
+            <h2 className="mt-3 text-base font-bold text-slate-100">引擎研究</h2>
+            <p className="mt-1.5 text-xs leading-5 text-slate-400">
+              將驗證因子視為獨立引擎，研究多引擎 OR / 等權 / 多數決 / AND 接力。
+            </p>
+            <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs">
+              <span className="font-mono text-sky-300">
+                {engineCov.data ? `${engineCov.data.coverage_pct}% (${engineCov.data.completed_cells}/${engineCov.data.total_cells})` : "…"}
+              </span>
+              <span className="inline-flex items-center gap-1 text-sky-200">
+                進入 <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Card>
+        </Link>
+
+        <Link to="/resonance-swing" className="block">
+          <Card className="h-full border-amber-400/20 transition hover:border-amber-400/55">
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                3. 訊號成品
+              </span>
+              <Radar className="h-5 w-5 text-amber-300" />
+            </div>
+            <h2 className="mt-3 text-base font-bold text-slate-100">模型研究</h2>
+            <p className="mt-1.5 text-xs leading-5 text-slate-400">
+              單顆或多顆引擎組成的交易模型與實戰回測。
+            </p>
+            <div className="mt-4 flex items-center justify-end border-t border-white/[0.06] pt-3 text-xs">
+              <span className="inline-flex items-center gap-1 text-amber-200">
+                進入 <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Card>
+        </Link>
+
+        <Link to="/futures-leverage" className="block">
+          <Card className="h-full border-emerald-400/20 transition hover:border-emerald-400/55">
+            <div className="flex items-center justify-between gap-2">
+              <span className="rounded-full bg-emerald-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+                4. 頂層調度
+              </span>
+              <Workflow className="h-5 w-5 text-emerald-300" />
+            </div>
+            <h2 className="mt-3 text-base font-bold text-slate-100">策略研究</h2>
+            <p className="mt-1.5 text-xs leading-5 text-slate-400">
+              同時控制與調度多個模型的跨市場配置與風控方式。
+            </p>
+            <div className="mt-4 flex items-center justify-end border-t border-white/[0.06] pt-3 text-xs">
+              <span className="inline-flex items-center gap-1 text-emerald-200">
+                進入 <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Card>
+        </Link>
       </div>
 
-      <div className="space-y-2.5">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">資料中心與核心策略研究</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {dataAndCoreItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link key={item.to} to={item.to} className="block">
-                <Card className="h-full transition hover:border-white/15">
-                  <CardHeader className="mb-0">
-                    <div>
-                      <CardTitle className="text-sm">{item.title}</CardTitle>
-                      <CardDescription className="text-xs">{item.body}</CardDescription>
-                    </div>
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04]">
-                      <Icon className="h-4 w-4 text-slate-300" />
-                    </div>
-                  </CardHeader>
-                </Card>
-              </Link>
-            );
-          })}
-        </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Link to="/behavior-research" className="block">
+          <Card className="h-full border-cyan-400/25 bg-cyan-400/[0.03] transition hover:border-cyan-400/55">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <SlidersHorizontal className="mt-0.5 h-6 w-6 shrink-0 text-cyan-300" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-slate-100">行為研究</h2>
+                    <span className="rounded-full bg-cyan-400/15 px-2.5 py-0.5 font-mono text-[11px] text-cyan-200">
+                      {behaviorCov.data ? `${behaviorCov.data.coverage_pct}% (${behaviorCov.data.completed_cells}/${behaviorCov.data.total_cells})` : "…"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">
+                    固定相同邏輯（因子／引擎／模型），獨立掃描方向、槓桿、倉位與停損停利對績效的關係。
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-400/15 px-3 py-1.5 text-xs font-semibold text-cyan-200">
+                進入 <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Card>
+        </Link>
+
+        <Link to="/factor-dynamic" className="block">
+          <Card className="h-full border-violet-400/25 bg-violet-400/[0.03] transition hover:border-violet-400/55">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Compass className="mt-0.5 h-6 w-6 shrink-0 text-violet-300" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-slate-100">動態研究</h2>
+                    <span className="rounded-full bg-violet-400/15 px-2.5 py-0.5 font-mono text-[11px] text-violet-200">
+                      {dynamicCov.data ? `${dynamicCov.data.coverage_pct}% (${dynamicCov.data.completed_cells}/${dynamicCov.data.total_cells})` : "…"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">
+                    跨因子、引擎、模型、策略四層級，驗證狀態分叉與連續時間參數漂移。
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/30 bg-violet-400/15 px-3 py-1.5 text-xs font-semibold text-violet-200">
+                進入 <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </Card>
+        </Link>
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <Link to="/data" className="block">
+          <Card className="h-full transition hover:border-white/20">
+            <div className="flex items-center justify-between text-sm font-semibold text-slate-100">
+              <span className="flex items-center gap-2"><Database className="h-4 w-4 text-teal-300" />行情資料</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+            </div>
+          </Card>
+        </Link>
+        <Link to="/datasets" className="block">
+          <Card className="h-full transition hover:border-white/20">
+            <div className="flex items-center justify-between text-sm font-semibold text-slate-100">
+              <span className="flex items-center gap-2"><Layers3 className="h-4 w-4 text-sky-300" />研究資料集</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+            </div>
+          </Card>
+        </Link>
+        <Link to="/generator" className="block">
+          <Card className="h-full transition hover:border-white/20">
+            <div className="flex items-center justify-between text-sm font-semibold text-slate-100">
+              <span className="flex items-center gap-2"><WandSparkles className="h-4 w-4 text-amber-300" />行情產生器</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+            </div>
+          </Card>
+        </Link>
+        <Link to="/futures-leverage" className="block">
+          <Card className="h-full transition hover:border-white/20">
+            <div className="flex items-center justify-between text-sm font-semibold text-slate-100">
+              <span className="flex items-center gap-2"><Flame className="h-4 w-4 text-rose-300" />期貨模型與策略庫</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+            </div>
+          </Card>
+        </Link>
       </div>
     </section>
   );

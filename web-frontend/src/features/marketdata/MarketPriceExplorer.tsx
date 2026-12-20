@@ -113,11 +113,30 @@ export function MarketPriceExplorer({ selectedInstrumentId, selectedSourceKey }:
   const padded = Math.max((rawMax - rawMin) * 0.06, Math.abs(rawMax) * 0.002, 1e-9);
   const domainMin = scaleMode === "log" ? Math.log(Math.max(rawMin, 1e-12)) : rawMin - padded;
   const domainMax = scaleMode === "log" ? Math.log(Math.max(rawMax, 1e-12)) : rawMax + padded;
-  const timeMin = visibleStart || Math.min(...visibleSeries.flatMap((item) => item.bars.map((bar) => bar.open_time)), Date.now());
-  const timeMax = visibleEnd || Math.max(...visibleSeries.flatMap((item) => item.bars.map((bar) => bar.open_time)), timeMin + 1);
+  const timeline = useMemo(() => {
+    const set = new Set<number>();
+    for (const item of visibleSeries) {
+      for (const bar of item.bars) {
+        set.add(bar.open_time);
+      }
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [visibleSeries]);
+  const timeToIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    timeline.forEach((t, i) => map.set(t, i));
+    return map;
+  }, [timeline]);
   const width = 920, height = 430, left = 72, right = 18, top = 20, bottom = 62;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
-  const x = (time: number) => left + ((time - timeMin) / Math.max(1, timeMax - timeMin)) * plotWidth;
+  const x = (time: number) => {
+    const idx = timeToIndex.get(time);
+    if (idx === undefined) {
+      return left;
+    }
+    if (timeline.length <= 1) return left + plotWidth / 2;
+    return left + ((idx + 0.5) / timeline.length) * plotWidth;
+  };
   const y = (value: number) => {
     const scaled = scaleMode === "log" ? Math.log(Math.max(value, 1e-12)) : value;
     return top + ((domainMax - scaled) / Math.max(1e-12, domainMax - domainMin)) * plotHeight;
@@ -126,7 +145,10 @@ export function MarketPriceExplorer({ selectedInstrumentId, selectedSourceKey }:
     const scaled = domainMax - (index / 5) * (domainMax - domainMin);
     return { y: top + (index / 5) * plotHeight, value: scaleMode === "log" ? Math.exp(scaled) : scaled };
   });
-  const xTicks = Array.from({ length: 6 }, (_, index) => timeMin + (index / 5) * (timeMax - timeMin));
+  const xTickIndices = Array.from({ length: Math.min(6, Math.max(1, timeline.length)) }, (_, index) =>
+    timeline.length <= 1 ? 0 : Math.round((index / 5) * (timeline.length - 1))
+  );
+  const xTicks = xTickIndices.map((idx) => timeline[idx]).filter((t) => t !== undefined);
   const hoverBar = hoverIndex === null ? undefined : visiblePrimary[hoverIndex];
 
   function choosePrimary(key: string) {
@@ -169,7 +191,7 @@ export function MarketPriceExplorer({ selectedInstrumentId, selectedSourceKey }:
             <svg viewBox={`0 0 ${width} ${height}`} className="w-full" onMouseMove={updateHover} onMouseLeave={() => setHoverIndex(null)}>
               {yTicks.map((tick, index) => <g key={`y-${index}`}><line x1={left} x2={width-right} y1={tick.y} y2={tick.y} stroke="rgba(148,163,184,.09)"/><text x={left-8} y={tick.y+4} textAnchor="end" fill="#64748b" fontSize="11">{valueLabel(tick.value, compareMode === "relative")}</text></g>)}
               {xTicks.map((tick, index) => <g key={`x-${index}`}><line x1={x(tick)} x2={x(tick)} y1={top} y2={height-bottom} stroke="rgba(148,163,184,.04)"/><text x={x(tick)} y={height-30} textAnchor="middle" fill="#64748b" fontSize="11">{dateLabel(tick)}</text></g>)}
-              {chartKind === "candlestick" ? visibleSeries.map((item, index) => { const palette = candleColors(index, primarySeriesIndex); return downsample(item.bars, 650).map((bar) => { const color = bar.close >= bar.open ? palette.up : palette.down; const candleWidth = Math.max(1.2, Math.min(10, plotWidth / Math.max(1, item.bars.length) * .72)); return <g key={`${marketSourceKey(item.source)}-${bar.open_time}`} opacity={index === primarySeriesIndex ? 1 : .55}><line x1={x(bar.open_time)} x2={x(bar.open_time)} y1={y(bar.high)} y2={y(bar.low)} stroke={color} strokeWidth="1"/><rect x={x(bar.open_time)-candleWidth/2} y={Math.min(y(bar.open),y(bar.close))} width={candleWidth} height={Math.max(1,Math.abs(y(bar.open)-y(bar.close)))} fill={color}/></g> }); }) : null}
+              {chartKind === "candlestick" ? visibleSeries.map((item, index) => { const palette = candleColors(index, primarySeriesIndex); const drawn = downsample(item.bars, 650); const slotW = plotWidth / Math.max(1, timeline.length); const candleWidth = Math.max(1.5, Math.min(slotW * 0.84, plotWidth * 0.35)); return drawn.map((bar) => { const color = bar.close >= bar.open ? palette.up : palette.down; return <g key={`${marketSourceKey(item.source)}-${bar.open_time}`} opacity={index === primarySeriesIndex ? 1 : .55}><line x1={x(bar.open_time)} x2={x(bar.open_time)} y1={y(bar.high)} y2={y(bar.low)} stroke={color} strokeWidth="1"/><rect x={x(bar.open_time)-candleWidth/2} y={Math.min(y(bar.open),y(bar.close))} width={candleWidth} height={Math.max(1,Math.abs(y(bar.open)-y(bar.close)))} fill={color}/></g> }); }) : null}
               {chartKind === "line" && visibleSeries.map((item) => { const rows = downsample(item.bars, 1200); return <polyline key={`line-${marketSourceKey(item.source)}`} points={rows.map((bar) => `${x(bar.open_time)},${y(bar.close)}`).join(" ")} fill="none" stroke={item.color} strokeWidth="2"/> })}
               {hoverBar ? <line x1={x(hoverBar.open_time)} x2={x(hoverBar.open_time)} y1={top} y2={height-bottom} stroke="#e2e8f0" strokeDasharray="4 4" opacity=".55"/> : null}
             </svg>

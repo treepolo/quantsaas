@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useContainerWidth } from "../../shared/lib/useContainerWidth";
 import { formatUnderwaterDuration } from "../../shared/services/resonance";
 
 export type UnderwaterPoint = {
@@ -42,10 +43,11 @@ export function UnderwaterChart({
   padL?: number;
   padR?: number;
 }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const w = useContainerWidth(containerRef, 960);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   if (points.length < 2) return null;
 
-  const w = 960;
   const padT = 16;
   const padB = 26;
   const plotW = w - padL - padR;
@@ -80,7 +82,7 @@ export function UnderwaterChart({
   const yTicks = [0, yMin * 0.25, yMin * 0.5, yMin * 0.75, yMin];
 
   return (
-    <div className="space-y-1.5">
+    <div ref={containerRef} className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-3 text-slate-300">
           <span>

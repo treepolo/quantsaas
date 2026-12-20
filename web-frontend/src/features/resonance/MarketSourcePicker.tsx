@@ -1,104 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
-import { marketSourceKey } from "../../shared/lib/marketChartSources";
+import {
+  classifyInstrumentCategory,
+  classifyInstrumentRegion,
+  instrumentCategoryOptions,
+  instrumentRegionOptions,
+  marketSourceKey,
+  type InstrumentCategoryKey,
+  type InstrumentRegionKey
+} from "../../shared/lib/marketChartSources";
 import type { MarketChartSource } from "../../shared/services/marketData";
 
-type CategoryKey = "all" | "index" | "etf" | "stock" | "synthetic";
-type RegionKey = "all" | "us" | "tw" | "crypto" | "other";
+type CategoryKey = InstrumentCategoryKey;
+type RegionKey = InstrumentRegionKey;
 
-const regionLabels: { key: RegionKey; label: string }[] = [
-  { key: "all", label: "全部市場" },
-  { key: "us", label: "美股" },
-  { key: "tw", label: "台股" },
-  { key: "crypto", label: "加密貨幣" },
-  { key: "other", label: "歐股/總經/其他" }
-];
-
-const categoryLabels: { key: CategoryKey; label: string }[] = [
-  { key: "all", label: "全部類型" },
-  { key: "index", label: "指數" },
-  { key: "etf", label: "ETF" },
-  { key: "stock", label: "個股" },
-  { key: "synthetic", label: "合成/擾動" }
-];
+const regionLabels = instrumentRegionOptions;
+const categoryLabels = instrumentCategoryOptions;
 
 const intervalOrder = ["1d", "1w", "1M", "4h", "1h", "15m", "5m", "1m"];
-
-function classifyRegion(s: MarketChartSource): Exclude<RegionKey, "all"> {
-  const mkt = (s.instrument.market || "").toLowerCase();
-  const sym = s.instrument.symbol.toUpperCase();
-  const id = s.instrument.id.toUpperCase();
-  const name = s.instrument.display_name || "";
-  if (mkt.includes("crypto") || sym.endsWith("USDT") || sym.includes("BTC") || sym.includes("ETH")) {
-    return "crypto";
-  }
-  if (
-    mkt === "us" ||
-    mkt === "us_equity" ||
-    ["NDX", "SOX", "GSPC", "SP500TR", "DJI", "RUT", "DIA", "IWM", "XLF", "XLRE", "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "UPRO", "DRN", "FAS", "SPHB", "HIBL", "MU", "QQQ", "SPY", "SOXX", "EWT", "SSO", "TLT", "GLD"].includes(id) ||
-    sym === "^NDX" ||
-    sym === "^SOX" ||
-    sym === "^GSPC" ||
-    sym === "^SP500TR" ||
-    sym === "^DJI" ||
-    sym === "^RUT"
-  ) {
-    return "us";
-  }
-  if (
-    mkt === "tw" ||
-    mkt === "tw_equity" ||
-    sym.endsWith(".TW") ||
-    sym.endsWith(".TWO") ||
-    id === "TWII" ||
-    sym === "^TWII" ||
-    id === "WTX&" ||
-    id.startsWith("00") ||
-    /^\d{4}/.test(id) ||
-    name.includes("台灣") ||
-    name.includes("台股") ||
-    name.includes("元大") ||
-    name.includes("富邦") ||
-    name.includes("國泰")
-  ) {
-    return "tw";
-  }
-  if (
-    name.includes("納斯達克") ||
-    name.includes("那斯達克") ||
-    name.includes("費城") ||
-    name.includes("標普") ||
-    name.includes("道瓊") ||
-    name.includes("羅素") ||
-    name.includes("美國") ||
-    name.includes("美股")
-  ) {
-    return "us";
-  }
-  return "other";
-}
-
-function classifySource(s: MarketChartSource): Exclude<CategoryKey, "all"> {
-  if (s.version_id || /^(LVR|LSP|MV\d+)/i.test(s.instrument.id) || /_(2X|3X|4X)/i.test(s.instrument.id)) {
-    return "synthetic";
-  }
-  const sym = s.instrument.symbol.toUpperCase();
-  const id = s.instrument.id.toUpperCase();
-  const name = s.instrument.display_name || "";
-  if (sym.startsWith("^") || ["NDX", "SOX", "GSPC", "SP500TR", "DJI", "RUT", "TWII", "WTX&"].includes(id) || name.includes("指數")) {
-    return "index";
-  }
-  if (
-    /^(TQQQ|SQQQ|SOXL|SOXS|SPXL|UPRO|DRN|FAS|SPHB|HIBL|DIA|IWM|XLF|XLRE|QQQ|SPY|SOXX|EWT|SSO|TLT|GLD|XLK|XLV|XLE|XLU|00\d{2,4}L?(\.TW)?|5QQQ|QQQ5)$/i.test(id) ||
-    name.includes("ETF") ||
-    name.includes("正2") ||
-    name.includes("正二") ||
-    name.includes("台灣50")
-  ) {
-    return "etf";
-  }
-  return "stock";
-}
 
 type InstrumentGroup = {
   groupKey: string;
@@ -114,12 +33,16 @@ export function MarketSourcePicker({
   sources,
   value,
   onChange,
-  fullWidth = false
+  fullWidth = false,
+  placeholder,
+  hideInterval = false
 }: {
   sources: MarketChartSource[];
   value: string;
   onChange: (nextKey: string) => void;
   fullWidth?: boolean;
+  placeholder?: string;
+  hideInterval?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -152,8 +75,8 @@ export function MarketSourcePicker({
           id: s.instrument.id,
           symbol: s.instrument.symbol,
           displayName: s.instrument.display_name || s.instrument.symbol,
-          region: classifyRegion(s),
-          category: classifySource(s),
+          region: classifyInstrumentRegion(s.instrument),
+          category: classifyInstrumentCategory(s.instrument, s.version_id),
           sources: []
         };
         map.set(gKey, grp);
@@ -219,13 +142,13 @@ export function MarketSourcePicker({
         title={currentGroup ? currentGroup.displayName : "選擇行情標的"}
       >
         <span className="truncate font-medium">
-          {currentGroup ? currentGroup.displayName : "選擇行情標的..."}
+          {currentGroup ? currentGroup.displayName : placeholder || "選擇行情標的..."}
         </span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
       </button>
 
       {/* 2) 獨立週期切換器（只顯示該標的擁有的週期） */}
-      {currentGroup && currentGroup.sources.length > 0 && (
+      {!hideInterval && currentGroup && currentGroup.sources.length > 0 && (
         <select
           className="h-9 shrink-0 rounded-lg border border-white/15 bg-slate-950/85 px-2 text-xs font-mono text-teal-200 outline-none focus:border-teal-400/60"
           value={value}

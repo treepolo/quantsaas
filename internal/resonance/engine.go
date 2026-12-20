@@ -22,6 +22,9 @@ const (
 	ModeSwing2Way        = "swing_2way"
 	ModeWaveHunter       = "wave_hunter"
 	ModeWaveHunterV      = "wave_hunter_v"
+	ModeBullAlpha        = "bull_alpha"
+	ModeBearSniper       = "bear_sniper"
+	ModeChopHarvester    = "chop_harvester"
 
 	ExecNextOpen  = "next_open"
 	ExecSameClose = "same_close"
@@ -319,11 +322,11 @@ func NormalizeAndValidate(p Params) (Params, error) {
 	switch p.TradeMode {
 	case "":
 		p.TradeMode = def.TradeMode
-	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield, ModeBearSwing, ModeSwing2Way, ModeWaveHunter, ModeWaveHunterV:
+	case ModeRightOnly, ModeLeftOnly, ModeCombined, ModeAdaptiveSwing, ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeDualEngineShield, ModeUniversalShield, ModeBearSwing, ModeSwing2Way, ModeWaveHunter, ModeWaveHunterV, ModeBullAlpha, ModeBearSniper, ModeChopHarvester:
 	default:
 		return p, fmt.Errorf("不支援的交易模式: %s", p.TradeMode)
 	}
-	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineOR || p.TradeMode == ModeDualEngineFast || p.TradeMode == ModeDualEngineMaxWave || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield || p.TradeMode == ModeBearSwing || p.TradeMode == ModeSwing2Way || p.TradeMode == ModeWaveHunter || p.TradeMode == ModeWaveHunterV {
+	if p.TradeMode == ModeAdaptiveSwing || p.TradeMode == ModeDualEngine || p.TradeMode == ModeDualEngineOR || p.TradeMode == ModeDualEngineFast || p.TradeMode == ModeDualEngineMaxWave || p.TradeMode == ModeDualEngineV2 || p.TradeMode == ModeTriCore || p.TradeMode == ModeDualEngineShield || p.TradeMode == ModeUniversalShield || p.TradeMode == ModeBearSwing || p.TradeMode == ModeSwing2Way || p.TradeMode == ModeWaveHunter || p.TradeMode == ModeWaveHunterV || p.TradeMode == ModeBullAlpha || p.TradeMode == ModeBearSniper || p.TradeMode == ModeChopHarvester {
 		if p.IBSThreshold <= 0 {
 			p.IBSThreshold = 0.30
 		}
@@ -440,6 +443,22 @@ type EquityPoint struct {
 	Position         int     `json:"position"`
 	DrawdownPct      float64 `json:"drawdown_pct"`
 	WeightPct        float64 `json:"weight_pct,omitempty"`
+	OpenWeightPct    float64 `json:"-"`
+	NextTargetPos    int     `json:"-"`
+	NextTargetWeight float64 `json:"-"`
+}
+
+func setCausalNextTarget(pt *EquityPoint, signedW float64) {
+	if signedW > 1e-6 {
+		pt.NextTargetPos = 1
+		pt.NextTargetWeight = math.Min(1.0, signedW)
+	} else if signedW < -1e-6 {
+		pt.NextTargetPos = -1
+		pt.NextTargetWeight = math.Min(1.0, -signedW)
+	} else {
+		pt.NextTargetPos = 0
+		pt.NextTargetWeight = 0
+	}
 }
 
 type TradeRecord struct {
@@ -558,6 +577,12 @@ func RunBacktest(bars []Bar, rawParams Params) (BacktestResult, error) {
 		summary, equity, trades, signals = simulateSwing2Way(bars, ind, params)
 	} else if params.TradeMode == ModeWaveHunter || params.TradeMode == ModeWaveHunterV {
 		summary, equity, trades, signals = simulateWaveHunter(bars, ind, params)
+	} else if params.TradeMode == ModeBullAlpha {
+		summary, equity, trades, signals = simulateBullAlpha(bars, ind, params)
+	} else if params.TradeMode == ModeBearSniper {
+		summary, equity, trades, signals = simulateBearSniper(bars, ind, params)
+	} else if params.TradeMode == ModeChopHarvester {
+		summary, equity, trades, signals = simulateChopHarvester(bars, ind, params)
 	} else {
 		var barSignals []barSignalFlags
 		signals, barSignals = detectResonanceSignals(bars, ind, params)
@@ -1939,6 +1964,16 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 			hasPending = false
 		}
 
+		openW := 0.0
+		if pos != 0 {
+			openExec := etfBarFor(i, pos)
+			openPosVal := shares * openExec.Open
+			openTotal := cash + openPosVal
+			if openTotal > 0 && openPosVal > 0 {
+				openW = math.Min(100.0, openPosVal/openTotal*100.0)
+			}
+		}
+
 		// 2) Mark-to-market at bar i CLOSE
 		mtm := cash
 		weightPct := 0.0
@@ -1979,13 +2014,15 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        weightPct,
+			OpenWeightPct:    openW,
 		}
 
 		// 3) Compute bar i close signal & next-day target weight
-		if i < n-1 {
+		{
 			nextPos := pos
 			nextReason := ""
-			if hasAction, tgtPos, reason := nextPositionFromFlags(pos, flags[i], p); hasAction {
+			hasAct, tgtPos, reason := nextPositionFromFlags(pos, flags[i], p)
+			if hasAct {
 				nextPos = tgtPos
 				nextReason = reason
 			}
@@ -2010,10 +2047,13 @@ func simulateTradesDynamicSizing(bars []Bar, flags []barSignalFlags, p Params) (
 					tgtW = 0.05
 				}
 			}
-			pendingPos = nextPos
-			pendingW = tgtW
-			pendingReason = nextReason
-			hasPending = true
+			setCausalNextTarget(&equityCurve[i], float64(nextPos)*tgtW)
+			if i < n-1 {
+				pendingPos = nextPos
+				pendingW = tgtW
+				pendingReason = nextReason
+				hasPending = true
+			}
 		}
 	}
 
@@ -2416,6 +2456,11 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 			pendingAction = false
 		}
 
+		openW := 0.0
+		if pos != 0 {
+			openW = 100.0
+		}
+
 		// Intraday SL/TP check during bar i (for already-open position)
 		if pos != 0 && (p.ExecutionMode == ExecNextOpen || i > entryIdx) {
 			checkIntradayStops(i)
@@ -2497,7 +2542,13 @@ func simulateTrades(bars []Bar, flags []barSignalFlags, atr []float64, p Params)
 			LevBuyHoldEquity: round4(levBh),
 			Position:         pos,
 			DrawdownPct:      round2(dd),
+			OpenWeightPct:    openW,
 		}
+		nextCausalPos := pos
+		if p.ExecutionMode == ExecNextOpen && hasAct && targetPos != pos {
+			nextCausalPos = targetPos
+		}
+		setCausalNextTarget(&equityCurve[i], float64(nextCausalPos))
 	}
 
 	// Close remaining open position at final close for complete trade stats
@@ -2652,6 +2703,8 @@ func WarmupBars(p Params) int {
 		return maxInt(225, p.SlowMA+5)
 	case ModeDualEngine, ModeDualEngineOR, ModeDualEngineFast, ModeDualEngineMaxWave, ModeDualEngineV2, ModeTriCore, ModeUniversalShield, ModeBearSwing, ModeSwing2Way, ModeWaveHunter, ModeWaveHunterV:
 		return maxInt(205, p.SlowMA+5)
+	case ModeBullAlpha, ModeBearSniper, ModeChopHarvester:
+		return maxInt(p.SlowMA+maxInt(5, p.SlopeLookback), maxInt(p.VolPeriod+5, 65))
 	default:
 		return maxInt(p.SlowMA+5, 35)
 	}

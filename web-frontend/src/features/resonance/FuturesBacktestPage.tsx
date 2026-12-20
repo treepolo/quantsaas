@@ -7,9 +7,13 @@ import {
   Flame,
   Lock,
   Play,
+  RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Unlock
 } from "lucide-react";
+import { ModelRuleTransparencyCard } from "./ModelRuleTransparencyCard";
+import { useContainerWidth } from "../../shared/lib/useContainerWidth";
 import {
   Area,
   AreaChart,
@@ -23,7 +27,11 @@ import {
   YAxis
 } from "recharts";
 import {
+  buildExtraFuturesOptions,
   formatModelSelectLabel,
+  FUTURES_CONTRACT_GROUPS,
+  getFuturesContractDefaults,
+  isTAIFEXContract,
   resonanceApi,
   type ResonanceFuturesBacktestRequest,
   type ResonanceFuturesBacktestResponse,
@@ -37,6 +45,7 @@ import {
   type ResonanceFuturesTradeRecord,
   type ResonanceSavedModel
 } from "../../shared/services/resonance";
+import type { MarketChartSource } from "../../shared/services/marketData";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardHeader, CardTitle } from "../../shared/ui/Card";
 import { ChartRangeSlider, type ChartRange } from "../../shared/ui/ChartRangeSlider";
@@ -84,12 +93,18 @@ function fmtPct(v: number, signed = true) {
   return `${signed && v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 }
 
-function fmtTWD(v: number) {
+function fmtMoney(v: number, currency = "TWD") {
   if (!Number.isFinite(v)) return "-";
+  if (currency === "USD") {
+    return `$${Math.round(v).toLocaleString("en-US")}`;
+  }
   return `${Math.round(v).toLocaleString("zh-TW")} 元`;
 }
 
 function modelModeLabel(mm: ResonanceFuturesModelMode | string, mrBoost: number, useMR3: boolean) {
+  if (mm === "tri_regime_v1") return "三盤勢因果合成 (A多頭+B熊市+C震盪)";
+  if (mm === "quad_futures_v2")
+    return `四引擎零洩漏V2 (V2-OR+WHV+SW2+CR+${useMR3 ? "MR3" : "MR2"} ${mrBoost.toFixed(2)})`;
   if (mm === "quad_futures") return `四引擎期貨共鳴 (F1+F2+F3+F4+${useMR3 ? "MR3" : "MR2"} ${mrBoost.toFixed(2)})`;
   if (mm === "tri_engine") return `三引擎融合 (U1+H6P+W6+B2+${useMR3 ? "MR3" : "MR2"} ${mrBoost.toFixed(2)})`;
   return "單一保存模型";
@@ -107,6 +122,7 @@ type FuturesTradeMarker = {
 function FuturesKlineChart({
   bars,
   trades,
+  currency = "TWD",
   range,
   activeDate,
   isLocked,
@@ -116,6 +132,7 @@ function FuturesKlineChart({
 }: {
   bars: ResonanceFuturesBar[];
   trades: ResonanceFuturesTradeRecord[];
+  currency?: string;
   range: ChartRange | null;
   activeDate: string | null;
   isLocked: boolean;
@@ -168,12 +185,12 @@ function FuturesKlineChart({
           price: t.exit_price,
           short: pctStr,
           color: win ? "#f59e0b" : "#f43f5e",
-          detail: `平倉 @ ${t.exit_price.toFixed(1)}・損益 ${fmtTWD(t.pnl)} (${pctStr})・持有 ${t.hold_bars} 日・${t.exit_reason}`
+          detail: `平倉 @ ${t.exit_price.toFixed(1)}・損益 ${fmtMoney(t.pnl, currency)} (${pctStr})・持有 ${t.hold_bars} 日・${t.exit_reason}`
         });
       }
     }
     return out;
-  }, [trades, timeToIdx, start, end]);
+  }, [trades, timeToIdx, start, end, currency]);
 
   const markerMap = useMemo(() => {
     const m = new Map<number, FuturesTradeMarker[]>();
@@ -185,10 +202,11 @@ function FuturesKlineChart({
     return m;
   }, [tradeMarkers]);
 
-  const width = 1000;
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const width = useContainerWidth(chartContainerRef, 1000);
   const height = 340;
   const padL = 68;
-  const padR = 56;
+  const padR = 24;
   const padT = 18;
   const padB = 26;
   const plotW = width - padL - padR;
@@ -220,7 +238,8 @@ function FuturesKlineChart({
 
   if (visibleBars.length === 0) return null;
 
-  const candleW = Math.max(1.2, Math.min(8, (plotW / Math.max(1, visibleBars.length)) * 0.65));
+  const stepPx = plotW / Math.max(1, visibleBars.length);
+  const candleW = Math.max(1.5, Math.min(stepPx * 0.84, plotW * 0.35));
   const activeLocalIdx = activeDate ? dateToLocalIdx.get(activeDate) ?? null : null;
   const activeGlobalIdx = activeLocalIdx !== null ? start + activeLocalIdx : null;
   const activeMarkers = activeGlobalIdx !== null ? markerMap.get(activeGlobalIdx) ?? [] : [];
@@ -284,7 +303,7 @@ function FuturesKlineChart({
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-white/10 bg-slate-950/70">
+      <div ref={chartContainerRef} className="overflow-hidden rounded-xl border border-white/10 bg-slate-950/70">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="h-[340px] w-full cursor-crosshair select-none"
@@ -402,6 +421,7 @@ function FuturesKlineChart({
 export function FuturesBacktestPage({
   savedModels,
   savedStrategies = [],
+  availableSources = [],
   mode = "strategy",
   pendingConfig,
   pendingStrategyId,
@@ -409,6 +429,7 @@ export function FuturesBacktestPage({
 }: {
   savedModels: ResonanceSavedModel[];
   savedStrategies?: ResonanceFuturesStrategy[];
+  availableSources?: MarketChartSource[];
   mode?: "model" | "strategy";
   pendingConfig?: Partial<ResonanceFuturesBacktestRequest> | null;
   pendingStrategyId?: number | null;
@@ -418,6 +439,14 @@ export function FuturesBacktestPage({
   const didInitRef = useRef(false);
   const [selectedStrategyId, setSelectedStrategyId] = useState<number>(0);
   const [contractType, setContractType] = useState<ResonanceFuturesContractType>("TMF");
+  const contractDefaults = useMemo(
+    () => getFuturesContractDefaults(contractType, availableSources),
+    [contractType, availableSources]
+  );
+  const extraContractOptions = useMemo(
+    () => buildExtraFuturesOptions(availableSources),
+    [availableSources]
+  );
   const [execMode, setExecMode] = useState<ResonanceFuturesExecMode>("after_hours_open");
   const [initialCapital, setInitialCapital] = useState<number>(1000000);
   const [modelMode, setModelMode] = useState<ResonanceFuturesModelMode>(
@@ -427,6 +456,7 @@ export function FuturesBacktestPage({
   const [modelSourceFilter, setModelSourceFilter] = useState<"futures" | "stock" | "all">("futures");
   const [mrBoost, setMrBoost] = useState<number>(0.25);
   const [useMR3, setUseMR3] = useState<boolean>(false);
+  const [triRegime, setTriRegime] = useState<Record<string, unknown> | undefined>(undefined);
   const [sizing, setSizing] = useState<ResonanceFuturesSizingParams>(
     mode === "model" ? DEFAULT_MODEL_SIZING : DEFAULT_STRATEGY_SIZING
   );
@@ -467,7 +497,7 @@ export function FuturesBacktestPage({
     const cfg = st.config;
     const ct = (cfg.contract_type as ResonanceFuturesContractType) || "TMF";
     const em: ResonanceFuturesExecMode =
-      ct === "NYF_0050" ? "next_day_open" : ((cfg.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
+      !isTAIFEXContract(ct) ? "next_day_open" : ((cfg.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
     setContractType(ct);
     setExecMode(em);
     if (cfg.initial_capital) setInitialCapital(cfg.initial_capital);
@@ -475,6 +505,7 @@ export function FuturesBacktestPage({
     if (cfg.model_id) setModelId(cfg.model_id);
     if (cfg.mr_boost !== undefined) setMrBoost(cfg.mr_boost);
     if (cfg.use_mr3 !== undefined) setUseMR3(cfg.use_mr3);
+    setTriRegime(cfg.tri_regime);
     if (cfg.sizing) setSizing(cfg.sizing);
     setStartDate(cfg.start_time_ms ? fmtDate(cfg.start_time_ms) : "2005-01-01");
     setEndDate(cfg.end_time_ms ? fmtDate(cfg.end_time_ms) : "");
@@ -491,11 +522,13 @@ export function FuturesBacktestPage({
   const saveStrategyMutation = useMutation({
     mutationFn: () => {
       const defaultName =
-        modelMode === "quad_futures"
-          ? `四引擎期貨 (${contractType}・${execMode === "after_hours_open" ? "夜盤15:00" : "日盤08:45"}・上限${sizing.max_long_lev}x)`
-          : modelMode === "tri_engine"
-            ? `三引擎期貨 (${contractType}・上限${sizing.max_long_lev}x)`
-            : `單模型 #${modelId} 期貨 (${contractType}・上限${sizing.max_long_lev}x)`;
+        modelMode === "tri_regime_v1"
+          ? `三盤勢因果合成 (${contractType}・${execMode === "after_hours_open" ? "夜盤15:00" : "日盤08:45"}・上限${sizing.max_long_lev}x)`
+          : modelMode === "quad_futures" || modelMode === "quad_futures_v2"
+            ? `四引擎期貨 (${contractType}・${execMode === "after_hours_open" ? "夜盤15:00" : "日盤08:45"}・上限${sizing.max_long_lev}x)`
+            : modelMode === "tri_engine"
+              ? `三引擎期貨 (${contractType}・上限${sizing.max_long_lev}x)`
+              : `單模型 #${modelId} 期貨 (${contractType}・上限${sizing.max_long_lev}x)`;
       const name = window.prompt("請輸入期貨策略名稱：", defaultName);
       if (!name || !name.trim()) return Promise.reject(new Error("已取消儲存"));
       const sMs = startDate ? new Date(`${startDate}T00:00:00Z`).getTime() : undefined;
@@ -507,12 +540,13 @@ export function FuturesBacktestPage({
         asset_target: "futures",
         config: {
           contract_type: contractType,
-          exec_mode: contractType === "NYF_0050" ? "next_day_open" : execMode,
+          exec_mode: !isTAIFEXContract(contractType) ? "next_day_open" : execMode,
           initial_capital: initialCapital,
           model_mode: modelMode,
           model_id: modelId,
           mr_boost: mrBoost,
           use_mr3: useMR3,
+          ...(triRegime ? { tri_regime: triRegime } : {}),
           sizing,
           start_time_ms: sMs,
           end_time_ms: eMs
@@ -529,7 +563,7 @@ export function FuturesBacktestPage({
     mutationFn: (override?: Partial<ResonanceFuturesBacktestRequest>) => {
       const ct = override?.contract_type ?? contractType;
       const em: ResonanceFuturesExecMode =
-        ct === "NYF_0050" ? "next_day_open" : (override?.exec_mode ?? execMode);
+        !isTAIFEXContract(ct) ? "next_day_open" : (override?.exec_mode ?? execMode);
       const sMs =
         override?.start_time_ms !== undefined
           ? override.start_time_ms
@@ -550,6 +584,7 @@ export function FuturesBacktestPage({
         model_id: override?.model_id ?? modelId,
         mr_boost: override?.mr_boost ?? mrBoost,
         use_mr3: override?.use_mr3 ?? useMR3,
+        ...((override?.tri_regime ?? triRegime) ? { tri_regime: override?.tri_regime ?? triRegime } : {}),
         sizing: override?.sizing ?? sizing,
         start_time_ms: sMs,
         end_time_ms: eMs
@@ -572,7 +607,7 @@ export function FuturesBacktestPage({
     }
     const ct = (pendingConfig.contract_type as ResonanceFuturesContractType) || "TMF";
     const em: ResonanceFuturesExecMode =
-      ct === "NYF_0050" ? "next_day_open" : ((pendingConfig.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
+      !isTAIFEXContract(ct) ? "next_day_open" : ((pendingConfig.exec_mode as ResonanceFuturesExecMode) || "next_day_open");
     const mm: ResonanceFuturesModelMode =
       mode === "model" ? "single" : ((pendingConfig.model_mode as ResonanceFuturesModelMode) || "quad_futures");
     setContractType(ct);
@@ -588,6 +623,7 @@ export function FuturesBacktestPage({
     }
     if (pendingConfig.mr_boost !== undefined) setMrBoost(pendingConfig.mr_boost);
     if (pendingConfig.use_mr3 !== undefined) setUseMR3(pendingConfig.use_mr3);
+    setTriRegime(pendingConfig.tri_regime);
     if (pendingConfig.sizing) setSizing(pendingConfig.sizing);
     setStartDate(pendingConfig.start_time_ms ? fmtDate(pendingConfig.start_time_ms) : "2005-01-01");
     setEndDate(pendingConfig.end_time_ms ? fmtDate(pendingConfig.end_time_ms) : "");
@@ -726,12 +762,9 @@ export function FuturesBacktestPage({
               <CardTitle className="flex items-center gap-2">
                 <Flame className="h-4 w-4 text-amber-400" />
                 {mode === "model"
-                  ? "期貨模型回測（離散整數口數・浮動槓桿）"
-                  : "期貨策略回測（離散整數口數・日夜盤嚴格分離）"}
+                  ? "期貨模型回測"
+                  : "期貨策略回測"}
               </CardTitle>
-              <p className="mt-1 text-xs text-slate-400">
-                回測頁僅調整契約規格、執行時點、保證金本金與測試區間；模型與策略參數維持唯讀鎖定。點擊任一張圖即可鎖定該日期並全圖同步檢視。
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button icon={Play} loading={runMutation.isPending} onClick={() => runMutation.mutate(undefined)}>
@@ -762,7 +795,7 @@ export function FuturesBacktestPage({
           )}
 
           {/* 第一排：選擇目標（策略 / 模型）＋ 契約環境控制（無可編輯策略參數） */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
             {mode === "strategy" ? (
               <div>
                 <label className={labelClass}>選擇已保存期貨策略</label>
@@ -838,17 +871,32 @@ export function FuturesBacktestPage({
                 value={contractType}
                 onChange={(e) => {
                   const next = e.target.value as ResonanceFuturesContractType;
+                  const defs = getFuturesContractDefaults(next, availableSources);
                   setContractType(next);
-                  if (next === "NYF_0050") {
+                  if (!isTAIFEXContract(next)) {
                     setExecMode("next_day_open");
-                    if (initialCapital < 2500000) setInitialCapital(3000000);
                   }
+                  setInitialCapital(defs.defaultCapital);
                 }}
               >
-                <option value="TMF">TMF 微台指 (10 元/點)</option>
-                <option value="MTX">MTX 小台指 (50 元/點)</option>
-                <option value="TX">TX 大台指 (200 元/點)</option>
-                <option value="NYF_0050">NYF 0050 股期 (10,000 股/口)</option>
+                {FUTURES_CONTRACT_GROUPS.map((grp) => (
+                  <optgroup key={grp.label} label={grp.label}>
+                    {grp.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                {extraContractOptions.length > 0 && (
+                  <optgroup label="資料庫其他日線標的（通用期貨規格）">
+                    {extraContractOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
 
@@ -856,46 +904,238 @@ export function FuturesBacktestPage({
               <label className={labelClass}>下單執行時點（日夜盤嚴格分離）</label>
               <select
                 className={inputClass}
-                value={execMode}
+                value={!isTAIFEXContract(contractType) ? "next_day_open" : execMode}
+                disabled={!isTAIFEXContract(contractType)}
                 onChange={(e) => setExecMode(e.target.value as ResonanceFuturesExecMode)}
               >
-                <option value="next_day_open">隔日日盤 08:45 開盤 (純日盤)</option>
-                <option value="after_hours_open">當日夜盤 15:00 開盤 (獨立夜盤)</option>
+                <option value="next_day_open">隔日日盤 08:45 / 次日開盤</option>
+                <option value="after_hours_open">當日夜盤 15:00 開盤 (期交所夜盤)</option>
               </select>
-              {contractType === "NYF_0050" && execMode === "after_hours_open" && (
-                <div className="mt-1 text-[10px] text-amber-300">0050 股期僅日盤交易，執行時將自動對齊日盤開盤。</div>
+              {!isTAIFEXContract(contractType) && (
+                <div className="mt-1 text-[10px] text-slate-400">此契約目前統一採收盤訊號→次日開盤執行。</div>
               )}
             </div>
 
             <div>
-              <label className={labelClass}>初始保證金本金 (TWD)</label>
+              <label className={labelClass}>初始保證金本金 ({contractDefaults.currency})</label>
               <input
                 type="number"
-                step={100000}
-                min={200000}
+                step={contractDefaults.capitalStep}
+                min={contractDefaults.minCapital}
                 className={inputClass}
                 value={initialCapital}
-                onChange={(e) => setInitialCapital(Math.max(100000, Number(e.target.value) || 1000000))}
+                onChange={(e) =>
+                  setInitialCapital(Math.max(1000, Number(e.target.value) || contractDefaults.defaultCapital))
+                }
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>單邊口數上限 (0=不限)</label>
+              <input
+                type="number"
+                step={10}
+                min={0}
+                className={inputClass}
+                value={sizing.max_contracts ?? 0}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                  setSizing((prev) => ({ ...prev, max_contracts: v }));
+                }}
               />
             </div>
           </div>
 
-          {/* 唯讀鎖定參數摘要列（杜絕在回測頁手動調整內部模型／風控參數） */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-slate-900/60 px-3.5 py-2 text-xs text-slate-300">
-            <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
-              <Lock className="h-3.5 w-3.5" />
-              {mode === "strategy" ? "鎖定策略參數（唯讀）" : "標準模型回測規格（唯讀）"}
-            </span>
-            <span>引擎：{modelModeLabel(modelMode, mrBoost, useMR3)}</span>
-            <span>目標年化波動：{sizing.target_vol_pct}%</span>
-            <span>做多上限：{sizing.max_long_lev}x</span>
-            <span>做空上限：{sizing.max_short_lev}x</span>
-            <span>浮盈加碼：{sizing.pyramid_mult}</span>
-            <span>下行煞車：{sizing.dn_vol_brake_pct}%</span>
-            <span>調倉緩衝：{sizing.rebal_deadband}</span>
-          </div>
+          {/* 模型回測規格（可調整 + 一鍵恢復預設）／策略回測維持唯讀 */}
+          {mode === "strategy" ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-white/10 bg-slate-900/60 px-3.5 py-2 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+                <Lock className="h-3.5 w-3.5" />
+                鎖定策略參數（唯讀）
+              </span>
+              <span>引擎：{modelModeLabel(modelMode, mrBoost, useMR3)}</span>
+              <span>目標年化波動：{sizing.target_vol_pct}%</span>
+              <span>做多上限：{sizing.max_long_lev}x</span>
+              <span>做空上限：{sizing.max_short_lev}x</span>
+              <span>浮盈加碼：{sizing.pyramid_mult}</span>
+              <span>下行煞車：{sizing.dn_vol_brake_pct}%</span>
+              {sizing.dd_gov_floor_pct ? <span>回撤煞車：{sizing.dd_gov_floor_pct}%</span> : null}
+              {sizing.intraday_trail_atr_mult ? <span>盤中移動停損：{sizing.intraday_trail_atr_mult}ATR</span> : null}
+              {sizing.intraday_stop_pct ? <span>盤中固定停損：{sizing.intraday_stop_pct}%</span> : null}
+              {sizing.use_us_lead ? (
+                <span className="text-sky-300">
+                  美股清晨領先：急殺≥{sizing.us_crash_cut_pct ?? 2}%撤防 / 順風+{Math.round((sizing.us_lead_boost ?? 0) * 100)}%
+                </span>
+              ) : null}
+              {sizing.max_contracts ? <span>口數上限：{sizing.max_contracts}口</span> : null}
+              <span>調倉緩衝：{sizing.rebal_deadband}</span>
+            </div>
+          ) : (
+            (() => {
+              const isDefaultModelSizing =
+                sizing.target_vol_pct === DEFAULT_MODEL_SIZING.target_vol_pct &&
+                sizing.max_long_lev === DEFAULT_MODEL_SIZING.max_long_lev &&
+                sizing.max_short_lev === DEFAULT_MODEL_SIZING.max_short_lev &&
+                sizing.pyramid_mult === DEFAULT_MODEL_SIZING.pyramid_mult &&
+                sizing.dn_vol_brake_pct === DEFAULT_MODEL_SIZING.dn_vol_brake_pct &&
+                sizing.rebal_deadband === DEFAULT_MODEL_SIZING.rebal_deadband &&
+                (sizing.dd_gov_floor_pct ?? 0) === (DEFAULT_MODEL_SIZING.dd_gov_floor_pct ?? 0);
+              const specInputCls =
+                "h-8 w-full rounded-lg border border-white/10 bg-slate-950/80 px-2 font-mono text-xs text-slate-100 outline-none focus:border-amber-400/60";
+              return (
+                <div className="rounded-xl border border-amber-400/25 bg-slate-900/65 px-3.5 py-2.5 text-xs text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        標準模型回測規格（可調整）
+                      </span>
+                      <span className="text-slate-400">引擎：{modelModeLabel(modelMode, mrBoost, useMR3)}</span>
+                      {!isDefaultModelSizing && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                          已自訂
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isDefaultModelSizing}
+                      onClick={() => setSizing({ ...DEFAULT_MODEL_SIZING })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/75 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-amber-400/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      恢復預設
+                    </button>
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">目標年化波動 %</div>
+                      <input
+                        type="number"
+                        step={5}
+                        min={5}
+                        max={500}
+                        className={specInputCls}
+                        value={sizing.target_vol_pct}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(500, Number(e.target.value) || 0));
+                          setSizing((prev) => ({ ...prev, target_vol_pct: v }));
+                        }}
+                        onBlur={() =>
+                          setSizing((prev) => ({ ...prev, target_vol_pct: Math.max(5, prev.target_vol_pct) }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">做多上限 (x)</div>
+                      <input
+                        type="number"
+                        step={0.5}
+                        min={0.5}
+                        max={25}
+                        className={specInputCls}
+                        value={sizing.max_long_lev}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(25, Number(e.target.value) || 0));
+                          setSizing((prev) => ({ ...prev, max_long_lev: v }));
+                        }}
+                        onBlur={() =>
+                          setSizing((prev) => ({ ...prev, max_long_lev: Math.max(0.5, prev.max_long_lev) }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">做空上限 (x)</div>
+                      <input
+                        type="number"
+                        step={0.5}
+                        min={0}
+                        max={25}
+                        className={specInputCls}
+                        value={sizing.max_short_lev}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(25, Number(e.target.value) || 0));
+                          setSizing((prev) => ({ ...prev, max_short_lev: v }));
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">浮盈加碼</div>
+                      <input
+                        type="number"
+                        step={0.5}
+                        min={0}
+                        max={20}
+                        className={specInputCls}
+                        value={sizing.pyramid_mult}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(20, Number(e.target.value) || 0));
+                          setSizing((prev) => ({ ...prev, pyramid_mult: v }));
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">下行煞車 % (0=關)</div>
+                      <input
+                        type="number"
+                        step={5}
+                        min={0}
+                        max={300}
+                        className={specInputCls}
+                        value={sizing.dn_vol_brake_pct}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(300, Number(e.target.value) || 0));
+                          setSizing((prev) => ({
+                            ...prev,
+                            dn_vol_brake_pct: v,
+                            dn_vol_brake_lb: v > 0 ? prev.dn_vol_brake_lb || 10 : 0
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">調倉緩衝</div>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0}
+                        max={0.5}
+                        className={specInputCls}
+                        value={sizing.rebal_deadband}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(0.5, Number(e.target.value) || 0));
+                          setSizing((prev) => ({ ...prev, rebal_deadband: v }));
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10px] text-slate-400">回撤煞車 % (0=關)</div>
+                      <input
+                        type="number"
+                        step={5}
+                        min={0}
+                        max={90}
+                        className={specInputCls}
+                        value={sizing.dd_gov_floor_pct ?? 0}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(90, Number(e.target.value) || 0));
+                          setSizing((prev) => ({ ...prev, dd_gov_floor_pct: v }));
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          )}
 
           {/* 回測日期區間列 */}
+          <ModelRuleTransparencyCard
+            params={savedModels.find((m) => m.id === modelId)?.params}
+            contextLabel="選用訊號模型"
+            futuresTargetVolPct={sizing.target_vol_pct}
+          />
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/50 px-3 py-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-slate-400">回測區間：</span>
@@ -1006,10 +1246,14 @@ export function FuturesBacktestPage({
               )}
             </div>
             <div className="font-mono text-[11px] opacity-85">
-              {result.spec.symbol} ({result.spec.multiplier.toLocaleString()} 元/點)｜
+              {result.spec.symbol} ({result.spec.multiplier.toLocaleString()}{" "}
+              {(result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD")) === "USD"
+                ? "USD/點"
+                : "元/點"}
+              )｜
               {result.spec.exec_mode === "after_hours_open"
                 ? "收盤訊號 → 當日夜盤 15:00 開盤執行"
-                : "收盤訊號 → 隔日日盤 08:45 開盤執行"}
+                : "收盤訊號 → 隔日／次日開盤執行"}
             </div>
           </div>
 
@@ -1031,9 +1275,15 @@ export function FuturesBacktestPage({
             </Card>
 
             <Card className="p-3">
-              <div className="text-xs text-slate-400">期末淨值 (TWD)</div>
-              <div className="mt-1 text-lg font-bold text-slate-100">{fmtTWD(result.summary.final_equity)}</div>
-              <div className="text-[11px] text-slate-400">初始 {fmtTWD(result.summary.initial_capital)}</div>
+              <div className="text-xs text-slate-400">
+                期末淨值 ({result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD")})
+              </div>
+              <div className="mt-1 text-lg font-bold text-slate-100">
+                {fmtMoney(result.summary.final_equity, result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD"))}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                初始 {fmtMoney(result.summary.initial_capital, result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD"))}
+              </div>
             </Card>
 
             <Card className="p-3">
@@ -1068,7 +1318,7 @@ export function FuturesBacktestPage({
                 {result.summary.win_rate_pct.toFixed(1)}% / {result.summary.trade_count} 筆
               </div>
               <div className="text-[11px] text-slate-400">
-                稅費 {fmtTWD(result.summary.total_cost_paid)}・換月 {result.summary.roll_count} 次
+                稅費 {fmtMoney(result.summary.total_cost_paid, result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD"))}・換月 {result.summary.roll_count} 次
               </div>
             </Card>
           </div>
@@ -1098,7 +1348,7 @@ export function FuturesBacktestPage({
               {activeEq && (
                 <>
                   <span className="text-teal-300">
-                    淨值 {fmtTWD(activeEq.equity)} ({(activeEq.equity / (result.summary.initial_capital || 1)).toFixed(2)}x)
+                    淨值 {fmtMoney(activeEq.equity, result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD"))} ({(activeEq.equity / (result.summary.initial_capital || 1)).toFixed(2)}x)
                   </span>
                   <span className="text-sky-300">
                     持倉 {activeEq.contracts > 0 ? `+${activeEq.contracts}` : activeEq.contracts} 口
@@ -1137,6 +1387,7 @@ export function FuturesBacktestPage({
               <FuturesKlineChart
                 bars={result.bars}
                 trades={result.trades}
+                currency={result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD")}
                 range={range}
                 activeDate={activeDate}
                 isLocked={Boolean(lockedDate)}
@@ -1204,7 +1455,7 @@ export function FuturesBacktestPage({
                     <Tooltip
                       contentStyle={{ backgroundColor: "#0f172a", border: "1px solid #334155", fontSize: 12 }}
                       formatter={(_val: unknown, _name: unknown, item: { payload?: { equityTwd?: number; equityVal?: number } }) => [
-                        `${fmtTWD(item?.payload?.equityTwd ?? 0)} (${
+                        `${fmtMoney(item?.payload?.equityTwd ?? 0, result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD"))} (${
                           equityScale === "log"
                             ? `${(item?.payload?.equityVal ?? 1).toFixed(2)}x`
                             : `${(item?.payload?.equityVal ?? 0).toFixed(1)}%`
@@ -1458,7 +1709,7 @@ export function FuturesBacktestPage({
                       <td className="py-1.5 pr-2 text-right text-sky-300">{t.max_contracts} 口</td>
                       <td className="py-1.5 pr-2 text-right text-amber-300">{t.peak_leverage.toFixed(2)}x</td>
                       <td className={`py-1.5 pr-2 text-right ${t.pnl >= 0 ? "text-emerald-300" : "text-rose-400"}`}>
-                        {fmtTWD(t.pnl)}
+                        {fmtMoney(t.pnl, result.spec.currency || (isTAIFEXContract(result.spec.symbol) || result.spec.symbol === "NYF_0050" ? "TWD" : "USD"))}
                       </td>
                       <td
                         className={`py-1.5 pr-2 text-right font-semibold ${

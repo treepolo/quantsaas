@@ -181,15 +181,10 @@ export function TWDispositionPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
-            <ShieldAlert className="h-5 w-5 text-amber-400" />
-            台股處置股極簡策略研究
-          </h1>
-          <p className="text-xs text-slate-400">
-            同步 TWSE / TPEx 官方處置公告（自動區分 2026/08 新舊制與 2/5/20 分盤），按需補抓 Yahoo 個股日 K 並測試極簡進出關策略。
-          </p>
-        </div>
+        <h1 className="flex items-center gap-2 text-lg font-bold text-slate-100">
+          <ShieldAlert className="h-5 w-5 text-amber-400" />
+          台股處置股極簡策略研究
+        </h1>
         <Button icon={Play} loading={backtestMutation.isPending} onClick={() => backtestMutation.mutate()}>
           執行處置股回測
         </Button>

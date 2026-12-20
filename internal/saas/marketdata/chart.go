@@ -34,6 +34,8 @@ func (s *Service) MarketChartSources(ctx context.Context, userID uint) ([]Market
 	if s == nil || s.db == nil {
 		return nil, errors.New("行情資料服務尚未就緒")
 	}
+	s.ensureDatasetMetadataBackfilled(ctx)
+
 	instruments, err := s.instruments.Instruments(ctx)
 	if err != nil {
 		return nil, err
@@ -51,30 +53,31 @@ func (s *Service) MarketChartSources(ctx context.Context, userID uint) ([]Market
 	for _, instrument := range instruments {
 		instrumentIDs = append(instrumentIDs, instrument.ID)
 	}
-	liveRows := make([]liveBounds, 0)
-	if len(instrumentIDs) > 0 {
-		if err := s.db.WithContext(ctx).Model(&saasstore.KLine{}).
-			Select("instrument_id, source, symbol, interval, COUNT(*) AS bar_count, MIN(open_time) AS start_time_ms, MAX(open_time) AS end_time_ms").
-			Where("instrument_id IN ?", instrumentIDs).
-			Group("instrument_id, source, symbol, interval").
-			Scan(&liveRows).Error; err != nil {
-			return nil, err
-		}
-	}
-	liveByIdentity := make(map[string]liveBounds, len(liveRows))
-	for _, row := range liveRows {
-		liveByIdentity[marketChartIdentity(row.InstrumentID, row.Source, row.Symbol, row.Interval)] = row
-	}
+	liveByIdentity := make(map[string]liveBounds)
 	generatedKinds := map[string]string{}
 	if len(instrumentIDs) > 0 {
 		var metadata []saasstore.DatasetMetadata
 		if err := s.db.WithContext(ctx).
-			Where("instrument_id IN ? AND price_adjustment = ?", instrumentIDs, PriceAdjustmentGeneratedDailyLeverage).
+			Where("instrument_id IN ?", instrumentIDs).
 			Find(&metadata).Error; err != nil {
 			return nil, err
 		}
 		for _, item := range metadata {
-			generatedKinds[marketChartIdentity(item.InstrumentID, item.DataSource, item.Symbol, item.Interval)] = marketversion.ArtifactKindDailyLeverage
+			idKey := marketChartIdentity(item.InstrumentID, item.DataSource, item.Symbol, normalizeInterval(item.Interval))
+			if item.BarCount > 0 {
+				liveByIdentity[idKey] = liveBounds{
+					InstrumentID: item.InstrumentID,
+					Source:       item.DataSource,
+					Symbol:       item.Symbol,
+					Interval:     normalizeInterval(item.Interval),
+					BarCount:     item.BarCount,
+					StartTimeMs:  item.FirstOpenMs,
+					EndTimeMs:    item.LastOpenMs,
+				}
+			}
+			if item.PriceAdjustment == PriceAdjustmentGeneratedDailyLeverage {
+				generatedKinds[idKey] = marketversion.ArtifactKindDailyLeverage
+			}
 		}
 	}
 	result := make([]MarketChartSource, 0, len(instruments))

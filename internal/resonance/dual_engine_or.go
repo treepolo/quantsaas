@@ -131,6 +131,10 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 				}
 			}
 		}
+		openW := 0.0
+		if openTot := cash + shares*openPx; openTot > 0 && shares > 0 {
+			openW = math.Min(100.0, (shares*openPx)/openTot*100.0)
+		}
 
 		posVal := shares * closePx
 		mtm := math.Max(1e-9, cash+posVal)
@@ -165,9 +169,10 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        wPct,
+			OpenWeightPct:    openW,
 		}
 
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 		c := bars[i].Close
@@ -256,8 +261,9 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 			}
 		}
 		targetW = rawW
+		setCausalNextTarget(&equityCurve[i], targetW)
 
-		if prevTarget == 0 && targetW > 0 {
+		if i < n-1 && prevTarget == 0 && targetW > 0 {
 			reason := "OR融合雙引擎滿載進場"
 			if s1 && !s2 {
 				reason = "短波段引擎滿載進場(100%)"
@@ -273,7 +279,7 @@ func simulateDualEngineOR(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 				Score:   10,
 				Reasons: []string{reason},
 			})
-		} else if prevTarget > 0 && targetW == 0 {
+		} else if i < n-1 && prevTarget > 0 && targetW == 0 {
 			pendingReason = "OR雙引擎同步撤防"
 			signals = append(signals, SignalMarker{
 				Index:   i,

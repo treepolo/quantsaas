@@ -329,10 +329,7 @@ export function MarketStatusPage() {
 
   return (
     <section className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-100">市場狀態</h1>
-        <p className="mt-1 text-sm text-slate-400">套用目前已採用參數，觀察單一標的的基準模型、空倉參考與收盤後狀態。</p>
-      </div>
+      <h1 className="text-2xl font-bold text-slate-100">市場狀態</h1>
 
       <Card className="p-4">
         <div className="grid gap-3 md:grid-cols-[1fr_auto]">

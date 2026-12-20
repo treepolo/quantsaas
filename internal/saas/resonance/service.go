@@ -30,15 +30,20 @@ const (
 )
 
 type activeSearch struct {
-	cancel      context.CancelFunc
-	paused      atomic.Bool
-	startedAt   time.Time
-	total       int64
-	completed   atomic.Int64
-	qualified   atomic.Int64
-	bestScoreMu sync.Mutex
-	bestScore   float64
-	hasBest     bool
+	cancel       context.CancelFunc
+	paused       atomic.Bool
+	startedAt    time.Time
+	total        int64
+	completed    atomic.Int64
+	qualified    atomic.Int64
+	bestScoreMu  sync.Mutex
+	bestScore    float64
+	hasBest      bool
+	metaMu       sync.Mutex
+	audit        *resengine.SearchAuditSummary
+	grid         []resengine.SearchGridAxis
+	observations []resengine.SearchObservation
+	trace        []resengine.SearchTraceEvent
 }
 
 type Service struct {
@@ -96,8 +101,13 @@ type SearchTaskDTO struct {
 	ErrorMessage        string                      `json:"error_message,omitempty"`
 	StartedAt           *time.Time                  `json:"started_at,omitempty"`
 	CompletedAt         *time.Time                  `json:"completed_at,omitempty"`
+	TraceMode           string                      `json:"trace_mode"`
 	SearchSpec          *resengine.SearchConfig     `json:"search_spec,omitempty"`
 	TopResults          []resengine.CandidateResult `json:"top_results,omitempty"`
+	Audit               *resengine.SearchAuditSummary `json:"audit,omitempty"`
+	GridCoverage        []resengine.SearchGridAxis    `json:"grid_coverage,omitempty"`
+	Observations        []resengine.SearchObservation `json:"observations,omitempty"`
+	Trace               []resengine.SearchTraceEvent  `json:"trace,omitempty"`
 }
 
 type SavedModelDTO struct {
@@ -116,8 +126,10 @@ type SavedModelDTO struct {
 	VersionID      uint              `json:"version_id"`
 	SymbolLabel    string            `json:"symbol_label"`
 	Interval       string            `json:"interval"`
-	Params         resengine.Params              `json:"params"`
-	Summary        resengine.Summary             `json:"summary"`
+	Params          resengine.Params              `json:"params"`
+	SpecType        string                        `json:"spec_type,omitempty"`
+	MultiEngineSpec *resengine.MultiEngineSpec    `json:"multi_engine_spec,omitempty"`
+	Summary         resengine.Summary             `json:"summary"`
 	Markets        []resengine.MarketEvalSummary `json:"markets,omitempty"`
 	CalmarRatio    float64                       `json:"calmar_ratio"`
 	TotalReturnPct float64           `json:"total_return_pct"`
@@ -138,8 +150,10 @@ type CreateSavedModelRequest struct {
 	VersionID    uint              `json:"version_id"`
 	SymbolLabel  string            `json:"symbol_label"`
 	Interval     string            `json:"interval"`
-	Params       resengine.Params              `json:"params"`
-	Summary      resengine.Summary             `json:"summary"`
+	Params          resengine.Params              `json:"params"`
+	SpecType        string                        `json:"spec_type,omitempty"`
+	MultiEngineSpec *resengine.MultiEngineSpec    `json:"multi_engine_spec,omitempty"`
+	Summary         resengine.Summary             `json:"summary"`
 	Markets      []resengine.MarketEvalSummary `json:"markets,omitempty"`
 }
 
@@ -191,9 +205,10 @@ func (s *Service) loadSearchDatasets(
 			label = strings.TrimSpace(instID)
 		}
 		return resengine.MarketDataset{
-			Label:      label,
-			Bars:       bars,
-			SplitIndex: resengine.SplitBarIndex(len(bars), cfg.TrainRatio),
+			InstrumentID: strings.TrimSpace(instID),
+			Label:        label,
+			Bars:         bars,
+			SplitIndex:   resengine.SplitBarIndexByCutoff(bars, cfg.TrainCutoffMs, cfg.TrainRatio),
 		}, nil
 	}
 
@@ -292,7 +307,14 @@ func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSe
 		}
 	}
 
+	if cfg.Seed == 0 {
+		cfg.Seed = (time.Now().UnixNano() % 900000000) + 100000000
+	}
 	specBytes, _ := json.Marshal(cfg)
+	initAudit, initGrid, initTrace := buildModelSearchMeta(datasets, cfg, plannedTotal, startMs)
+	auditBytes, _ := json.Marshal(initAudit)
+	gridBytes, _ := json.Marshal(initGrid)
+	traceBytes, _ := json.Marshal(initTrace)
 	now := time.Now().UTC()
 	row := saasstore.ResonanceSearchTask{
 		OwnerUserID:         userID,
@@ -319,6 +341,11 @@ func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSe
 		BestScore:           0,
 		SearchSpecJSON:      string(specBytes),
 		TopResultsJSON:      "[]",
+		TraceMode:           cfg.TraceMode,
+		AuditJSON:           string(auditBytes),
+		GridCoverageJSON:    string(gridBytes),
+		ObservationsJSON:    "[]",
+		TraceJSON:           string(traceBytes),
 		StartedAt:           &now,
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
@@ -330,6 +357,9 @@ func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSe
 		cancel:    cancel,
 		startedAt: now,
 		total:     int64(plannedTotal),
+		audit:     initAudit,
+		grid:      initGrid,
+		trace:     initTrace,
 	}
 	s.mu.Lock()
 	s.active[row.ID] = act
@@ -341,7 +371,7 @@ func (s *Service) StartSearchTask(ctx context.Context, userID uint, req CreateSe
 		go s.runSearchWorker(runCtx, row.ID, datasets, candidates, cfg, act, nil, 0, 0)
 	}
 
-	return s.toTaskDTO(row, false), nil
+	return s.toTaskDTO(row, true), nil
 }
 
 type ContinueSearchTaskRequest struct {
@@ -464,6 +494,17 @@ func (s *Service) ContinueSearchTask(ctx context.Context, userID uint, taskID ui
 		bestScore: row.BestScore,
 		hasBest:   len(prevTop) > 0,
 	}
+	initAudit, initGrid, initTrace := buildModelSearchMeta(datasets, cfg, newTotal, row.StartTimeMs)
+	if row.AuditJSON != "" {
+		var prevAudit resengine.SearchAuditSummary
+		if json.Unmarshal([]byte(row.AuditJSON), &prevAudit) == nil {
+			initAudit.RejectBreakdown = prevAudit.RejectBreakdown
+			initAudit.ComputedUnits = prevAudit.ComputedUnits
+		}
+	}
+	act.audit = initAudit
+	act.grid = initGrid
+	act.trace = initTrace
 	act.completed.Store(int64(baseCompleted))
 	act.qualified.Store(int64(baseQualified))
 
@@ -542,6 +583,45 @@ func (s *Service) runSearchWorker(
 			}).Error
 	}
 
+	collectors := buildModelGridCollectors(cfg)
+	var traceMu sync.Mutex
+	obsList := make([]resengine.SearchObservation, 0, len(candidates))
+	rejectCounts := map[string]int{
+		"qualified":        0,
+		"min_trades":       0,
+		"max_drawdown":     0,
+		"both_constraints": 0,
+		"invalid_params":   0,
+	}
+	traceList := make([]resengine.SearchTraceEvent, 0, 128)
+	if act.audit != nil {
+		for _, r := range act.audit.RejectBreakdown {
+			rejectCounts[r.Key] = r.Count
+		}
+	}
+	if len(act.trace) > 0 {
+		traceList = append(traceList, act.trace...)
+	}
+
+	syncLiveMeta := func(comp int) {
+		traceMu.Lock()
+		gridSnap := snapshotGridCollectors(collectors)
+		obsSnap := resengine.DownsampleObservations(obsList, 800)
+		traceSnap := resengine.TrimTraceEvents(traceList, 400)
+		brk := buildModelRejectStats(rejectCounts)
+		traceMu.Unlock()
+
+		act.metaMu.Lock()
+		if act.audit != nil {
+			act.audit.ComputedUnits = int64(comp) * act.audit.UnitsPerCandidate
+			act.audit.RejectBreakdown = brk
+		}
+		act.grid = gridSnap
+		act.observations = obsSnap
+		act.trace = traceSnap
+		act.metaMu.Unlock()
+	}
+
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
@@ -551,22 +631,72 @@ func (s *Service) runSearchWorker(
 				if ctx.Err() != nil {
 					return
 				}
-				cand, err := resengine.EvaluateCandidateMultiMarket(datasets, candidates[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
-				if err == nil {
+				cand, err := resengine.EvaluateCandidateMultiMarketTrainOnly(datasets, candidates[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+				comp := int(act.completed.Add(1))
+				traceMu.Lock()
+				recordModelGridHits(collectors, candidates[idx])
+				if err != nil {
+					rejectCounts["invalid_params"]++
+					obsList = append(obsList, resengine.SearchObservation{
+						ID: comp, Generation: 1, Qualified: false, RejectReason: "invalid_params",
+						Score: 0, TrainReturnPct: 0, TrainMaxDDPct: 0,
+						Params: modelObsParamMap(candidates[idx]),
+					})
+					if cfg.TraceMode == "detailed" || cfg.TraceMode == "full" {
+						traceList = append(traceList, resengine.SearchTraceEvent{
+							ID: len(traceList) + 1, Level: "detailed", TimeMs: time.Now().UnixMilli(),
+							Source: "evaluator", Scope: fmt.Sprintf("cand_%d", comp),
+							Message: "淘汰候選：" + err.Error(),
+							Fields:  map[string]any{"fast": candidates[idx].FastMA, "mid": candidates[idx].MidMA, "slow": candidates[idx].SlowMA},
+						})
+					}
+				} else {
 					results[idx] = cand
 					valid[idx] = true
+					rk := cand.RejectReason
 					if cand.Qualified {
-						act.qualified.Add(1)
-						act.bestScoreMu.Lock()
-						if !act.hasBest || cand.Score > act.bestScore {
-							act.bestScore = cand.Score
-							act.hasBest = true
-						}
-						act.bestScoreMu.Unlock()
+						rk = "qualified"
+					} else if rk == "" {
+						rk = "min_trades"
+					}
+					rejectCounts[rk]++
+					obsList = append(obsList, resengine.SearchObservation{
+						ID: comp, Generation: 1, Qualified: cand.Qualified, RejectReason: cand.RejectReason,
+						Score: cand.Score, TrainReturnPct: cand.Train.AnnualizedReturnPct, TrainMaxDDPct: cand.Train.MaxDrawdownPct,
+						Params: modelObsParamMap(cand.Params),
+					})
+					if !cand.Qualified && (cfg.TraceMode == "detailed" || cfg.TraceMode == "full") && len(traceList) < 350 && comp%5 == 1 {
+						traceList = append(traceList, resengine.SearchTraceEvent{
+							ID: len(traceList) + 1, Level: "detailed", TimeMs: time.Now().UnixMilli(),
+							Source: "evaluator", Scope: fmt.Sprintf("cand_%d", comp),
+							Message: fmt.Sprintf("淘汰候選：%s", rejectLabelCN(cand.RejectReason)),
+							Fields: map[string]any{
+								"fast": cand.Params.FastMA, "mid": cand.Params.MidMA, "slow": cand.Params.SlowMA,
+								"train_trades": cand.Train.TradeCount, "train_dd": cand.Train.MaxDrawdownPct,
+							},
+						})
+					} else if cfg.TraceMode == "full" && len(traceList) < 500 && comp%3 == 1 {
+						traceList = append(traceList, resengine.SearchTraceEvent{
+							ID: len(traceList) + 1, Level: "full", TimeMs: time.Now().UnixMilli(),
+							Source: "bar_eval", Scope: fmt.Sprintf("cand_%d", comp),
+							Message: fmt.Sprintf("訓練評分 %.4f (Calmar %.2f / 年化 %.2f%% / 回撤 %.2f%%)", cand.Score, cand.Train.CalmarRatio, cand.Train.AnnualizedReturnPct, cand.Train.MaxDrawdownPct),
+							Fields:  map[string]any{"qualified": cand.Qualified, "mode": cand.Params.TradeMode},
+						})
 					}
 				}
-				comp := act.completed.Add(1)
+				traceMu.Unlock()
+
+				if err == nil && cand.Qualified {
+					act.qualified.Add(1)
+					act.bestScoreMu.Lock()
+					if !act.hasBest || cand.Score > act.bestScore {
+						act.bestScore = cand.Score
+						act.hasBest = true
+					}
+					act.bestScoreMu.Unlock()
+				}
 				if comp%20 == 0 {
+					syncLiveMeta(comp)
 					persistProgress(false)
 				}
 			}
@@ -594,6 +724,10 @@ func (s *Service) runSearchWorker(
 		}
 	}
 	ranked := resengine.MergeAndRankCandidates(prevTop, collected, cfg.TopK)
+	// 排名凍結後，始計算盲測事後揭露數字（不重排順序）
+	for i := range ranked {
+		ranked[i] = resengine.RevealCandidateBlindTest(datasets, ranked[i], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+	}
 	topBytes, _ := json.Marshal(ranked)
 
 	status := TaskStatusCompleted
@@ -610,6 +744,38 @@ func (s *Service) runSearchWorker(
 	if len(ranked) > 0 && ranked[0].Qualified {
 		best = ranked[0].Score
 	}
+
+	traceMu.Lock()
+	traceList = append(traceList, resengine.SearchTraceEvent{
+		ID: len(traceList) + 1, Level: "summary", TimeMs: time.Now().UnixMilli(),
+		Source: "blind_reveal", Scope: "post_search",
+		Message: fmt.Sprintf("搜尋排名凍結後事後揭露 %d 名盲測數據", len(ranked)),
+		Fields:  map[string]any{"top_k": len(ranked), "ranking_reordered": false, "qualified": qual},
+	})
+	gridSnap := snapshotGridCollectors(collectors)
+	obsSnap := resengine.DownsampleObservations(obsList, 1500)
+	traceSnap := resengine.TrimTraceEvents(traceList, 600)
+	brk := buildModelRejectStats(rejectCounts)
+	traceMu.Unlock()
+
+	var auditJSON, gridJSON, obsJSON, traceJSON string
+	if act.audit != nil {
+		act.audit.ComputedUnits = int64(comp) * act.audit.UnitsPerCandidate
+		act.audit.RejectBreakdown = brk
+		if b, err := json.Marshal(act.audit); err == nil {
+			auditJSON = string(b)
+		}
+	}
+	if b, err := json.Marshal(gridSnap); err == nil {
+		gridJSON = string(b)
+	}
+	if b, err := json.Marshal(obsSnap); err == nil {
+		obsJSON = string(b)
+	}
+	if b, err := json.Marshal(traceSnap); err == nil {
+		traceJSON = string(b)
+	}
+
 	completedAt := time.Now().UTC()
 	_ = s.db.Model(&saasstore.ResonanceSearchTask{}).
 		Where("id = ?", taskID).
@@ -620,6 +786,10 @@ func (s *Service) runSearchWorker(
 			"progress_pct":         pct,
 			"best_score":           best,
 			"top_results_json":     string(topBytes),
+			"audit_json":           auditJSON,
+			"grid_coverage_json":   gridJSON,
+			"observations_json":    obsJSON,
+			"trace_json":           traceJSON,
 			"completed_at":         &completedAt,
 		}).Error
 }
@@ -659,7 +829,27 @@ func (s *Service) runGAWorker(
 	}
 	ranked := resengine.RankCandidates(pool, cfg.TopK)
 
-	evalBatch := func(batch []resengine.Params) ([]resengine.CandidateResult, bool) {
+	collectors := buildModelGridCollectors(cfg)
+	var traceMu sync.Mutex
+	obsList := make([]resengine.SearchObservation, 0, popSize*generations)
+	rejectCounts := map[string]int{
+		"qualified":        0,
+		"min_trades":       0,
+		"max_drawdown":     0,
+		"both_constraints": 0,
+		"invalid_params":   0,
+	}
+	traceList := make([]resengine.SearchTraceEvent, 0, 128)
+	if act.audit != nil {
+		for _, r := range act.audit.RejectBreakdown {
+			rejectCounts[r.Key] = r.Count
+		}
+	}
+	if len(act.trace) > 0 {
+		traceList = append(traceList, act.trace...)
+	}
+
+	evalBatch := func(batch []resengine.Params, genNum int) ([]resengine.CandidateResult, bool) {
 		if len(batch) == 0 {
 			return nil, false
 		}
@@ -675,21 +865,59 @@ func (s *Service) runGAWorker(
 					if ctx.Err() != nil {
 						return
 					}
-					cand, err := resengine.EvaluateCandidateMultiMarket(datasets, batch[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
-					if err == nil {
+					cand, err := resengine.EvaluateCandidateMultiMarketTrainOnly(datasets, batch[idx], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+					comp := int(act.completed.Add(1))
+					traceMu.Lock()
+					recordModelGridHits(collectors, batch[idx])
+					if err != nil {
+						rejectCounts["invalid_params"]++
+						obsList = append(obsList, resengine.SearchObservation{
+							ID: comp, Generation: genNum, Qualified: false, RejectReason: "invalid_params",
+							Score: 0, TrainReturnPct: 0, TrainMaxDDPct: 0,
+							Params: modelObsParamMap(batch[idx]),
+						})
+					} else {
 						results[idx] = cand
 						valid[idx] = true
+						rk := cand.RejectReason
 						if cand.Qualified {
-							act.qualified.Add(1)
-							act.bestScoreMu.Lock()
-							if !act.hasBest || cand.Score > act.bestScore {
-								act.bestScore = cand.Score
-								act.hasBest = true
-							}
-							act.bestScoreMu.Unlock()
+							rk = "qualified"
+						} else if rk == "" {
+							rk = "min_trades"
+						}
+						rejectCounts[rk]++
+						obsList = append(obsList, resengine.SearchObservation{
+							ID: comp, Generation: genNum, Qualified: cand.Qualified, RejectReason: cand.RejectReason,
+							Score: cand.Score, TrainReturnPct: cand.Train.AnnualizedReturnPct, TrainMaxDDPct: cand.Train.MaxDrawdownPct,
+							Params: modelObsParamMap(cand.Params),
+						})
+						if cfg.TraceMode == "full" && len(traceList) < 500 && comp%8 == 1 {
+							traceList = append(traceList, resengine.SearchTraceEvent{
+								ID: len(traceList) + 1, Level: "full", TimeMs: time.Now().UnixMilli(),
+								Source: "bar_eval", Scope: fmt.Sprintf("gen_%d_ind_%d", genNum, idx+1),
+								Message: fmt.Sprintf("訓練評分 %.4f (Calmar %.2f / 年化 %.2f%% / 回撤 %.2f%%)", cand.Score, cand.Train.CalmarRatio, cand.Train.AnnualizedReturnPct, cand.Train.MaxDrawdownPct),
+								Fields:  map[string]any{"qualified": cand.Qualified, "reject": cand.RejectReason, "mode": cand.Params.TradeMode},
+							})
+						} else if !cand.Qualified && (cfg.TraceMode == "detailed" || cfg.TraceMode == "full") && len(traceList) < 350 && idx < 2 {
+							traceList = append(traceList, resengine.SearchTraceEvent{
+								ID: len(traceList) + 1, Level: "detailed", TimeMs: time.Now().UnixMilli(),
+								Source: "evaluator", Scope: fmt.Sprintf("gen_%d_ind_%d", genNum, idx+1),
+								Message: fmt.Sprintf("淘汰個體：%s", rejectLabelCN(cand.RejectReason)),
+								Fields:  map[string]any{"fast": cand.Params.FastMA, "mid": cand.Params.MidMA, "slow": cand.Params.SlowMA, "train_trades": cand.Train.TradeCount, "train_dd": cand.Train.MaxDrawdownPct},
+							})
 						}
 					}
-					act.completed.Add(1)
+					traceMu.Unlock()
+
+					if err == nil && cand.Qualified {
+						act.qualified.Add(1)
+						act.bestScoreMu.Lock()
+						if !act.hasBest || cand.Score > act.bestScore {
+							act.bestScore = cand.Score
+							act.hasBest = true
+						}
+						act.bestScoreMu.Unlock()
+					}
 				}
 			}()
 		}
@@ -728,16 +956,14 @@ func (s *Service) runGAWorker(
 
 		var batch []resengine.Params
 		if g == 0 && len(pool) < 2 {
-			// Use Joe-Kuo Sobol low-discrepancy quasi-random sequence for Gen 0 uniform coverage
 			batch = resengine.GenerateSobolCandidates(cfg, popSize, genSeed, seen)
 		} else {
 			batch = resengine.BreedNextGeneration(pool, cfg, popSize, g, generations, genSeed, seen)
 		}
 
-		genResults, wasCancelled := evalBatch(batch)
+		genResults, wasCancelled := evalBatch(batch, currentGen)
 		if len(genResults) > 0 {
 			pool = append(pool, genResults...)
-			// Keep bounded breeding pool of top 300 to stay low-memory while preserving diversity
 			if len(pool) > 300 {
 				pool = resengine.RankCandidates(pool, 300)
 			}
@@ -754,7 +980,49 @@ func (s *Service) runGAWorker(
 		if len(ranked) > 0 && ranked[0].Qualified {
 			best = ranked[0].Score
 		}
+
+		traceMu.Lock()
+		if cfg.TraceMode != "off" {
+			traceList = append(traceList, resengine.SearchTraceEvent{
+				ID: len(traceList) + 1, Level: "summary", TimeMs: time.Now().UnixMilli(),
+				Source: "ga_epoch", Scope: fmt.Sprintf("gen_%d", currentGen),
+				Message: fmt.Sprintf("第 %d 代評估完成：累計達標 %d / %d 組", currentGen, qual, comp),
+				Fields:  map[string]any{"best_train_score": best, "batch_size": len(batch)},
+			})
+		}
+		gridSnap := snapshotGridCollectors(collectors)
+		obsSnap := resengine.DownsampleObservations(obsList, 800)
+		traceSnap := resengine.TrimTraceEvents(traceList, 400)
+		brk := buildModelRejectStats(rejectCounts)
+		traceMu.Unlock()
+
+		act.metaMu.Lock()
+		if act.audit != nil {
+			act.audit.ComputedUnits = int64(comp) * act.audit.UnitsPerCandidate
+			act.audit.RejectBreakdown = brk
+		}
+		act.grid = gridSnap
+		act.observations = obsSnap
+		act.trace = traceSnap
+		act.metaMu.Unlock()
+
 		topBytes, _ := json.Marshal(ranked)
+		var auditJSON, gridJSON, obsJSON, traceJSON string
+		if act.audit != nil {
+			if b, err := json.Marshal(act.audit); err == nil {
+				auditJSON = string(b)
+			}
+		}
+		if b, err := json.Marshal(gridSnap); err == nil {
+			gridJSON = string(b)
+		}
+		if b, err := json.Marshal(obsSnap); err == nil {
+			obsJSON = string(b)
+		}
+		if b, err := json.Marshal(traceSnap); err == nil {
+			traceJSON = string(b)
+		}
+
 		_ = s.db.Model(&saasstore.ResonanceSearchTask{}).
 			Where("id = ?", taskID).
 			Updates(map[string]any{
@@ -764,6 +1032,10 @@ func (s *Service) runGAWorker(
 				"progress_pct":         pct,
 				"best_score":           best,
 				"top_results_json":     string(topBytes),
+				"audit_json":           auditJSON,
+				"grid_coverage_json":   gridJSON,
+				"observations_json":    obsJSON,
+				"trace_json":           traceJSON,
 			}).Error
 
 		if wasCancelled {
@@ -792,7 +1064,43 @@ func (s *Service) runGAWorker(
 	if len(ranked) > 0 && ranked[0].Qualified {
 		best = ranked[0].Score
 	}
+	// 排名完全凍結後，始計算盲測事後揭露數字（不重排順序）
+	for i := range ranked {
+		ranked[i] = resengine.RevealCandidateBlindTest(datasets, ranked[i], cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+	}
 	topBytes, _ := json.Marshal(ranked)
+
+	traceMu.Lock()
+	traceList = append(traceList, resengine.SearchTraceEvent{
+		ID: len(traceList) + 1, Level: "summary", TimeMs: time.Now().UnixMilli(),
+		Source: "blind_reveal", Scope: "post_search",
+		Message: fmt.Sprintf("搜尋排名凍結後事後揭露 %d 名盲測數據（未參與排序）", len(ranked)),
+		Fields:  map[string]any{"top_k": len(ranked), "ranking_reordered": false, "qualified": qual},
+	})
+	gridSnap := snapshotGridCollectors(collectors)
+	obsSnap := resengine.DownsampleObservations(obsList, 1500)
+	traceSnap := resengine.TrimTraceEvents(traceList, 600)
+	brk := buildModelRejectStats(rejectCounts)
+	traceMu.Unlock()
+
+	var auditJSON, gridJSON, obsJSON, traceJSON string
+	if act.audit != nil {
+		act.audit.ComputedUnits = int64(comp) * act.audit.UnitsPerCandidate
+		act.audit.RejectBreakdown = brk
+		if b, err := json.Marshal(act.audit); err == nil {
+			auditJSON = string(b)
+		}
+	}
+	if b, err := json.Marshal(gridSnap); err == nil {
+		gridJSON = string(b)
+	}
+	if b, err := json.Marshal(obsSnap); err == nil {
+		obsJSON = string(b)
+	}
+	if b, err := json.Marshal(traceSnap); err == nil {
+		traceJSON = string(b)
+	}
+
 	var completedAt *time.Time
 	if status != TaskStatusPaused {
 		nowEnd := time.Now().UTC()
@@ -809,6 +1117,10 @@ func (s *Service) runGAWorker(
 			"progress_pct":         pct,
 			"best_score":           best,
 			"top_results_json":     string(topBytes),
+			"audit_json":           auditJSON,
+			"grid_coverage_json":   gridJSON,
+			"observations_json":    obsJSON,
+			"trace_json":           traceJSON,
 			"completed_at":         completedAt,
 		}).Error
 }
@@ -942,6 +1254,7 @@ func (s *Service) toTaskDTO(row saasstore.ResonanceSearchTask, includeResults bo
 		ErrorMessage:        row.ErrorMessage,
 		StartedAt:           row.StartedAt,
 		CompletedAt:         row.CompletedAt,
+		TraceMode:           defaultTraceMode(row.TraceMode),
 	}
 
 	s.mu.RLock()
@@ -978,8 +1291,361 @@ func (s *Service) toTaskDTO(row saasstore.ResonanceSearchTask, includeResults bo
 				dto.TopResults = tops
 			}
 		}
+		if act != nil {
+			act.metaMu.Lock()
+			if act.audit != nil {
+				cp := *act.audit
+				dto.Audit = &cp
+			}
+			dto.GridCoverage = act.grid
+			dto.Observations = act.observations
+			dto.Trace = act.trace
+			act.metaMu.Unlock()
+		} else {
+			if row.AuditJSON != "" {
+				var a resengine.SearchAuditSummary
+				if json.Unmarshal([]byte(row.AuditJSON), &a) == nil {
+					dto.Audit = &a
+				}
+			}
+			if row.GridCoverageJSON != "" {
+				var g []resengine.SearchGridAxis
+				if json.Unmarshal([]byte(row.GridCoverageJSON), &g) == nil {
+					dto.GridCoverage = g
+				}
+			}
+			if row.ObservationsJSON != "" {
+				var o []resengine.SearchObservation
+				if json.Unmarshal([]byte(row.ObservationsJSON), &o) == nil {
+					dto.Observations = o
+				}
+			}
+			if row.TraceJSON != "" {
+				var tr []resengine.SearchTraceEvent
+				if json.Unmarshal([]byte(row.TraceJSON), &tr) == nil {
+					dto.Trace = tr
+				}
+			}
+		}
 	}
 	return dto
+}
+
+func defaultTraceMode(m string) string {
+	switch strings.ToLower(strings.TrimSpace(m)) {
+	case "off", "summary", "detailed", "full":
+		return strings.ToLower(strings.TrimSpace(m))
+	default:
+		return "summary"
+	}
+}
+
+func rejectLabelCN(reason string) string {
+	switch reason {
+	case "min_trades":
+		return "交易筆數低於最低門檻"
+	case "max_drawdown":
+		return "訓練區間最大回撤超過上限"
+	case "both_constraints":
+		return "交易筆數不足且最大回撤超標"
+	case "invalid_params":
+		return "無效參數順序或暖機不足"
+	default:
+		return "未達標"
+	}
+}
+
+func modelObsParamMap(p resengine.Params) map[string]float64 {
+	return map[string]float64{
+		"fast_ma":        float64(p.FastMA),
+		"mid_ma":         float64(p.MidMA),
+		"slow_ma":        float64(p.SlowMA),
+		"rsi_period":     float64(p.RSIPeriod),
+		"stop_loss_pct":  p.StopLossPct,
+		"atr_stop_mult":  p.ATRStopMult,
+		"left_min_score": float64(p.LeftMinScore),
+		"right_min_score": float64(p.RightMinScore),
+	}
+}
+
+func buildModelRejectStats(counts map[string]int) []resengine.RejectReasonStat {
+	return []resengine.RejectReasonStat{
+		{Key: "qualified", Label: "達標進入候選池", Count: counts["qualified"], Tone: "success"},
+		{Key: "min_trades", Label: "淘汰：訓練期交易筆數過少", Count: counts["min_trades"], Tone: "warning"},
+		{Key: "max_drawdown", Label: "淘汰：訓練期最大回撤超標", Count: counts["max_drawdown"], Tone: "error"},
+		{Key: "both_constraints", Label: "淘汰：筆數不足且回撤超標", Count: counts["both_constraints"], Tone: "error"},
+		{Key: "invalid_params", Label: "淘汰：無效參數順序或資料不足", Count: counts["invalid_params"], Tone: "muted"},
+	}
+}
+
+func buildModelGridCollectors(cfg resengine.SearchConfig) []*resengine.GridAxisCollector {
+	r := cfg.Space.Ranges
+	maEnabled := len(cfg.Space.WeightMAs) == 0 || func() bool {
+		for _, w := range cfg.Space.WeightMAs {
+			if w > 0 {
+				return true
+			}
+		}
+		return false
+	}()
+	maState := "evolving"
+	if !maEnabled {
+		maState = "disabled"
+	}
+	intRangeSpec := func(ir *resengine.IntRange, defMin, defMax, defStep int) (float64, float64, float64) {
+		if ir == nil {
+			return float64(defMin), float64(defMax), float64(defStep)
+		}
+		st := ir.Step
+		if st <= 0 {
+			st = 1
+		}
+		return float64(ir.Min), float64(ir.Max), float64(st)
+	}
+	fltRangeSpec := func(fr *resengine.FloatRange, defMin, defMax, defStep float64) (string, float64, float64, float64) {
+		if fr == nil {
+			return "evolving", defMin, defMax, defStep
+		}
+		if fr.Max <= 0 && fr.Min <= 0 {
+			return "disabled", 0, 0, defStep
+		}
+		st := fr.Step
+		if st <= 0 {
+			st = defStep
+		}
+		if math.Abs(fr.Max-fr.Min) < 1e-9 && !fr.AllowZero {
+			return "fixed", fr.Min, fr.Max, st
+		}
+		return "evolving", fr.Min, fr.Max, st
+	}
+	var fMin, fMax, fStep, mMin, mMax, mStep, sMin, sMax, sStep, rMin, rMax, rStep float64
+	if r != nil {
+		fMin, fMax, fStep = intRangeSpec(r.FastMA, 3, 20, 1)
+		mMin, mMax, mStep = intRangeSpec(r.MidMA, 8, 60, 1)
+		sMin, sMax, sStep = intRangeSpec(r.SlowMA, 15, 200, 1)
+		rMin, rMax, rStep = intRangeSpec(r.RSIPeriod, 6, 24, 1)
+	} else {
+		fMin, fMax, fStep = 3, 20, 1
+		mMin, mMax, mStep = 8, 60, 1
+		sMin, sMax, sStep = 15, 200, 1
+		rMin, rMax, rStep = 6, 24, 1
+	}
+	var slState, trState, atrState string
+	var slMin, slMax, slStep, trMin, trMax, trStep, atrMin, atrMax, atrStep float64
+	if r != nil {
+		slState, slMin, slMax, slStep = fltRangeSpec(r.StopLossPct, 0, 20, 1)
+		trState, trMin, trMax, trStep = fltRangeSpec(r.TrailingStopPct, 0, 25, 1)
+		atrState, atrMin, atrMax, atrStep = fltRangeSpec(r.ATRStopMult, 0, 5, 0.5)
+	} else {
+		slState, trState, atrState = "disabled", "disabled", "disabled"
+	}
+	return []*resengine.GridAxisCollector{
+		resengine.NewGridAxisCollector("fast_ma", "快線 EMA", maState, fMin, fMax, fStep, float64(cfg.BaseParams.FastMA), 12),
+		resengine.NewGridAxisCollector("mid_ma", "中線 EMA", maState, mMin, mMax, mStep, float64(cfg.BaseParams.MidMA), 12),
+		resengine.NewGridAxisCollector("slow_ma", "慢線 EMA", maState, sMin, sMax, sStep, float64(cfg.BaseParams.SlowMA), 12),
+		resengine.NewGridAxisCollector("rsi_period", "RSI 週期", "evolving", rMin, rMax, rStep, float64(cfg.BaseParams.RSIPeriod), 12),
+		resengine.NewGridAxisCollector("stop_loss_pct", "固定停損 %", slState, slMin, slMax, slStep, cfg.BaseParams.StopLossPct, 10),
+		resengine.NewGridAxisCollector("trailing_stop_pct", "移動停損 %", trState, trMin, trMax, trStep, cfg.BaseParams.TrailingStopPct, 10),
+		resengine.NewGridAxisCollector("atr_stop_mult", "ATR 停損倍數", atrState, atrMin, atrMax, atrStep, cfg.BaseParams.ATRStopMult, 10),
+	}
+}
+
+func recordModelGridHits(collectors []*resengine.GridAxisCollector, p resengine.Params) {
+	if len(collectors) < 7 {
+		return
+	}
+	collectors[0].Add(float64(p.FastMA))
+	collectors[1].Add(float64(p.MidMA))
+	collectors[2].Add(float64(p.SlowMA))
+	collectors[3].Add(float64(p.RSIPeriod))
+	collectors[4].Add(p.StopLossPct)
+	collectors[5].Add(p.TrailingStopPct)
+	collectors[6].Add(p.ATRStopMult)
+}
+
+func snapshotGridCollectors(collectors []*resengine.GridAxisCollector) []resengine.SearchGridAxis {
+	out := make([]resengine.SearchGridAxis, len(collectors))
+	for i, c := range collectors {
+		out[i] = c.Snapshot()
+	}
+	return out
+}
+
+func buildModelSearchMeta(datasets []resengine.MarketDataset, cfg resengine.SearchConfig, plannedTotal int, _ int64) (*resengine.SearchAuditSummary, []resengine.SearchGridAxis, []resengine.SearchTraceEvent) {
+	markets := make([]resengine.SearchMarketAudit, 0, len(datasets))
+	var trainBarsTotal int64
+	for _, ds := range datasets {
+		splitIdx := ds.SplitIndex
+		trN := len(ds.Bars)
+		teN := 0
+		var trStart, trEnd, teStart, teEnd int64
+		if len(ds.Bars) > 0 {
+			trStart = ds.Bars[0].TimeMs
+			if splitIdx > 0 && splitIdx < len(ds.Bars) {
+				trN = splitIdx
+				teN = len(ds.Bars) - splitIdx
+				trEnd = ds.Bars[splitIdx-1].TimeMs
+				teStart = ds.Bars[splitIdx].TimeMs
+				teEnd = ds.Bars[len(ds.Bars)-1].TimeMs
+			} else {
+				trEnd = ds.Bars[len(ds.Bars)-1].TimeMs
+			}
+		}
+		trainBarsTotal += int64(trN)
+		markets = append(markets, resengine.SearchMarketAudit{
+			Label:               ds.Label,
+			InstrumentID:        ds.InstrumentID,
+			TrainStartMs:        trStart,
+			TrainEndMs:          trEnd,
+			TestStartMs:         teStart,
+			TestEndMs:           teEnd,
+			TrainBars:           trN,
+			TestBars:            teN,
+			BlindLoadedInSearch: false,
+		})
+	}
+
+	splitMode := "full"
+	if cfg.TrainCutoffMs > 0 {
+		splitMode = "cutoff_date"
+	} else if cfg.TrainRatio > 0 {
+		splitMode = "ratio"
+	}
+	execText := "收盤計算訊號 → 次根開盤價成交 (next_open)"
+	if cfg.BaseParams.ExecutionMode == resengine.ExecSameClose {
+		execText = "收盤計算訊號 → 當根收盤價成交 (same_close)"
+	}
+	feeText := fmt.Sprintf("單邊手續費 %.3f%% + 滑價 %.3f%%", cfg.BaseParams.FeeRate*100, cfg.BaseParams.SlippageRate*100)
+	ddText := "回撤上限：不限"
+	if cfg.MaxDrawdownLimitPct > 0 {
+		ddText = fmt.Sprintf("訓練區間單一市場最大回撤 ≤ %.1f%%", cfg.MaxDrawdownLimitPct)
+	}
+	constraints := []string{
+		fmt.Sprintf("訓練區間最低交易筆數 ≥ %d 筆", cfg.MinTrades),
+		ddText,
+		"搜尋階段僅讀取訓練區間 K 棒，盲測區間於排名凍結後始揭露",
+	}
+
+	audit := &resengine.SearchAuditSummary{
+		AuditHash:           resengine.ComputeAuditHash(map[string]any{"cfg": cfg, "markets": markets, "planned": plannedTotal}),
+		SplitMode:           splitMode,
+		TrainCutoffMs:       cfg.TrainCutoffMs,
+		ExecutionAssumption: execText,
+		FeeSummary:          feeText,
+		FormulaText:         resengine.FormulaDescriptionForObjective(cfg.Objective, len(datasets) > 1),
+		HardConstraints:     constraints,
+		Seed:                cfg.Seed,
+		UnitsPerCandidate:   trainBarsTotal,
+		TotalUnitsPlanned:   int64(plannedTotal) * trainBarsTotal,
+		Markets:             markets,
+		RejectBreakdown:     buildModelRejectStats(map[string]int{}),
+	}
+
+	collectors := buildModelGridCollectors(cfg)
+	grid := snapshotGridCollectors(collectors)
+
+	cutoffStr := "依比例切分"
+	if cfg.TrainCutoffMs > 0 {
+		cutoffStr = time.UnixMilli(cfg.TrainCutoffMs).UTC().Format("2006-01-02")
+	} else if cfg.TrainRatio == 0 {
+		cutoffStr = "全樣本（未保留盲測）"
+	}
+	traces := []resengine.SearchTraceEvent{
+		{
+			ID: 1, Level: "summary", TimeMs: time.Now().UnixMilli(),
+			Source: "data_guard", Scope: "truncate",
+			Message: fmt.Sprintf("載入 %d 個市場並執行物理訓練截斷（邊界：%s）", len(datasets), cutoffStr),
+			Fields:  map[string]any{"seed": cfg.Seed, "planned_candidates": plannedTotal, "units_per_cand": trainBarsTotal, "blind_loaded_in_search": false},
+		},
+	}
+	return audit, grid, traces
+}
+
+func (s *Service) SetSearchTaskTraceMode(ctx context.Context, userID uint, taskID uint, mode string) (string, error) {
+	norm := defaultTraceMode(mode)
+	res := s.db.WithContext(ctx).Model(&saasstore.ResonanceSearchTask{}).
+		Where("id = ? AND owner_user_id = ?", taskID, userID).
+		Update("trace_mode", norm)
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected == 0 {
+		return "", fmt.Errorf("找不到指定的搜尋任務")
+	}
+	return norm, nil
+}
+
+func (s *Service) VerifySearchCandidate(ctx context.Context, userID uint, taskID uint, rank int, overrideParams *resengine.Params) (*resengine.SearchVerifyResult, error) {
+	var row saasstore.ResonanceSearchTask
+	if err := s.db.WithContext(ctx).Where("id = ? AND owner_user_id = ?", taskID, userID).First(&row).Error; err != nil {
+		return nil, fmt.Errorf("找不到指定的搜尋任務")
+	}
+	var cfg resengine.SearchConfig
+	if err := json.Unmarshal([]byte(row.SearchSpecJSON), &cfg); err != nil {
+		return nil, fmt.Errorf("任務設定損毀，無法重跑驗證: %w", err)
+	}
+	cfg, _ = resengine.NormalizeSearchConfig(cfg)
+
+	var tops []resengine.CandidateResult
+	_ = json.Unmarshal([]byte(row.TopResultsJSON), &tops)
+	var targetParams resengine.Params
+	var origCand *resengine.CandidateResult
+	for i := range tops {
+		if tops[i].Rank == rank {
+			origCand = &tops[i]
+			targetParams = tops[i].Params
+			break
+		}
+	}
+	if overrideParams != nil {
+		targetParams = *overrideParams
+	} else if origCand == nil {
+		return nil, fmt.Errorf("在排行榜找不到第 #%d 名候選參數", rank)
+	}
+
+	endMs := row.EndTimeMs
+	if endMs <= 0 {
+		endMs = time.Now().AddDate(5, 0, 0).UnixMilli()
+	}
+	datasets, err := s.loadSearchDatasets(ctx, userID, row.InstrumentID, row.VersionID, row.SymbolLabel, row.Interval, row.StartTimeMs, endMs, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(datasets) == 1 && row.SplitIndex > 0 && row.SplitIndex < len(datasets[0].Bars) && cfg.TrainCutoffMs == 0 {
+		datasets[0].SplitIndex = row.SplitIndex
+	}
+
+	trainRes, err := resengine.EvaluateCandidateMultiMarketTrainOnly(datasets, targetParams, cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+	if err != nil {
+		return nil, err
+	}
+	fullRes := resengine.RevealCandidateBlindTest(datasets, trainRes, cfg.Objective, cfg.MinTrades, cfg.MaxDrawdownLimitPct)
+
+	origScore := trainRes.Score
+	diff := 0.0
+	if origCand != nil {
+		origScore = origCand.Score
+		diff = math.Abs(trainRes.Score - origCand.Score)
+	}
+	out := &resengine.SearchVerifyResult{
+		Verified:       diff < 1e-3,
+		Rank:           rank,
+		MaxDiff:        math.Round(diff*100000) / 100000,
+		TrainScore:     trainRes.Score,
+		OrigTrainScore: origScore,
+		TrainReturnPct: trainRes.Train.AnnualizedReturnPct,
+		TrainMaxDDPct:  trainRes.Train.MaxDrawdownPct,
+		Message:        fmt.Sprintf("已以完全相同訓練截斷條件獨立重算：訓練評分 %.4f（原 %.4f，誤差 %.5f）", trainRes.Score, origScore, diff),
+	}
+	if fullRes.Test != nil {
+		r := fullRes.Test.AnnualizedReturnPct
+		d := fullRes.Test.MaxDrawdownPct
+		c := fullRes.Test.CalmarRatio
+		out.TestReturnPct = &r
+		out.TestMaxDDPct = &d
+		out.TestCalmar = &c
+	}
+	return out, nil
 }
 
 func (s *Service) ListModels(ctx context.Context, userID uint) ([]SavedModelDTO, error) {
@@ -998,15 +1664,26 @@ func (s *Service) ListModels(ctx context.Context, userID uint) ([]SavedModelDTO,
 }
 
 func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedModelRequest) (*SavedModelDTO, error) {
-	normParams, err := resengine.NormalizeAndValidate(req.Params)
-	if err != nil {
-		return nil, err
+	specType := "legacy"
+	var paramsBytes []byte
+	var multiSpecJSON string
+	if req.MultiEngineSpec != nil && len(req.MultiEngineSpec.Engines) > 0 {
+		specType = "multi_engine"
+		if b, err := json.Marshal(req.MultiEngineSpec); err == nil {
+			multiSpecJSON = string(b)
+		}
+		paramsBytes, _ = json.Marshal(resengine.DefaultParams())
+	} else {
+		normParams, err := resengine.NormalizeAndValidate(req.Params)
+		if err != nil {
+			return nil, err
+		}
+		paramsBytes, _ = json.Marshal(normParams)
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = fmt.Sprintf("%s [%s] 共鳴模型", strings.TrimSpace(req.SymbolLabel), strings.TrimSpace(req.Interval))
 	}
-	paramsBytes, _ := json.Marshal(normParams)
 	summaryBytes, _ := json.Marshal(req.Summary)
 	marketsJSON := ""
 	if len(req.Markets) > 0 {
@@ -1037,8 +1714,10 @@ func (s *Service) CreateModel(ctx context.Context, userID uint, req CreateSavedM
 		VersionID:      req.VersionID,
 		SymbolLabel:    strings.TrimSpace(req.SymbolLabel),
 		Interval:       strings.TrimSpace(req.Interval),
-		ParamsJSON:     string(paramsBytes),
-		SummaryJSON:    string(summaryBytes),
+		ParamsJSON:          string(paramsBytes),
+		SpecType:            specType,
+		MultiEngineSpecJSON: multiSpecJSON,
+		SummaryJSON:         string(summaryBytes),
 		MarketsJSON:    marketsJSON,
 		CalmarRatio:    req.Summary.CalmarRatio,
 		TotalReturnPct: req.Summary.TotalReturnPct,
@@ -1119,23 +1798,32 @@ func toSavedModelDTO(r saasstore.ResonanceSavedModel) SavedModelDTO {
 	if len(roles) == 0 {
 		roles = []string{"terminal", "ingredient"}
 	}
+	var multiSpec *resengine.MultiEngineSpec
+	if strings.TrimSpace(r.MultiEngineSpecJSON) != "" {
+		var ms resengine.MultiEngineSpec
+		if err := json.Unmarshal([]byte(r.MultiEngineSpecJSON), &ms); err == nil {
+			multiSpec = &ms
+		}
+	}
 	return SavedModelDTO{
-		ID:             r.ID,
-		CreatedAt:      r.CreatedAt,
-		UpdatedAt:      r.UpdatedAt,
-		Name:           r.Name,
-		Notes:          r.Notes,
-		Tags:           r.Tags,
-		Roles:          roles,
-		AssetTarget:    normalizeAssetTarget(r.AssetTarget, r.Tags, r.SourceMethod),
-		SourceMethod:   r.SourceMethod,
-		StrategyNeed:   r.StrategyNeed,
-		SourceTaskID:   r.SourceTaskID,
-		InstrumentID:   r.InstrumentID,
-		VersionID:      r.VersionID,
-		SymbolLabel:    r.SymbolLabel,
-		Interval:       r.Interval,
-		Params:         p,
+		ID:              r.ID,
+		CreatedAt:       r.CreatedAt,
+		UpdatedAt:       r.UpdatedAt,
+		Name:            r.Name,
+		Notes:           r.Notes,
+		Tags:            r.Tags,
+		Roles:           roles,
+		AssetTarget:     normalizeAssetTarget(r.AssetTarget, r.Tags, r.SourceMethod),
+		SourceMethod:    r.SourceMethod,
+		StrategyNeed:    r.StrategyNeed,
+		SourceTaskID:    r.SourceTaskID,
+		InstrumentID:    r.InstrumentID,
+		VersionID:       r.VersionID,
+		SymbolLabel:     r.SymbolLabel,
+		Interval:        r.Interval,
+		Params:          p,
+		SpecType:        r.SpecType,
+		MultiEngineSpec: multiSpec,
 		Summary:        sum,
 		Markets:        markets,
 		CalmarRatio:    r.CalmarRatio,
@@ -1222,8 +1910,15 @@ func (s *Service) RunPortfolioBacktest(ctx context.Context, userID uint, req Por
 }
 
 // ComputePortfolioSplits 一次載入全部行情，分別實算「全區間／訓練集(<2016)／測驗集(2016~今)」三段績效。
-// 訓練集以截斷 K 線計算（因果引擎，與逐日重播結果一致）；測驗集以 EvalStartMs 重新起算。
 func (s *Service) ComputePortfolioSplits(ctx context.Context, userID uint, cfg resengine.PortfolioConfig) (*resengine.PortfolioBacktestResult, *resengine.PortfolioSplitStats, error) {
+	return s.ComputePortfolioSplitsAtCutoff(ctx, userID, cfg, resengine.StrategyTrainEndMs)
+}
+
+// ComputePortfolioSplitsAtCutoff 支援自訂訓練集截斷日（cutoffMs），嚴格用截斷 K 線實算訓練集，再以 EvalStartMs 實算盲測集。
+func (s *Service) ComputePortfolioSplitsAtCutoff(ctx context.Context, userID uint, cfg resengine.PortfolioConfig, cutoffMs int64) (*resengine.PortfolioBacktestResult, *resengine.PortfolioSplitStats, error) {
+	if cutoffMs <= 0 {
+		cutoffMs = resengine.StrategyTrainEndMs
+	}
 	cfg.EvalStartMs = 0
 	in, err := s.loadPortfolioInputs(ctx, userID, PortfolioBacktestRequest{Config: cfg})
 	if err != nil {
@@ -1235,12 +1930,12 @@ func (s *Service) ComputePortfolioSplits(ctx context.Context, userID uint, cfg r
 	}
 	splits := &resengine.PortfolioSplitStats{Full: resengine.PeriodStatsFromResult(full)}
 
-	trIn := in.truncated(resengine.StrategyTrainEndMs)
+	trIn := in.truncated(cutoffMs)
 	if train, terr := resengine.RunPortfolioBacktestWithSafeHavens(trIn.legBars, trIn.safeHavenBars, trIn.cfg); terr == nil {
 		splits.Train = resengine.PeriodStatsFromResult(train)
 	}
 	teCfg := in.cfg
-	teCfg.EvalStartMs = resengine.StrategyTestStartMs
+	teCfg.EvalStartMs = cutoffMs + 1
 	if test, eerr := resengine.RunPortfolioBacktestWithSafeHavens(in.legBars, in.safeHavenBars, teCfg); eerr == nil {
 		splits.Test = resengine.PeriodStatsFromResult(test)
 	}

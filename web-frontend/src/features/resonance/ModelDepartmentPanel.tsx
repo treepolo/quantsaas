@@ -12,6 +12,7 @@ import {
   type ResonanceSummary
 } from "../../shared/services/resonance";
 import type { MarketChartSource } from "../../shared/services/marketData";
+import { KeepAlivePane } from "../../shared/lib/keepAlive";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
 import { ResonanceSearchPanel } from "./ResonanceSearchAndModels";
@@ -38,7 +39,10 @@ const modeLabelMap: Record<string, string> = {
   wave_hunter: "高靈敏快攻波段(H6)",
   wave_hunter_v: "高上漲V轉波段(H6V)",
   dual_engine_shield: "低回撤盾(實驗)",
-  universal_shield: "普適波動熊盾"
+  universal_shield: "普適波動熊盾",
+  bull_alpha: "多頭高頻超額",
+  bear_sniper: "熊市崩盤狙擊",
+  chop_harvester: "震盪箱型收割"
 };
 
 type BenchmarkRefStats = {
@@ -542,16 +546,9 @@ export function ModelDepartmentPanel({
       {/* 部門頂部說明與二分子分頁（成品庫 vs 產出方法，嚴格分離） */}
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              {isTerminal ? <Award className="h-4 w-4 text-teal-400" /> : <Layers className="h-4 w-4 text-amber-400" />}
-              {isTerminal ? "終端模型部門（單標的獨立實戰）" : "策略原料模型部門（服務跨標的調度策略）"}
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              {isTerminal
-                ? "此部門專注於「單一標的直接實戰」的終端成品與產出方法。晉級基準：EWT / QQQ / SPY / ^SOX 四市（2000~今完整無時差）在訓練集 (<2016) 與測驗集 (2016~今) 年化皆勝過當前冠軍。"
-                : "此部門專注於「供給跨標的策略調度」的原料模型（含專用原料與兼任終端模型）。不套用終端晉級門檻，重點標明來源方法、單標的原始表現與服務的策略需求。"}
-            </p>
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+            {isTerminal ? <Award className="h-4 w-4 text-teal-400" /> : <Layers className="h-4 w-4 text-amber-400" />}
+            {isTerminal ? "終端模型部門" : "策略原料模型部門"}
           </div>
           <div className="inline-flex rounded-xl border border-white/10 bg-slate-950/75 p-1">
             <button
@@ -617,8 +614,7 @@ export function ModelDepartmentPanel({
       </Card>
 
       {/* 子分頁 B：產出方法（終端方法與原料方法完全獨立！） */}
-      {subTab === "method" && (
-        <div className="space-y-3">
+      <KeepAlivePane active={subTab === "method"} className="space-y-3">
           {!isTerminal && (
             <Card className="border-amber-500/25 bg-amber-500/5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -655,12 +651,10 @@ export function ModelDepartmentPanel({
             onInspectBacktest={(p) => onInspectBacktest(p)}
             onAddCompare={onAddCompare}
           />
-        </div>
-      )}
+      </KeepAlivePane>
 
       {/* 子分頁 A：成品庫 / 原料庫 */}
-      {subTab === "library" && (
-        <div className="space-y-4">
+      <KeepAlivePane active={subTab === "library"} className="space-y-4">
           {/* 終端部門專屬：標準四市基準同步驗收列 */}
           {isTerminal && (
             <Card className="border-teal-500/25 bg-teal-500/5">
@@ -1159,8 +1153,7 @@ export function ModelDepartmentPanel({
               })}
             </div>
           )}
-        </div>
-      )}
+      </KeepAlivePane>
     </div>
   );
 }

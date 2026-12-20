@@ -586,9 +586,6 @@ export function StrategyBacktestPage({
                 </span>
               )}
             </CardTitle>
-            <CardDescription>
-              上方日期篩選器可隨時切換訓練集 / 測驗集 / 2008 / 2022 / 全區間；系統會自動向前預載暖機 K 棒。
-            </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

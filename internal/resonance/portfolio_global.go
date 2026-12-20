@@ -139,6 +139,7 @@ func runGlobalInvDnVolPortfolio(
 	nSlots := nLegs * mCnt
 	slotEqMaps := make([]map[string]float64, nSlots)
 	slotWtMaps := make([]map[string]float64, nSlots)
+	slotOpenWtMaps := make([]map[string]float64, nSlots)
 	slotPosMaps := make([]map[string]int, nSlots)
 	slotStartDay := make([]string, nSlots)
 	bhMaps := make([]map[string]float64, nLegs)
@@ -152,6 +153,7 @@ func runGlobalInvDnVolPortfolio(
 				sIdx := m*nLegs + k
 				slotEqMaps[sIdx] = map[string]float64{}
 				slotWtMaps[sIdx] = map[string]float64{}
+				slotOpenWtMaps[sIdx] = map[string]float64{}
 				slotPosMaps[sIdx] = map[string]int{}
 			}
 			continue
@@ -164,6 +166,7 @@ func runGlobalInvDnVolPortfolio(
 			eq := poolBT[k][m].Equity
 			slotEqMaps[sIdx] = make(map[string]float64, len(eq))
 			slotWtMaps[sIdx] = make(map[string]float64, len(eq))
+			slotOpenWtMaps[sIdx] = make(map[string]float64, len(eq))
 			slotPosMaps[sIdx] = make(map[string]int, len(eq))
 			startIdx := 0
 			if cfg.DynamicOnboarding && wBars < len(eq)-20 {
@@ -183,6 +186,7 @@ func runGlobalInvDnVolPortfolio(
 					wPct = 100.0
 				}
 				slotWtMaps[sIdx][d] = math.Min(100.0, wPct)
+				slotOpenWtMaps[sIdx][d] = effectiveOpenWeightPct(pt)
 				slotPosMaps[sIdx][d] = pt.Position
 				if m == 0 {
 					bhMaps[k][d] = pt.BuyHoldEquity
@@ -359,12 +363,15 @@ func runGlobalInvDnVolPortfolio(
 		}
 	}
 
+	var prevSH safeHavenResolved
+	prevUnalloc := 0.0
 	for i, d := range days {
-		shRet := 0.0
-		shActive := ""
+		var curSH safeHavenResolved
 		if useSafeHaven && i > 0 {
-			shRet, shActive = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
+			curSH = resolveSafeHavenDayDetail(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
 		}
+		shRet := curSH.ret
+		shActive := curSH.active
 
 		// Recompute global slot weights strictly causally from history up to i-1
 		fee := 0.0
@@ -499,12 +506,16 @@ func runGlobalInvDnVolPortfolio(
 			copy(dayPriorPos, lastSlotPos)
 		}
 
-		// Compute each slot's day i return (causal prior weight determines idle safe-haven share)
+		// Compute each slot's day i return (strictly causal open-rebalanced safe-haven + switching fee)
 		slotDayRet := make([]float64, nSlots)
 		investedPct := 0.0
 		safeHavenPct := 0.0
 		for s := 0; s < nSlots; s++ {
 			priorWt := lastSlotWt[s]
+			openWt := priorWt
+			if ow, ok := slotOpenWtMaps[s][d]; ok {
+				openWt = ow
+			}
 			sr := 0.0
 			if px, ok := slotEqMaps[s][d]; ok && px > 0 {
 				if !initedSlot[s] {
@@ -515,11 +526,14 @@ func runGlobalInvDnVolPortfolio(
 					prevSlotEq[s] = px
 				}
 			}
-			idle := 1.0 - math.Min(100.0, math.Max(0.0, priorWt))/100.0
+			priorIdle := 1.0 - math.Min(100.0, math.Max(0.0, priorWt))/100.0
+			openIdle := 1.0 - math.Min(100.0, math.Max(0.0, openWt))/100.0
 			totR := sr
-			if useSafeHaven && shActive != "" && idle > 0 {
-				totR += idle * shRet
-				safeHavenPct += curW[s] * idle * 100.0
+			if useSafeHaven && (curSH.active != "" || prevSH.active != "") && (priorIdle > 0 || openIdle > 0) {
+				totR += calcSafeHavenSlotReturn(d, priorIdle, openIdle, prevSH, curSH, shSignals, cashSym, cashSignals, cfg.RebalanceFeeRate)
+				if curSH.active != "" && openIdle > 0 {
+					safeHavenPct += curW[s] * openIdle * 100.0
+				}
 			}
 			slotDayRet[s] = totR
 			if i > 0 && (!cfg.DynamicOnboarding || (slotStartDay[s] != "" && d >= slotStartDay[s])) {
@@ -566,10 +580,24 @@ func runGlobalInvDnVolPortfolio(
 				pr += curW[s] * slotDayRet[s]
 				sumW += curW[s]
 			}
-			if sumW < 1.0-1e-9 && useSafeHaven && shActive != "" {
-				unalloc := 1.0 - sumW
-				pr += unalloc * shRet
-				safeHavenPct += unalloc * 100.0
+			unalloc := 0.0
+			if sumW < 1.0-1e-9 {
+				unalloc = 1.0 - sumW
+			}
+			unallocSHRet := shRet
+			if useSafeHaven && (curSH.active != "" || prevSH.active != "") && (unalloc > 0 || prevUnalloc > 0) {
+				unallocContrib := calcSafeHavenSlotReturn(d, prevUnalloc, unalloc, prevSH, curSH, shSignals, cashSym, cashSignals, cfg.RebalanceFeeRate)
+				pr += unallocContrib
+				if unalloc > 0 {
+					unallocSHRet = unallocContrib / unalloc
+					if curSH.active != "" {
+						safeHavenPct += unalloc * 100.0
+					}
+				}
+			}
+			prevUnalloc = unalloc
+			if useSafeHaven {
+				prevSH = curSH
 			}
 			unscaledRets[i] = pr
 			borrowCost := 0.0
@@ -587,7 +615,7 @@ func runGlobalInvDnVolPortfolio(
 				}
 				unallocDrift := 0.0
 				if sumW < 1.0-1e-9 {
-					unallocDrift = (1.0 - sumW) * math.Max(0.0001, 1.0+shRet)
+					unallocDrift = (1.0 - sumW) * math.Max(0.0001, 1.0+unallocSHRet)
 				}
 				totDrift := sw + unallocDrift
 				if totDrift > 0 {

@@ -219,6 +219,10 @@ func simulateDualEngineV2(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 				}
 			}
 		}
+		openW := 0.0
+		if openTot := cash + longShares*lOpen + shortShares*sOpen; openTot > 0 {
+			openW = math.Min(100.0, (longShares*lOpen+shortShares*sOpen)/openTot*100.0)
+		}
 
 		// 2) Mark-to-market at bar i close
 		longPosVal := longShares * lClose
@@ -270,9 +274,10 @@ func simulateDualEngineV2(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        wPct,
+			OpenWeightPct:    openW,
 		}
 
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 
@@ -394,55 +399,58 @@ func simulateDualEngineV2(bars []Bar, ind indicatorSeries, p Params) (Summary, [
 		} else {
 			targetW = rawW
 		}
+		setCausalNextTarget(&equityCurve[i], targetW)
 
-		if prevTarget <= 0 && targetW > 0 {
-			reason := "雙引擎V2做多進場"
-			if e3Long {
-				reason = "雙引擎V2牛市超賣加碼進場"
-			} else if s1 > 0 && s2 == 0 {
-				reason = "短波段引擎進場(50%)"
-			} else if s2 > 0 && s1 == 0 {
-				reason = "宏觀長趨勢引擎進場(50%)"
+		if i < n-1 {
+			if prevTarget <= 0 && targetW > 0 {
+				reason := "雙引擎V2做多進場"
+				if e3Long {
+					reason = "雙引擎V2牛市超賣加碼進場"
+				} else if s1 > 0 && s2 == 0 {
+					reason = "短波段引擎進場(50%)"
+				} else if s2 > 0 && s1 == 0 {
+					reason = "宏觀長趨勢引擎進場(50%)"
+				}
+				pendingReason = reason
+				signals = append(signals, SignalMarker{
+					Index:   i,
+					TimeMs:  bars[i].TimeMs,
+					Price:   bars[i].Close,
+					Type:    SignalRightEntry,
+					Score:   int(math.Round(targetW * 10)),
+					Reasons: []string{reason},
+				})
+			} else if prevTarget >= 0 && targetW < 0 {
+				pendingReason = "熊市極端過熱短空(RSI2>92 & IBS>0.85)"
+				signals = append(signals, SignalMarker{
+					Index:   i,
+					TimeMs:  bars[i].TimeMs,
+					Price:   bars[i].Close,
+					Type:    SignalLeftSell,
+					Score:   int(math.Round(-targetW * 10)),
+					Reasons: []string{pendingReason},
+				})
+			} else if prevTarget > 0 && targetW == 0 {
+				pendingReason = "雙引擎V2多頭全撤"
+				signals = append(signals, SignalMarker{
+					Index:   i,
+					TimeMs:  bars[i].TimeMs,
+					Price:   bars[i].Close,
+					Type:    SignalLongExit,
+					Score:   0,
+					Reasons: []string{pendingReason},
+				})
+			} else if prevTarget < 0 && targetW == 0 {
+				pendingReason = "熊市短空獲利回補"
+				signals = append(signals, SignalMarker{
+					Index:   i,
+					TimeMs:  bars[i].TimeMs,
+					Price:   bars[i].Close,
+					Type:    SignalShortCover,
+					Score:   0,
+					Reasons: []string{pendingReason},
+				})
 			}
-			pendingReason = reason
-			signals = append(signals, SignalMarker{
-				Index:   i,
-				TimeMs:  bars[i].TimeMs,
-				Price:   bars[i].Close,
-				Type:    SignalRightEntry,
-				Score:   int(math.Round(targetW * 10)),
-				Reasons: []string{reason},
-			})
-		} else if prevTarget >= 0 && targetW < 0 {
-			pendingReason = "熊市極端過熱短空(RSI2>92 & IBS>0.85)"
-			signals = append(signals, SignalMarker{
-				Index:   i,
-				TimeMs:  bars[i].TimeMs,
-				Price:   bars[i].Close,
-				Type:    SignalLeftSell,
-				Score:   int(math.Round(-targetW * 10)),
-				Reasons: []string{pendingReason},
-			})
-		} else if prevTarget > 0 && targetW == 0 {
-			pendingReason = "雙引擎V2多頭全撤"
-			signals = append(signals, SignalMarker{
-				Index:   i,
-				TimeMs:  bars[i].TimeMs,
-				Price:   bars[i].Close,
-				Type:    SignalLongExit,
-				Score:   0,
-				Reasons: []string{pendingReason},
-			})
-		} else if prevTarget < 0 && targetW == 0 {
-			pendingReason = "熊市短空獲利回補"
-			signals = append(signals, SignalMarker{
-				Index:   i,
-				TimeMs:  bars[i].TimeMs,
-				Price:   bars[i].Close,
-				Type:    SignalShortCover,
-				Score:   0,
-				Reasons: []string{pendingReason},
-			})
 		}
 	}
 

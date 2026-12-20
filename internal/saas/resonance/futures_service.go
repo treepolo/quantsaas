@@ -18,11 +18,12 @@ type FuturesBacktestRequest struct {
 	ContractType   string                        `json:"contract_type"` // "TMF" | "MTX" | "TX" | "NYF_0050"
 	ExecMode       string                        `json:"exec_mode"`     // "next_day_open" | "after_hours_open"
 	InitialCapital float64                       `json:"initial_capital"`
-	ModelMode      string                        `json:"model_mode"`    // "single" | "tri_engine"
-	ModelID        uint                          `json:"model_id"`      // when model_mode == "single"
-	MRBoost        float64                       `json:"mr_boost"`      // when model_mode == "tri_engine" (default 0.35)
-	UseMR3         bool                          `json:"use_mr3"`
-	Sizing         resengine.FuturesSizingParams `json:"sizing"`
+	ModelMode      string                          `json:"model_mode"`    // "single" | "tri_engine" | "quad_futures" | "quad_futures_v2" | "tri_regime_v1"
+	ModelID        uint                            `json:"model_id"`      // when model_mode == "single"
+	MRBoost        float64                         `json:"mr_boost"`      // when model_mode == "tri_engine" (default 0.35)
+	UseMR3         bool                            `json:"use_mr3"`
+	TriRegime      *resengine.TriRegimeBlendParams `json:"tri_regime,omitempty"`
+	Sizing         resengine.FuturesSizingParams   `json:"sizing"`
 	StartTimeMs    int64                         `json:"start_time_ms,omitempty"`
 	EndTimeMs      int64                         `json:"end_time_ms,omitempty"`
 }
@@ -60,38 +61,115 @@ func loadTXRollGaps() map[int64]float64 {
 	return out
 }
 
-func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBacktestRequest) (*FuturesBacktestAPIResponse, error) {
-	ct := strings.ToUpper(strings.TrimSpace(req.ContractType))
-	if ct == "" {
-		ct = "TMF"
+func isTXContract(ct string) bool {
+	switch strings.ToUpper(strings.TrimSpace(ct)) {
+	case "TMF", "MTX", "TX":
+		return true
+	default:
+		return false
 	}
+}
+
+func nightSymbolForContract(ct string) string {
+	switch strings.ToUpper(strings.TrimSpace(ct)) {
+	case "TMF", "MTX", "TX":
+		return "TX_NIGHT"
+	case "NYF_0050":
+		return "NYF_NIGHT"
+	case "SRF_0050":
+		return "SRF_NIGHT"
+	default:
+		return ""
+	}
+}
+
+func normalizeFuturesContractType(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "TMF"
+	}
+	if len(trimmed) > 4 && strings.EqualFold(trimmed[:4], "SYM:") {
+		sym := strings.TrimSpace(trimmed[4:])
+		if sym == "" {
+			return "TMF"
+		}
+		return "SYM:" + sym
+	}
+	return strings.ToUpper(trimmed)
+}
+
+func resolveFuturesContract(contractType string, initialCapital float64, execMode string) (resengine.FuturesContractSpec, string, bool, bool, error) {
+	ct := normalizeFuturesContractType(contractType)
+	if execMode == "" {
+		execMode = resengine.FuturesExecNextDayOpen
+	}
+	switch ct {
+	case "TMF":
+		return resengine.SpecMicroTX(initialCapital, execMode), "TX_DAY", true, false, nil
+	case "MTX":
+		spec := resengine.SpecMicroTX(initialCapital, execMode)
+		spec.Symbol = "MTX"
+		spec.Multiplier = 50.0
+		return spec, "TX_DAY", true, false, nil
+	case "TX":
+		spec := resengine.SpecMicroTX(initialCapital, execMode)
+		spec.Symbol = "TX"
+		spec.Multiplier = 200.0
+		return spec, "TX_DAY", true, false, nil
+	case "NYF_0050":
+		spec := resengine.Spec0050Futures(initialCapital)
+		if execMode != "" {
+			spec.ExecMode = execMode
+		}
+		return spec, "0050.TW", false, false, nil
+	case "SRF_0050":
+		spec := resengine.SpecSmall0050Futures(initialCapital)
+		if execMode != "" {
+			spec.ExecMode = execMode
+		}
+		return spec, "0050.TW", false, false, nil
+	case "1OZ_GOLD":
+		return resengine.SpecGold1OZ(initialCapital), "GC=F", false, false, nil
+	case "MGC_GOLD":
+		return resengine.SpecMicroGold(initialCapital), "GC=F", false, false, nil
+	case "GC_GOLD":
+		return resengine.SpecGold100OZ(initialCapital), "GC=F", false, false, nil
+	case "SIL_SILVER":
+		return resengine.SpecMicroSilver(initialCapital), "SI=F", false, false, nil
+	case "MNQ_NDX":
+		return resengine.SpecMicroNQ(initialCapital), "^NDX", false, false, nil
+	case "MES_SPX":
+		return resengine.SpecMicroES(initialCapital), "^GSPC", false, false, nil
+	}
+	if strings.HasPrefix(ct, "SYM:") {
+		sym := strings.TrimSpace(strings.TrimPrefix(ct, "SYM:"))
+		if sym == "" {
+			return resengine.FuturesContractSpec{}, "", false, false, fmt.Errorf("未指定目標代碼: %s", ct)
+		}
+		return resengine.SpecGenericSymbolFutures(sym, 0, initialCapital, ""), sym, false, true, nil
+	}
+	return resengine.FuturesContractSpec{}, "", false, false, fmt.Errorf("不支援的期貨契約類型: %s", ct)
+}
+
+func (s *Service) inferSymbolCurrency(ctx context.Context, dbSymbol string) string {
+	var mkt string
+	_ = s.db.WithContext(ctx).Raw("SELECT market FROM research_instruments WHERE symbol = ? OR id = ? LIMIT 1", dbSymbol, dbSymbol).Scan(&mkt).Error
+	if strings.EqualFold(strings.TrimSpace(mkt), "tw") || strings.HasSuffix(strings.ToUpper(dbSymbol), ".TW") || strings.HasSuffix(strings.ToUpper(dbSymbol), ".TWO") {
+		return "TWD"
+	}
+	return "USD"
+}
+
+func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBacktestRequest) (*FuturesBacktestAPIResponse, error) {
+	ct := normalizeFuturesContractType(req.ContractType)
 	execMode := strings.TrimSpace(req.ExecMode)
 	if execMode == "" {
 		execMode = resengine.FuturesExecNextDayOpen
 	}
 
-	var spec resengine.FuturesContractSpec
-	var dbSymbol string
-	switch ct {
-	case "TMF":
-		spec = resengine.SpecMicroTX(req.InitialCapital, execMode)
-		dbSymbol = "TX_DAY"
-	case "MTX":
-		spec = resengine.SpecMicroTX(req.InitialCapital, execMode)
-		spec.Symbol = "MTX"
-		spec.Multiplier = 50.0
-		dbSymbol = "TX_DAY"
-	case "TX":
-		spec = resengine.SpecMicroTX(req.InitialCapital, execMode)
-		spec.Symbol = "TX"
-		spec.Multiplier = 200.0
-		dbSymbol = "TX_DAY"
-	case "NYF_0050":
-		spec = resengine.Spec0050Futures(req.InitialCapital)
-		spec.ExecMode = resengine.FuturesExecNextDayOpen
-		dbSymbol = "0050.TW"
-	default:
-		return nil, fmt.Errorf("不支援的期貨契約類型: %s", ct)
+	spec, dbSymbol, _, isGeneric, err := resolveFuturesContract(ct, req.InitialCapital, execMode)
+	if err != nil {
+		return nil, err
 	}
 
 	type klineRow struct {
@@ -110,13 +188,18 @@ func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBac
 	if len(rows) < 220 {
 		return nil, fmt.Errorf("%s 日線筆數不足 (%d)", dbSymbol, len(rows))
 	}
+	if isGeneric {
+		cur := s.inferSymbolCurrency(ctx, dbSymbol)
+		spec = resengine.SpecGenericSymbolFutures(dbSymbol, rows[len(rows)-1].Close, req.InitialCapital, cur)
+	}
 
-	// Load separate TX_NIGHT bars when TX after-hours execution is selected
+	// Load separate night-session bars when TAIFEX after-hours execution is selected
 	ahByDay := make(map[string]klineRow)
-	if dbSymbol == "TX_DAY" && spec.ExecMode == resengine.FuturesExecAfterHoursOpen {
+	nightSym := nightSymbolForContract(ct)
+	if nightSym != "" && spec.ExecMode == resengine.FuturesExecAfterHoursOpen {
 		var ahRows []klineRow
 		if err := s.db.WithContext(ctx).
-			Raw("SELECT open_time, open, high, low, close FROM k_lines WHERE symbol = 'TX_NIGHT' AND interval = '1d' ORDER BY open_time ASC").
+			Raw("SELECT open_time, open, high, low, close FROM k_lines WHERE symbol = ? AND interval = '1d' ORDER BY open_time ASC", nightSym).
 			Scan(&ahRows).Error; err == nil {
 			for _, r := range ahRows {
 				d := time.UnixMilli(r.OpenTime).UTC().Format("2006-01-02")
@@ -193,91 +276,96 @@ func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBac
 		return p, nil
 	}
 
+	blendFourModels := func(ids [4]uint, priors []float64, pow float64, label string) ([]float64, int, error) {
+		convs := make([][]float64, 4)
+		rets := make([][]float64, 4)
+		maxW := warmup
+		for k, id := range ids {
+			p, err := loadSavedParams(id)
+			if err != nil {
+				return nil, maxW, fmt.Errorf("載入%s失敗 (需模型 #%d/#%d/#%d/#%d)", label, ids[0], ids[1], ids[2], ids[3])
+			}
+			c, rt, w := resengine.ExtractFuturesConviction(allBars, p)
+			convs[k], rets[k] = c, rt
+			if w > maxW {
+				maxW = w
+			}
+		}
+		base := resengine.BlendFuturesConvictionsCausal(convs, rets, priors, 30, pow, 0.01)
+		var mr []float64
+		if req.UseMR3 {
+			mr = resengine.ExtractRSI2MRConviction(allBars, 3, 20, 65, 100, 10)
+		} else {
+			mr = resengine.ExtractRSI2MRConviction(allBars, 2, 12, 68, 150, 8)
+		}
+		mrb := req.MRBoost
+		if mrb < 0 {
+			mrb = 0
+		}
+		out := make([]float64, len(base))
+		for i := range base {
+			v := base[i] + mrb*mr[i]
+			if v > 1.0 {
+				v = 1.0
+			} else if v < -1.0 {
+				v = -1.0
+			}
+			out[i] = v
+		}
+		return out, maxW, nil
+	}
+
 	var conv []float64
 	switch strings.TrimSpace(req.ModelMode) {
-	case "quad_futures":
-		pF1, err1 := loadSavedParams(23)
-		pF2, err2 := loadSavedParams(24)
-		pF3, err3 := loadSavedParams(25)
-		pF4, err4 := loadSavedParams(26)
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-			return nil, fmt.Errorf("載入四引擎期貨專用模型失敗 (需模型 #23/#24/#25/#26)")
+	case "tri_regime_v1":
+		pA, err := loadSavedParams(34)
+		if err != nil {
+			return nil, fmt.Errorf("載入三盤勢因果合成原料 A (#34) 失敗: %w", err)
 		}
-		c1, r1, w1 := resengine.ExtractFuturesConviction(allBars, pF1)
-		c2, r2, w2 := resengine.ExtractFuturesConviction(allBars, pF2)
-		c3, r3, w3 := resengine.ExtractFuturesConviction(allBars, pF3)
-		c4, r4, w4 := resengine.ExtractFuturesConviction(allBars, pF4)
-		for _, w := range []int{w1, w2, w3, w4} {
+		pB, err := loadSavedParams(35)
+		if err != nil {
+			return nil, fmt.Errorf("載入三盤勢因果合成原料 B (#35) 失敗: %w", err)
+		}
+		pC, err := loadSavedParams(36)
+		if err != nil {
+			return nil, fmt.Errorf("載入三盤勢因果合成原料 C (#36) 失敗: %w", err)
+		}
+		cA, rA, wA := resengine.ExtractFuturesConviction(allBars, pA)
+		cB, rB, wB := resengine.ExtractFuturesConviction(allBars, pB)
+		cC, rC, wC := resengine.ExtractFuturesConviction(allBars, pC)
+		stdBars := resengine.FuturesBarsToStdBars(allBars)
+		bp := resengine.DefaultTriRegimeBlendParams()
+		if req.TriRegime != nil {
+			bp = *req.TriRegime
+		}
+		c, _ := resengine.BlendTriRegimeCausal(stdBars, cA, cB, cC, rA, rB, rC, bp)
+		conv = c
+		for _, w := range []int{wA, wB, wC, bp.TrendMA + 5, 130} {
 			if w > warmup {
 				warmup = w
 			}
 		}
-		base := resengine.BlendFuturesConvictionsCausal(
-			[][]float64{c1, c2, c3, c4},
-			[][]float64{r1, r2, r3, r4},
-			[]float64{1.2, 1.0, 0.8, 0.7},
-			30, 2.5, 0.01,
-		)
-		var mr []float64
-		if req.UseMR3 {
-			mr = resengine.ExtractRSI2MRConviction(allBars, 3, 20, 65, 100, 10)
-		} else {
-			mr = resengine.ExtractRSI2MRConviction(allBars, 2, 12, 68, 150, 8)
+	case "quad_futures_v2":
+		c, w, err := blendFourModels([4]uint{27, 28, 29, 30}, []float64{1.2, 1.2, 1.0, 1.0}, 2.5, "四引擎期貨零洩漏V2模型")
+		if err != nil {
+			return nil, err
 		}
-		mrb := req.MRBoost
-		if mrb < 0 {
-			mrb = 0
+		conv = c
+		warmup = w
+	case "quad_futures":
+		c, w, err := blendFourModels([4]uint{23, 24, 25, 26}, []float64{1.2, 1.0, 0.8, 0.7}, 2.5, "四引擎期貨專用模型")
+		if err != nil {
+			return nil, err
 		}
-		conv = make([]float64, len(base))
-		for i := range base {
-			v := base[i] + mrb*mr[i]
-			if v > 1.0 {
-				v = 1.0
-			}
-			if v < -1.0 {
-				v = -1.0
-			}
-			conv[i] = v
-		}
+		conv = c
+		warmup = w
 	case "tri_engine":
-		pU1, err1 := loadSavedParams(17)
-		pH6, err2 := loadSavedParams(21)
-		pW6, err3 := loadSavedParams(19)
-		pB2, err4 := loadSavedParams(16)
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-			return nil, fmt.Errorf("載入三引擎基礎模型失敗 (需模型 #16/#17/#19/#21)")
+		c, w, err := blendFourModels([4]uint{17, 21, 19, 16}, []float64{3.0, 5.0, 1.0, 1.0}, 3.5, "三引擎基礎模型")
+		if err != nil {
+			return nil, err
 		}
-		cU1, rU1, _ := resengine.ExtractFuturesConviction(allBars, pU1)
-		cH6, rH6, _ := resengine.ExtractFuturesConviction(allBars, pH6)
-		cW6, rW6, _ := resengine.ExtractFuturesConviction(allBars, pW6)
-		cB2, rB2, _ := resengine.ExtractFuturesConviction(allBars, pB2)
-		base := resengine.BlendFuturesConvictionsCausal(
-			[][]float64{cU1, cH6, cW6, cB2},
-			[][]float64{rU1, rH6, rW6, rB2},
-			[]float64{3.0, 5.0, 1.0, 1.0},
-			30, 3.5, 0.01,
-		)
-		var mr []float64
-		if req.UseMR3 {
-			mr = resengine.ExtractRSI2MRConviction(allBars, 3, 20, 65, 100, 10)
-		} else {
-			mr = resengine.ExtractRSI2MRConviction(allBars, 2, 12, 68, 150, 8)
-		}
-		mrb := req.MRBoost
-		if mrb < 0 {
-			mrb = 0
-		}
-		conv = make([]float64, len(base))
-		for i := range base {
-			v := base[i] + mrb*mr[i]
-			if v > 1.0 {
-				v = 1.0
-			}
-			if v < -1.0 {
-				v = -1.0
-			}
-			conv[i] = v
-		}
+		conv = c
+		warmup = w
 	default:
 		mid := req.ModelID
 		if mid == 0 {
@@ -317,7 +405,25 @@ func (s *Service) RunFuturesBacktest(ctx context.Context, _ uint, req FuturesBac
 		sz.MinConviction = 0.05
 	}
 
-	bt, err := resengine.RunFuturesFromConviction(allBars, spec, conv, sz, warmup, true)
+	var usLead []resengine.USLeadSignal
+	if sz.UseUSLead && spec.ExecMode == resengine.FuturesExecNextDayOpen {
+		loadStdUS := func(sym string) []resengine.Bar {
+			var urows []klineRow
+			q := s.db.WithContext(ctx).Raw("SELECT open_time, open, high, low, close FROM k_lines WHERE symbol = ? AND interval = '1d' ORDER BY open_time ASC", sym)
+			_ = q.Scan(&urows).Error
+			out := make([]resengine.Bar, 0, len(urows))
+			for _, ur := range urows {
+				if req.EndTimeMs > 0 && ur.OpenTime > req.EndTimeMs {
+					continue
+				}
+				out = append(out, resengine.Bar{TimeMs: ur.OpenTime, Open: ur.Open, High: ur.High, Low: ur.Low, Close: ur.Close})
+			}
+			return out
+		}
+		usLead = resengine.BuildUSLeadSeries(allBars, loadStdUS("^SOX"), loadStdUS("^NDX"), loadStdUS("^GSPC"))
+	}
+
+	bt, err := resengine.RunFuturesFromConvictionWithLead(allBars, spec, conv, usLead, sz, warmup, true)
 	if err != nil {
 		return nil, err
 	}
@@ -397,15 +503,33 @@ func toFuturesSplitWindow(res *FuturesBacktestAPIResponse) *resengine.FuturesSpl
 }
 
 func (s *Service) ComputeFuturesSplits(ctx context.Context, userID uint, cfg FuturesBacktestRequest) (*FuturesBacktestAPIResponse, *resengine.FuturesSplitSummaries, error) {
+	trainEndMs := time.Date(2004, 12, 31, 23, 59, 59, 0, time.UTC).UnixMilli()
+	return s.ComputeFuturesSplitsAtCutoff(ctx, userID, cfg, trainEndMs)
+}
+
+func (s *Service) ComputeFuturesSplitsAtCutoff(ctx context.Context, userID uint, cfg FuturesBacktestRequest, cutoffMs int64) (*FuturesBacktestAPIResponse, *resengine.FuturesSplitSummaries, error) {
+	if cutoffMs <= 0 {
+		cutoffMs = time.Date(2004, 12, 31, 23, 59, 59, 0, time.UTC).UnixMilli()
+	}
 	primaryRes, err := s.RunFuturesBacktest(ctx, userID, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	isNight := strings.TrimSpace(cfg.ExecMode) == resengine.FuturesExecAfterHoursOpen &&
-		strings.ToUpper(strings.TrimSpace(cfg.ContractType)) != "NYF_0050"
+	nightSym := nightSymbolForContract(cfg.ContractType)
+	isNight := strings.TrimSpace(cfg.ExecMode) == resengine.FuturesExecAfterHoursOpen && nightSym != ""
 	nightStartMs := time.Date(2017, 5, 16, 0, 0, 0, 0, time.UTC).UnixMilli()
-	trainEndMs := time.Date(2004, 12, 31, 23, 59, 59, 0, time.UTC).UnixMilli()
-	testStartMs := time.Date(2005, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	if isNight && nightSym != "TX_NIGHT" {
+		var minOpen int64
+		if err := s.db.WithContext(ctx).
+			Raw("SELECT COALESCE(MIN(open_time), 0) FROM k_lines WHERE symbol = ? AND interval = '1d'", nightSym).
+			Scan(&minOpen).Error; err == nil && minOpen > 0 {
+			nightStartMs = minOpen
+		} else {
+			nightStartMs = time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+		}
+	}
+	trainEndMs := cutoffMs
+	testStartMs := cutoffMs + 1
 
 	splits := &resengine.FuturesSplitSummaries{}
 
@@ -423,7 +547,7 @@ func (s *Service) ComputeFuturesSplits(ctx context.Context, userID uint, cfg Fut
 	trainCfg.StartTimeMs = 0
 	trainCfg.EndTimeMs = trainEndMs
 	if isNight {
-		// 台指期夜盤於 2017/05 上線，2005 以前訓練期一律以同一日盤台指期契約實算
+		// 台指期夜盤於 2017/05 上線，訓練期依同日盤台指期契約實算
 		trainCfg.ExecMode = resengine.FuturesExecNextDayOpen
 	}
 	if trRes, err := s.RunFuturesBacktest(ctx, userID, trainCfg); err == nil {
@@ -433,7 +557,7 @@ func (s *Service) ComputeFuturesSplits(ctx context.Context, userID uint, cfg Fut
 	testCfg := cfg
 	testCfg.StartTimeMs = testStartMs
 	testCfg.EndTimeMs = 0
-	if isNight {
+	if isNight && testStartMs < nightStartMs {
 		testCfg.StartTimeMs = nightStartMs
 	}
 	if teRes, err := s.RunFuturesBacktest(ctx, userID, testCfg); err == nil {

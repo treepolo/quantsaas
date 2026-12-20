@@ -253,10 +253,105 @@ func RunPortfolioBacktest(legBars [][]Bar, cfg PortfolioConfig) (PortfolioBackte
 
 type safeHavenDayState struct {
 	on     bool
-	ret    float64
+	ret    float64 // Close[i]/Close[i-1] - 1
+	retC2O float64 // Open[i]/Close[i-1] - 1 (overnight priorIdle)
+	retO2C float64 // Close[i]/Open[i] - 1 (intraday openIdle)
 	mom    float64
 	sharpe float64
 	hv20   float64
+}
+
+type safeHavenResolved struct {
+	active  string
+	ret     float64
+	retC2O  float64
+	retO2C  float64
+	weights map[string]float64
+}
+
+func effectiveOpenWeightPct(pt EquityPoint) float64 {
+	w := math.Abs(pt.OpenWeightPct)
+	if w == 0 {
+		w = math.Abs(pt.WeightPct)
+		if w == 0 && pt.Position != 0 {
+			w = 100.0
+		}
+	}
+	return math.Min(100.0, w)
+}
+
+func lookupSafeHavenDayState(sym, d string, shSignals map[string]map[string]safeHavenDayState, cashSym string, cashSignals map[string]safeHavenDayState) (safeHavenDayState, bool) {
+	if cashSym != "" && sym == cashSym && cashSignals != nil {
+		st, ok := cashSignals[d]
+		return st, ok
+	}
+	if sm, ok := shSignals[sym]; ok {
+		st, ok2 := sm[d]
+		return st, ok2
+	}
+	return safeHavenDayState{}, false
+}
+
+// calcSafeHavenSlotReturn computes exact open-rebalanced safe-haven return minus turnover fee:
+//   - Held share min(priorW, openW): earns full close-to-close return (ret)
+//   - Exited at open max(0, priorW - openW): earns overnight (retC2O) and pays shFeeRate
+//   - Entered at open max(0, openW - priorW): earns intraday (retO2C) and pays shFeeRate
+func calcSafeHavenSlotReturn(
+	d string,
+	priorIdle, openIdle float64,
+	prevSH, curSH safeHavenResolved,
+	shSignals map[string]map[string]safeHavenDayState,
+	cashSym string,
+	cashSignals map[string]safeHavenDayState,
+	shFeeRate float64,
+) float64 {
+	if priorIdle < 0 {
+		priorIdle = 0
+	} else if priorIdle > 1 {
+		priorIdle = 1
+	}
+	if openIdle < 0 {
+		openIdle = 0
+	} else if openIdle > 1 {
+		openIdle = 1
+	}
+	if shFeeRate <= 0 {
+		shFeeRate = 0.0005
+	}
+	if (priorIdle == 0 || len(prevSH.weights) == 0) && (openIdle == 0 || len(curSH.weights) == 0) {
+		return 0
+	}
+
+	retSum := 0.0
+	turn := 0.0
+	for sym, cw := range curSH.weights {
+		pw := prevSH.weights[sym]
+		oldW := priorIdle * pw
+		newW := openIdle * cw
+		minW := math.Min(oldW, newW)
+		exPrev := oldW - minW
+		exCur := newW - minW
+		st, ok := lookupSafeHavenDayState(sym, d, shSignals, cashSym, cashSignals)
+		if ok {
+			retSum += minW*st.ret + exPrev*st.retC2O + exCur*st.retO2C
+		}
+		turn += exPrev + exCur
+	}
+	for sym, pw := range prevSH.weights {
+		if _, ok := curSH.weights[sym]; ok {
+			continue
+		}
+		oldW := priorIdle * pw
+		if oldW <= 0 {
+			continue
+		}
+		st, ok := lookupSafeHavenDayState(sym, d, shSignals, cashSym, cashSignals)
+		if ok {
+			retSum += oldW * st.retC2O
+		}
+		turn += oldW
+	}
+	return retSum - turn*shFeeRate
 }
 
 func buildSafeHavenDailySignals(safeHavenBars map[string][]Bar, symbols []string, trendMA, momDays int) map[string]map[string]safeHavenDayState {
@@ -311,46 +406,52 @@ func buildSafeHavenDailySignals(safeHavenBars map[string][]Bar, symbols []string
 			}
 			sh := mom / (vM / 100.0)
 			ret := bars[i].Close/bars[p].Close - 1.0
+			retC2O, retO2C := 0.0, ret
+			if bars[i].Open > 0 {
+				retC2O = bars[i].Open/bars[p].Close - 1.0
+				retO2C = bars[i].Close/bars[i].Open - 1.0
+			}
 			d := time.UnixMilli(bars[i].TimeMs).UTC().Format("2006-01-02")
-			m[d] = safeHavenDayState{on: on, ret: ret, mom: mom, sharpe: sh, hv20: v20}
+			m[d] = safeHavenDayState{on: on, ret: ret, retC2O: retC2O, retO2C: retO2C, mom: mom, sharpe: sh, hv20: v20}
 		}
 		out[sym] = m
 	}
 	return out
 }
 
-func resolveSafeHavenDay(
+func resolveSafeHavenDayDetail(
 	d string,
 	idleMode string,
 	symbols []string,
 	cashSym string,
 	shSignals map[string]map[string]safeHavenDayState,
 	cashSignals map[string]safeHavenDayState,
-) (float64, string) {
+) safeHavenResolved {
+	out := safeHavenResolved{}
 	hasCashFloor := cashSym != "" && cashSignals != nil
 	cashMomHurdle := -1e18
-	cashRetDay := 0.0
+	var cashSt safeHavenDayState
+	hasCashDay := false
 	if hasCashFloor {
 		if cst, ok := cashSignals[d]; ok {
 			cashMomHurdle = cst.mom
-			cashRetDay = cst.ret
+			cashSt = cst
+			hasCashDay = true
 		}
 	}
-	shRet := 0.0
-	shActive := ""
 	if idleMode == IdleCashModeSafeHavenTop2InvVol {
 		type cand struct {
 			sym    string
 			sharpe float64
 			invVol float64
-			ret    float64
+			st     safeHavenDayState
 		}
 		cands := make([]cand, 0, len(symbols))
 		for _, sym := range symbols {
 			sym = strings.TrimSpace(sym)
 			if sm, ok := shSignals[sym]; ok {
 				if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
-					cands = append(cands, cand{sym: sym, sharpe: st.sharpe, invVol: 1.0 / st.hv20, ret: st.ret})
+					cands = append(cands, cand{sym: sym, sharpe: st.sharpe, invVol: 1.0 / st.hv20, st: st})
 				}
 			}
 		}
@@ -364,58 +465,101 @@ func resolveSafeHavenDay(
 				invSum += c.invVol
 			}
 			names := make([]string, 0, len(cands))
+			out.weights = make(map[string]float64, len(cands))
 			for _, c := range cands {
-				shRet += (c.invVol / invSum) * c.ret
+				w := c.invVol / invSum
+				out.ret += w * c.st.ret
+				out.retC2O += w * c.st.retC2O
+				out.retO2C += w * c.st.retO2C
+				out.weights[c.sym] = w
 				names = append(names, c.sym)
 			}
-			shActive = strings.Join(names, "+")
+			out.active = strings.Join(names, "+")
 		} else if hasCashFloor {
-			shRet = cashRetDay
-			shActive = cashSym
+			out.active = cashSym
+			out.weights = map[string]float64{cashSym: 1.0}
+			if hasCashDay {
+				out.ret = cashSt.ret
+				out.retC2O = cashSt.retC2O
+				out.retO2C = cashSt.retO2C
+			}
 		}
 	} else if idleMode == IdleCashModeSafeHavenTop1 {
 		bestMom := -1e18
-		found := false
+		bestSym := ""
+		var bestSt safeHavenDayState
 		for _, sym := range symbols {
 			sym = strings.TrimSpace(sym)
 			if sm, ok := shSignals[sym]; ok {
 				if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
-					if !found || st.mom > bestMom {
+					if bestSym == "" || st.mom > bestMom {
 						bestMom = st.mom
-						shRet = st.ret
-						shActive = sym
-						found = true
+						bestSt = st
+						bestSym = sym
 					}
 				}
 			}
 		}
-		if !found && hasCashFloor {
-			shRet = cashRetDay
-			shActive = cashSym
+		if bestSym != "" {
+			out.active = bestSym
+			out.ret = bestSt.ret
+			out.retC2O = bestSt.retC2O
+			out.retO2C = bestSt.retO2C
+			out.weights = map[string]float64{bestSym: 1.0}
+		} else if hasCashFloor {
+			out.active = cashSym
+			out.weights = map[string]float64{cashSym: 1.0}
+			if hasCashDay {
+				out.ret = cashSt.ret
+				out.retC2O = cashSt.retC2O
+				out.retO2C = cashSt.retO2C
+			}
 		}
 	} else if idleMode == IdleCashModeSafeHavenEW {
-		sumR := 0.0
-		cnt := 0
+		var sts []safeHavenDayState
 		names := make([]string, 0, len(symbols))
 		for _, sym := range symbols {
 			sym = strings.TrimSpace(sym)
 			if sm, ok := shSignals[sym]; ok {
 				if st, ok2 := sm[d]; ok2 && st.on && (!hasCashFloor || st.mom > cashMomHurdle) {
-					sumR += st.ret
-					cnt++
+					sts = append(sts, st)
 					names = append(names, sym)
 				}
 			}
 		}
-		if cnt > 0 {
-			shRet = sumR / float64(cnt)
-			shActive = strings.Join(names, "+")
+		if len(sts) > 0 {
+			w := 1.0 / float64(len(sts))
+			out.weights = make(map[string]float64, len(sts))
+			for idx, st := range sts {
+				out.ret += w * st.ret
+				out.retC2O += w * st.retC2O
+				out.retO2C += w * st.retO2C
+				out.weights[names[idx]] = w
+			}
+			out.active = strings.Join(names, "+")
 		} else if hasCashFloor {
-			shRet = cashRetDay
-			shActive = cashSym
+			out.active = cashSym
+			out.weights = map[string]float64{cashSym: 1.0}
+			if hasCashDay {
+				out.ret = cashSt.ret
+				out.retC2O = cashSt.retC2O
+				out.retO2C = cashSt.retO2C
+			}
 		}
 	}
-	return shRet, shActive
+	return out
+}
+
+func resolveSafeHavenDay(
+	d string,
+	idleMode string,
+	symbols []string,
+	cashSym string,
+	shSignals map[string]map[string]safeHavenDayState,
+	cashSignals map[string]safeHavenDayState,
+) (float64, string) {
+	res := resolveSafeHavenDayDetail(d, idleMode, symbols, cashSym, shSignals, cashSignals)
+	return res.ret, res.active
 }
 
 // synthesizeInvDnVolLegBacktest runs each model in cfg.ModelPool on a single asset's bars
@@ -509,12 +653,13 @@ func synthesizeInvDnVolLegBacktest(
 	activeOnly := strings.TrimSpace(cfg.ModelAllocMode) == ModelAllocActiveDnVol
 	prevEffW := make([]float64, mCnt)
 	copy(prevEffW, curW)
+	var prevSH safeHavenResolved
 	for i := 1; i < n; i++ {
 		pt0 := subBTs[0].Equity[i]
 		d := time.UnixMilli(pt0.TimeMs).UTC().Format("2006-01-02")
-		shRet := 0.0
+		var curSH safeHavenResolved
 		if useSafeHaven {
-			shRet, _ = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
+			curSH = resolveSafeHavenDayDetail(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
 		}
 
 		// Rebalance base model weights every rebalEvery days using strictly causal returns up to i-1
@@ -582,6 +727,7 @@ func synthesizeInvDnVolLegBacktest(
 
 		dayRet := 0.0
 		effStockWt := 0.0
+		effOpenWt := 0.0
 		for m := 0; m < mCnt; m++ {
 			prevPt := subBTs[m].Equity[i-1]
 			curPt := subBTs[m].Equity[i]
@@ -593,10 +739,12 @@ func synthesizeInvDnVolLegBacktest(
 			if priorW == 0 && prevPt.Position != 0 {
 				priorW = 100.0
 			}
-			idle := 1.0 - math.Min(100.0, priorW)/100.0
+			openW := effectiveOpenWeightPct(curPt)
+			priorIdle := 1.0 - math.Min(100.0, priorW)/100.0
+			openIdle := 1.0 - math.Min(100.0, openW)/100.0
 			totMRet := sr
-			if useSafeHaven && idle > 0 {
-				totMRet += idle * shRet
+			if useSafeHaven && (curSH.active != "" || prevSH.active != "") {
+				totMRet += calcSafeHavenSlotReturn(d, priorIdle, openIdle, prevSH, curSH, shSignals, cashSym, cashSignals, feeRate)
 			}
 			hist[m] = append(hist[m], totMRet)
 			dayRet += effW[m] * totMRet
@@ -605,6 +753,10 @@ func synthesizeInvDnVolLegBacktest(
 				cw = 100.0
 			}
 			effStockWt += effW[m] * cw
+			effOpenWt += effW[m] * openW
+		}
+		if useSafeHaven {
+			prevSH = curSH
 		}
 
 		eq *= math.Max(0.0001, 1.0+dayRet-turnFee)
@@ -630,6 +782,7 @@ func synthesizeInvDnVolLegBacktest(
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        round2(effStockWt),
+			OpenWeightPct:    effOpenWt,
 		}
 	}
 
@@ -781,11 +934,13 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 	bhMaps := make([]map[string]float64, nLegs)
 	lbhMaps := make([]map[string]float64, nLegs)
 	wtMaps := make([]map[string]float64, nLegs)
+	openWtMaps := make([]map[string]float64, nLegs)
 	for k := 0; k < nLegs; k++ {
 		eqMaps[k] = make(map[string]float64, len(legBT[k].Equity))
 		bhMaps[k] = make(map[string]float64, len(legBT[k].Equity))
 		lbhMaps[k] = make(map[string]float64, len(legBT[k].Equity))
 		wtMaps[k] = make(map[string]float64, len(legBT[k].Equity))
+		openWtMaps[k] = make(map[string]float64, len(legBT[k].Equity))
 		for _, pt := range legBT[k].Equity {
 			if pt.TimeMs < minCommonMs || pt.TimeMs > maxCommonMs {
 				continue
@@ -803,6 +958,7 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 				wPct = 100.0
 			}
 			wtMaps[k][d] = wPct
+			openWtMaps[k][d] = effectiveOpenWeightPct(pt)
 			if prev, ok := dayTime[d]; !ok || pt.TimeMs > prev {
 				dayTime[d] = pt.TimeMs
 			}
@@ -943,16 +1099,15 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 	lbhPeak, lbhMaxDD := 1.0, 0.0
 	rebalCount := 0
 	lastPeriod := ""
-	prevSHActive := ""
-	prevSHPct := 0.0
+	var prevSH safeHavenResolved
 
 	for i, d := range days {
-		// Determine today's causal safe-haven return & active label (strictly from bar i-1 close)
-		shRet := 0.0
-		shActive := ""
+		// Determine today's causal safe-haven resolution (strictly from bar i-1 close)
+		var curSH safeHavenResolved
 		if useSafeHaven && i > 0 {
-			shRet, shActive = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
+			curSH = resolveSafeHavenDayDetail(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
 		}
+		shActive := curSH.active
 
 		// Capture prior day's leg invested weight (causal entering day i)
 		priorWt := make([]float64, nLegs)
@@ -963,6 +1118,13 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 		lbhTotal := 0.0
 		daySafeAllocSum := 0.0
 		for k := 0; k < nLegs; k++ {
+			openWtK := priorWt[k]
+			if ow, ok := openWtMaps[k][d]; ok {
+				openWtK = ow
+			}
+			idlePrevK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
+			idleOpenK := 1.0 - math.Min(100.0, math.Max(0.0, openWtK))/100.0
+
 			if px, ok := eqMaps[k][d]; ok && px > 0 {
 				bhPx := bhMaps[k][d]
 				lbhPx := lbhMaps[k][d]
@@ -976,13 +1138,12 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 					if prevEq[k] > 0 {
 						legFactor = px / prevEq[k]
 					}
-					if useSafeHaven && shActive != "" {
-						idleK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
-						if idleK > 0 {
-							if applyOuterSafeHaven {
-								legFactor += idleK * shRet
-							}
-							daySafeAllocSum += alloc[k] * idleK
+					if useSafeHaven && (curSH.active != "" || prevSH.active != "") {
+						if applyOuterSafeHaven {
+							legFactor += calcSafeHavenSlotReturn(d, idlePrevK, idleOpenK, prevSH, curSH, shSignals, cashSym, cashSignals, cfg.RebalanceFeeRate)
+						}
+						if curSH.active != "" && idleOpenK > 0 {
+							daySafeAllocSum += alloc[k] * idleOpenK
 						}
 					}
 					if legFactor < 0.0001 {
@@ -999,12 +1160,14 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 					prevBH[k] = bhPx
 					prevLBH[k] = lbhPx
 				}
-			} else if applyOuterSafeHaven && shActive != "" && inited[k] {
+			} else if applyOuterSafeHaven && (curSH.active != "" || prevSH.active != "") && inited[k] {
 				// Market holiday on stock leg k, US safe haven still trades
-				idleK := 1.0 - math.Min(100.0, math.Max(0.0, priorWt[k]))/100.0
-				if idleK > 0 {
-					legFactor := math.Max(0.0001, 1.0+idleK*shRet)
-					daySafeAllocSum += alloc[k] * idleK
+				if idlePrevK > 0 || idleOpenK > 0 {
+					shAdd := calcSafeHavenSlotReturn(d, idlePrevK, idleOpenK, prevSH, curSH, shSignals, cashSym, cashSignals, cfg.RebalanceFeeRate)
+					legFactor := math.Max(0.0001, 1.0+shAdd)
+					if curSH.active != "" && idleOpenK > 0 {
+						daySafeAllocSum += alloc[k] * idleOpenK
+					}
 					alloc[k] *= legFactor
 				}
 			}
@@ -1016,28 +1179,13 @@ func RunPortfolioBacktestPre(legBars [][]Bar, safeHavenBars map[string][]Bar, cf
 			lbhTotal += lbhAlloc[k]
 		}
 
-		// Deduct safe-haven switching fee when safe-haven asset or weight changes materially
 		curSHPct := 0.0
 		if useSafeHaven && shActive != "" && total > 0 {
 			curSHPct = math.Min(100.0, math.Max(0.0, (daySafeAllocSum/total)*100.0))
 		}
-		if useSafeHaven && i > 0 && cfg.RebalanceFeeRate > 0 {
-			shTurn := 0.0
-			if shActive != prevSHActive {
-				shTurn = (prevSHPct + curSHPct) / 100.0
-			} else if math.Abs(curSHPct-prevSHPct) >= 5.0 {
-				shTurn = math.Abs(curSHPct-prevSHPct) / 100.0
-			}
-			if shTurn > 0 && total > 0 {
-				feeMult := math.Max(0.0001, 1.0-shTurn*cfg.RebalanceFeeRate)
-				for k := 0; k < nLegs; k++ {
-					alloc[k] *= feeMult
-				}
-				total *= feeMult
-			}
+		if useSafeHaven && i > 0 {
+			prevSH = curSH
 		}
-		prevSHActive = shActive
-		prevSHPct = curSHPct
 
 		if mode != RebalanceNone {
 			pk := periodKey(d)

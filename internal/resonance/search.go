@@ -119,9 +119,10 @@ type MarketTarget struct {
 }
 
 type MarketDataset struct {
-	Label      string
-	Bars       []Bar
-	SplitIndex int
+	InstrumentID string
+	Label        string
+	Bars         []Bar
+	SplitIndex   int
 }
 
 type MarketEvalSummary struct {
@@ -141,10 +142,12 @@ type SearchConfig struct {
 	MaxSamples          int            `json:"max_samples"`            // 10 .. 20000
 	Seed                int64          `json:"seed"`
 	TrainRatio          float64        `json:"train_ratio"`            // 0 (no split) or 0.50 .. 0.90 (default 0.70)
+	TrainCutoffMs       int64          `json:"train_cutoff_ms,omitempty"` // 若 > 0，優先使用絕對截斷時間戳切分訓練與盲測
 	MinTrades           int            `json:"min_trades"`             // minimum trades in train set
 	MaxDrawdownLimitPct float64        `json:"max_drawdown_limit_pct"` // 0 = unlimited; e.g. 30 means |MaxDD| <= 30%
 	Objective           string         `json:"objective"`              // default "calmar"
 	TopK                int            `json:"top_k"`                  // default 50
+	TraceMode           string         `json:"trace_mode,omitempty"`   // "off" | "summary" | "detailed" | "full"
 }
 
 type CandidateResult struct {
@@ -152,6 +155,7 @@ type CandidateResult struct {
 	Params              Params              `json:"params"`
 	Score               float64             `json:"score"`
 	Qualified           bool                `json:"qualified"`
+	RejectReason        string              `json:"reject_reason,omitempty"` // "" | "min_trades" | "max_drawdown" | "both_constraints" | "invalid_params"
 	ConstraintViolation float64             `json:"constraint_violation,omitempty"`
 	Train               Summary             `json:"train"`
 	Test                *Summary            `json:"test,omitempty"`
@@ -281,6 +285,12 @@ func NormalizeSearchConfig(cfg SearchConfig) (SearchConfig, error) {
 	if cfg.TopK > 200 {
 		cfg.TopK = 200
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.TraceMode)) {
+	case "off", "summary", "detailed", "full":
+		cfg.TraceMode = strings.ToLower(strings.TrimSpace(cfg.TraceMode))
+	default:
+		cfg.TraceMode = "summary"
+	}
 	return cfg, nil
 }
 
@@ -322,6 +332,79 @@ func SplitBarIndex(totalBars int, trainRatio float64) int {
 		return 0
 	}
 	return idx
+}
+
+// SplitBarIndexByCutoff 若有絕對截斷時間戳（cutoffMs > 0），優先以此決定訓練集與盲測邊界，
+// 確保多市場嚴格在同一天截斷，避免較短或較長的市場年代錯位。
+func SplitBarIndexByCutoff(bars []Bar, cutoffMs int64, trainRatio float64) int {
+	n := len(bars)
+	if cutoffMs > 0 && n >= 80 {
+		idx := sort.Search(n, func(i int) bool { return bars[i].TimeMs > cutoffMs })
+		if idx >= 40 && n-idx >= 40 {
+			return idx
+		}
+		if idx == n {
+			return 0 // 全數位於訓練截斷前
+		}
+		if idx >= 40 {
+			return idx
+		}
+	}
+	return SplitBarIndex(n, trainRatio)
+}
+
+func classifyRejectReason(ddViolation, tradeViolation float64) string {
+	switch {
+	case ddViolation > 0 && tradeViolation > 0:
+		return "both_constraints"
+	case ddViolation > 0:
+		return "max_drawdown"
+	case tradeViolation > 0:
+		return "min_trades"
+	default:
+		return ""
+	}
+}
+
+// EvaluateCandidateTrainOnly 嚴格只取 bars[:splitIdx]（若 splitIdx==0 則全樣本）進行計算，
+// 物理上不讀取、也不計算 splitIdx 之後任何 K 棒，確保搜尋過程零未來洩漏。
+func EvaluateCandidateTrainOnly(bars []Bar, splitIdx int, rawParams Params, objective string, minTrades int, maxDDLimitPct float64) (CandidateResult, error) {
+	params, err := NormalizeAndValidate(rawParams)
+	if err != nil {
+		return CandidateResult{}, err
+	}
+	trainBars := bars
+	if splitIdx > 0 && splitIdx < len(bars) {
+		trainBars = bars[:splitIdx]
+	}
+	n := len(trainBars)
+	minNeeded := maxInt(params.SlowMA, maxInt(params.MACDSlow+params.MACDSignal, maxInt(params.BOLLPeriod, params.RSIPeriod+1)))
+	if n < minNeeded+2 {
+		return CandidateResult{}, fmt.Errorf("訓練區間 K 線筆數不足（目前 %d 根，此參數至少需要 %d 根）", n, minNeeded+2)
+	}
+
+	ind := computeIndicators(trainBars, params)
+	_, barSignals := detectResonanceSignals(trainBars, ind, params)
+	trainSummary, _, _ := simulateTrades(trainBars, barSignals, ind.atr, params)
+
+	ddAbs := math.Abs(trainSummary.MaxDrawdownPct)
+	ddViolation := 0.0
+	if maxDDLimitPct > 0 && ddAbs > maxDDLimitPct {
+		ddViolation = ddAbs - maxDDLimitPct
+	}
+	tradeViolation := 0.0
+	if minTrades > 0 && trainSummary.TradeCount < minTrades {
+		tradeViolation = float64(minTrades-trainSummary.TradeCount) * 5.0
+	}
+	return CandidateResult{
+		Params:              params,
+		Score:               round4(ScoreSummary(trainSummary, objective)),
+		Qualified:           ddViolation == 0 && tradeViolation == 0,
+		RejectReason:        classifyRejectReason(ddViolation, tradeViolation),
+		ConstraintViolation: round4(ddViolation + tradeViolation),
+		Train:               trainSummary,
+		Full:                trainSummary,
+	}, nil
 }
 
 func EvaluateCandidate(bars []Bar, splitIdx int, rawParams Params, objective string, minTrades int, maxDDLimitPct float64) (CandidateResult, error) {
@@ -366,6 +449,7 @@ func EvaluateCandidate(bars []Bar, splitIdx int, rawParams Params, objective str
 	}
 	cand.ConstraintViolation = round4(ddViolation + tradeViolation)
 	cand.Qualified = ddViolation == 0 && tradeViolation == 0
+	cand.RejectReason = classifyRejectReason(ddViolation, tradeViolation)
 	cand.Score = round4(ScoreSummary(cand.Train, objective))
 	return cand, nil
 }
@@ -921,6 +1005,7 @@ func EvaluateCandidateMultiMarket(
 		Params:              evals[0].Params,
 		Score:               robustScore,
 		Qualified:           allQualified,
+		RejectReason:        aggregateMultiMarketRejectReason(evals),
 		ConstraintViolation: round4(totalViolation),
 		Train:               avgSummary(func(c CandidateResult) Summary { return c.Train }),
 		Full:                avgSummary(func(c CandidateResult) Summary { return c.Full }),
@@ -931,6 +1016,149 @@ func EvaluateCandidateMultiMarket(
 		res.Test = &tAvg
 	}
 	return res, nil
+}
+
+func aggregateMultiMarketRejectReason(evals []CandidateResult) string {
+	hasDD := false
+	hasTrades := false
+	for _, ev := range evals {
+		switch ev.RejectReason {
+		case "both_constraints":
+			hasDD = true
+			hasTrades = true
+		case "max_drawdown":
+			hasDD = true
+		case "min_trades":
+			hasTrades = true
+		}
+	}
+	if hasDD && hasTrades {
+		return "both_constraints"
+	}
+	if hasDD {
+		return "max_drawdown"
+	}
+	if hasTrades {
+		return "min_trades"
+	}
+	return ""
+}
+
+// EvaluateCandidateMultiMarketTrainOnly 在多市場搜尋期間僅物理讀取各市場的訓練區間（bars[:splitIdx]），
+// 完全不觸碰盲測 K 棒，用於搜尋主迴圈。
+func EvaluateCandidateMultiMarketTrainOnly(
+	datasets []MarketDataset,
+	rawParams Params,
+	objective string,
+	minTrades int,
+	maxDDLimitPct float64,
+) (CandidateResult, error) {
+	if len(datasets) == 0 {
+		return CandidateResult{}, fmt.Errorf("未提供任何市場資料集")
+	}
+	if len(datasets) == 1 {
+		return EvaluateCandidateTrainOnly(datasets[0].Bars, datasets[0].SplitIndex, rawParams, objective, minTrades, maxDDLimitPct)
+	}
+
+	evals := make([]CandidateResult, 0, len(datasets))
+	markets := make([]MarketEvalSummary, 0, len(datasets))
+	allQualified := true
+	totalViolation := 0.0
+	sumScore := 0.0
+	minScore := math.Inf(1)
+
+	for _, ds := range datasets {
+		ev, err := EvaluateCandidateTrainOnly(ds.Bars, ds.SplitIndex, rawParams, objective, minTrades, maxDDLimitPct)
+		if err != nil {
+			return CandidateResult{}, err
+		}
+		evals = append(evals, ev)
+		markets = append(markets, MarketEvalSummary{
+			Label:     ds.Label,
+			Score:     ev.Score,
+			Qualified: ev.Qualified,
+			Train:     ev.Train,
+			Full:      ev.Full,
+		})
+		if !ev.Qualified {
+			allQualified = false
+		}
+		totalViolation += ev.ConstraintViolation
+		sumScore += ev.Score
+		if ev.Score < minScore {
+			minScore = ev.Score
+		}
+	}
+
+	n := float64(len(evals))
+	round3 := func(v float64) float64 { return math.Round(v*1000) / 1000 }
+	round4 := func(v float64) float64 { return math.Round(v*10000) / 10000 }
+	avgTrain := func() Summary {
+		var out Summary
+		for _, ev := range evals {
+			s := ev.Train
+			out.TotalReturnPct += s.TotalReturnPct
+			out.AnnualizedReturnPct += s.AnnualizedReturnPct
+			out.BuyHoldReturnPct += s.BuyHoldReturnPct
+			out.ExcessReturnPct += s.ExcessReturnPct
+			out.MaxDrawdownPct += s.MaxDrawdownPct
+			out.CalmarRatio += s.CalmarRatio
+			out.BuyHoldMaxDDPct += s.BuyHoldMaxDDPct
+			out.TradeCount += s.TradeCount
+			out.WinRate += s.WinRate
+			out.ProfitFactor += s.ProfitFactor
+			out.AvgReturnPct += s.AvgReturnPct
+			out.AvgHoldBars += s.AvgHoldBars
+		}
+		out.TotalReturnPct = round2(out.TotalReturnPct / n)
+		out.AnnualizedReturnPct = round2(out.AnnualizedReturnPct / n)
+		out.BuyHoldReturnPct = round2(out.BuyHoldReturnPct / n)
+		out.ExcessReturnPct = round2(out.ExcessReturnPct / n)
+		out.MaxDrawdownPct = round2(out.MaxDrawdownPct / n)
+		out.CalmarRatio = round3(out.CalmarRatio / n)
+		out.BuyHoldMaxDDPct = round2(out.BuyHoldMaxDDPct / n)
+		out.TradeCount = int(math.Round(float64(out.TradeCount) / n))
+		out.WinRate = round2(out.WinRate / n)
+		out.ProfitFactor = round3(out.ProfitFactor / n)
+		out.AvgReturnPct = round2(out.AvgReturnPct / n)
+		out.AvgHoldBars = round2(out.AvgHoldBars / n)
+		return out
+	}()
+
+	meanScore := sumScore / n
+	robustScore := round4(0.55*meanScore + 0.45*minScore)
+
+	return CandidateResult{
+		Params:              evals[0].Params,
+		Score:               robustScore,
+		Qualified:           allQualified,
+		RejectReason:        aggregateMultiMarketRejectReason(evals),
+		ConstraintViolation: round4(totalViolation),
+		Train:               avgTrain,
+		Full:                avgTrain,
+		Markets:             markets,
+	}, nil
+}
+
+// RevealCandidateBlindTest 於搜尋排名完全凍結之後呼叫，補算盲測（Test）與全區間（Full）摘要，
+// 並維持原本訓練評分、Rank 與 Qualified 狀態完全不變（絕不重新排序）。
+func RevealCandidateBlindTest(
+	datasets []MarketDataset,
+	cand CandidateResult,
+	objective string,
+	minTrades int,
+	maxDDLimitPct float64,
+) CandidateResult {
+	fullCand, err := EvaluateCandidateMultiMarket(datasets, cand.Params, objective, minTrades, maxDDLimitPct)
+	if err != nil {
+		return cand
+	}
+	fullCand.Rank = cand.Rank
+	fullCand.Score = cand.Score
+	fullCand.Qualified = cand.Qualified
+	fullCand.RejectReason = cand.RejectReason
+	fullCand.ConstraintViolation = cand.ConstraintViolation
+	return fullCand
 }
 
 // MergeAndRankCandidates merges previous top candidates with newly evaluated candidates,
@@ -1173,8 +1401,12 @@ func enforceSpaceConstraints(p Params, sp SearchSpace) Params {
 		p.LeftMinScore = def.LeftMinScore
 		p.LeftCooldownBars = def.LeftCooldownBars
 	}
-	if p.TradeMode == ModeAdaptiveSwing {
-		// Adaptive swing only uses FastMA/MidMA/SlowMA + IBSThreshold + VolPeriod + CalmVolCapPct + ExitConfirmBars + RegimeFilter + stops.
+	if p.TradeMode == ModeAdaptiveSwing ||
+		p.TradeMode == ModeDualEngine ||
+		p.TradeMode == ModeDualEngineOR ||
+		p.TradeMode == ModeDualEngineFast ||
+		p.TradeMode == ModeDualEngineMaxWave {
+		// Adaptive swing & OR/Fast dual-engine modes only use FastMA/MidMA/SlowMA + IBSThreshold + VolPeriod + CalmVolCapPct + BearReboundRSI2 + ExitConfirmBars + RegimeFilter + stops.
 		// Freeze unrelated oscillator/weight dimensions so search converges cleanly without duplicate candidates.
 		p.AllowShort = false
 		p.WeightMA = 1

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookmarkPlus,
@@ -30,11 +30,22 @@ import {
   type ResonanceSearchSpace,
   type ResonanceSearchTask,
   type ResonanceSlopeFilter,
-  type ResonanceTradeMode
+  type ResonanceTraceMode,
+  type ResonanceTradeMode,
+  type SearchVerifyResult
 } from "../../shared/services/resonance";
 import type { MarketChartSource } from "../../shared/services/marketData";
+import { MultiEngineSearchPanel } from "./MultiEngineSearchPanel";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
+import {
+  CandidateAuditDetails,
+  SearchAllObservationsPlot,
+  SearchAuditBanner,
+  SearchFormulaAndRejectPanel,
+  SearchGridCoveragePanel,
+  SearchTraceConsole
+} from "./SearchTransparencyWidgets";
 
 const inputClass =
   "min-h-9 w-full rounded-lg border border-white/10 bg-slate-950/75 px-3 text-sm text-slate-100 outline-none focus:border-teal-400/60";
@@ -88,8 +99,30 @@ const tradeModeLabels: Record<ResonanceTradeMode, string> = {
   tri_core: "三核多空雙引擎",
   dual_engine_shield: "低回撤盾(實驗)",
   universal_shield: "普適波動熊盾",
-  bear_swing: "熊市波段多空(B2)"
+  bear_swing: "熊市波段多空(B2)",
+  bull_alpha: "多頭高頻超額",
+  bear_sniper: "熊市崩盤狙擊",
+  chop_harvester: "震盪箱型收割"
 };
+
+const VOL_ADAPTIVE_MODES = new Set<ResonanceTradeMode>([
+  "adaptive_swing",
+  "dual_engine",
+  "dual_engine_or",
+  "dual_engine_fast",
+  "dual_engine_max_wave",
+  "dual_engine_v2",
+  "tri_core",
+  "bull_alpha",
+  "bear_sniper",
+  "chop_harvester",
+  "bear_swing",
+  "universal_shield"
+]);
+
+function isVolAdaptiveMode(m: ResonanceTradeMode) {
+  return VOL_ADAPTIVE_MODES.has(m);
+}
 
 const slopeFilterLabels: Record<ResonanceSlopeFilter, string> = {
   none: "不限",
@@ -462,6 +495,9 @@ export function ResonanceSearchPanel({
   baseParams,
   startTimeMs,
   endTimeMs,
+  defaultAssetTarget,
+  defaultCutoffDate,
+  defaultRoles,
   onInspectBacktest,
   onAddCompare
 }: {
@@ -470,7 +506,14 @@ export function ResonanceSearchPanel({
   baseParams: ResonanceParams;
   startTimeMs?: number;
   endTimeMs?: number;
-  onInspectBacktest: (params: ResonanceParams, source?: { instrument_id: string; version_id: number; interval: string }) => void;
+  defaultAssetTarget?: "stock" | "futures";
+  defaultCutoffDate?: string;
+  defaultRoles?: Array<"terminal" | "ingredient">;
+  onInspectBacktest: (
+    params: ResonanceParams,
+    source?: { instrument_id: string; version_id: number; interval: string },
+    multiEngine?: { spec_type?: string; multi_engine_spec?: import("../../shared/services/resonance").MultiEngineSpec }
+  ) => void;
   onAddCompare?: (label: string, params: ResonanceParams) => void;
 }) {
   const queryClient = useQueryClient();
@@ -506,7 +549,14 @@ export function ResonanceSearchPanel({
   const [method, setMethod] = useState<ResonanceSearchMethod>(saved?.method ?? "ga");
   const [maxSamples, setMaxSamples] = useState<number>(saved?.maxSamples ?? 1000);
   const [continueSamples, setContinueSamples] = useState<number>(saved?.continueSamples ?? 1000);
+  const [splitMode, setSplitMode] = useState<"cutoff" | "ratio" | "full">(
+    defaultCutoffDate ? "cutoff" : saved?.splitMode ?? "cutoff"
+  );
+  const [searchArch, setSearchArch] = useState<"multi_engine" | "legacy">("multi_engine");
+  const [cutoffDate, setCutoffDate] = useState<string>(defaultCutoffDate ?? saved?.cutoffDate ?? "2015-12-31");
   const [trainRatio, setTrainRatio] = useState<number>(saved?.trainRatio ?? 0.7);
+  const [seed, setSeed] = useState<number>(saved?.seed ?? 20260401);
+  const [traceMode, setTraceMode] = useState<ResonanceTraceMode>(saved?.traceMode ?? "summary");
   const [minTrades, setMinTrades] = useState<number>(saved?.minTrades ?? 8);
   const [maxDDLimitPct, setMaxDDLimitPct] = useState<number>(saved?.maxDDLimitPct ?? 30);
   const [longLeverage, setLongLeverage] = useState<number>(saved?.longLeverage ?? 1);
@@ -557,7 +607,11 @@ export function ResonanceSearchPanel({
           method,
           maxSamples,
           continueSamples,
+          splitMode,
+          cutoffDate,
           trainRatio,
+          seed,
+          traceMode,
           minTrades,
           maxDDLimitPct,
           longLeverage,
@@ -589,7 +643,11 @@ export function ResonanceSearchPanel({
     method,
     maxSamples,
     continueSamples,
+    splitMode,
+    cutoffDate,
     trainRatio,
+    seed,
+    traceMode,
     minTrades,
     maxDDLimitPct,
     longLeverage,
@@ -623,7 +681,16 @@ export function ResonanceSearchPanel({
 
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [savingCandidateRank, setSavingCandidateRank] = useState<number | null>(null);
+  const [expandedRank, setExpandedRank] = useState<number | null>(null);
+  const [verifyResults, setVerifyResults] = useState<Record<number, SearchVerifyResult>>({});
+  const [verifyingRank, setVerifyingRank] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpandedRank(null);
+    setVerifyResults({});
+    setVerifyingRank(null);
+  }, [selectedTaskId]);
 
   const tasksQuery = useQuery({
     queryKey: ["resonance-search-tasks"],
@@ -702,6 +769,9 @@ export function ResonanceSearchPanel({
           symbol_label: s.instrument.symbol || s.instrument.display_name || s.instrument.id,
           interval: s.interval || "1d"
         }));
+      const parsedCutoffMs =
+        splitMode === "cutoff" && cutoffDate ? Date.parse(`${cutoffDate}T23:59:59Z`) || 0 : 0;
+      const effectiveTrainRatio = splitMode === "ratio" ? trainRatio : 0;
       return resonanceApi.startSearchTask({
         name: taskName.trim() || undefined,
         instrument_id: selectedSource.version_id ? undefined : selectedSource.instrument.id,
@@ -720,8 +790,10 @@ export function ResonanceSearchPanel({
           extra_targets: extraTargets.length > 0 ? extraTargets : undefined,
           method,
           max_samples: maxSamples,
-          seed: Date.now() % 100000000,
-          train_ratio: trainRatio,
+          seed: seed > 0 ? seed : Date.now() % 100000000,
+          train_ratio: effectiveTrainRatio,
+          train_cutoff_ms: parsedCutoffMs > 0 ? parsedCutoffMs : undefined,
+          trace_mode: traceMode,
           min_trades: minTrades,
           max_drawdown_limit_pct: maxDDLimitPct,
           objective,
@@ -784,7 +856,21 @@ export function ResonanceSearchPanel({
   const applyTaskSpecToForm = (task: ResonanceSearchTask) => {
     setObjective(task.objective);
     setMethod(task.method);
-    setTrainRatio(task.train_ratio);
+    if (task.search_spec?.train_cutoff_ms && task.search_spec.train_cutoff_ms > 0) {
+      setSplitMode("cutoff");
+      setCutoffDate(new Date(task.search_spec.train_cutoff_ms).toISOString().slice(0, 10));
+    } else if (task.train_ratio > 0) {
+      setSplitMode("ratio");
+      setTrainRatio(task.train_ratio);
+    } else {
+      setSplitMode("full");
+    }
+    if (task.search_spec?.seed) {
+      setSeed(task.search_spec.seed);
+    }
+    if (task.trace_mode) {
+      setTraceMode(task.trace_mode);
+    }
     setMinTrades(task.min_trades);
     const spec = task.search_spec;
     if (spec) {
@@ -874,6 +960,9 @@ export function ResonanceSearchPanel({
         }`,
         tags: `${cand.params.trade_mode},${cand.params.allow_short ? "多空" : "純多"}`,
         source_task_id: activeTask.id,
+        source_method: activeTask.method,
+        ...(defaultAssetTarget ? { asset_target: defaultAssetTarget } : {}),
+        ...(defaultRoles?.length ? { roles: defaultRoles } : {}),
         instrument_id: activeTask.instrument_id,
         version_id: activeTask.version_id,
         symbol_label: activeTask.symbol_label,
@@ -890,6 +979,30 @@ export function ResonanceSearchPanel({
     },
     onError: () => {
       setSavingCandidateRank(null);
+    }
+  });
+
+  const traceModeMutation = useMutation({
+    mutationFn: ({ id, mode }: { id: number; mode: ResonanceTraceMode }) =>
+      resonanceApi.setSearchTaskTraceMode(id, mode),
+    onSuccess: (_, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["resonance-search-task", vars.id] });
+      queryClient.invalidateQueries({ queryKey: ["resonance-search-tasks"] });
+    }
+  });
+
+  const verifyMutation = useMutation({
+    mutationFn: async ({ id, rank, params }: { id: number; rank: number; params: ResonanceParams }) => {
+      setVerifyingRank(rank);
+      return resonanceApi.verifySearchCandidate(id, { rank, params });
+    },
+    onSuccess: (res, vars) => {
+      setVerifyingRank(null);
+      setVerifyResults((prev) => ({ ...prev, [vars.rank]: res }));
+    },
+    onError: (err) => {
+      setVerifyingRank(null);
+      setNotice(`獨立重算驗證失敗：${(err as Error).message}`);
     }
   });
 
@@ -1039,24 +1152,62 @@ export function ResonanceSearchPanel({
     <div className="space-y-4">
       <Card>
         <CardHeader>
-          <div>
+          <div className="flex flex-wrap items-center gap-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <Search className="h-4 w-4 text-teal-400" />
               自動參數搜尋與模型建立
             </CardTitle>
-            <CardDescription>
-              背景多執行緒掃描共鳴參數空間，支援樣本內/樣本外防過擬合對照，即時回報進度並持久化保存結果。
-            </CardDescription>
+            <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900/80 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setSearchArch("multi_engine")}
+                className={`rounded px-2.5 py-1 transition ${
+                  searchArch === "multi_engine" ? "bg-teal-500/20 text-teal-200 font-medium" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                多引擎新架構（邏輯＋行為＋環境）
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchArch("legacy")}
+                className={`rounded px-2.5 py-1 transition ${
+                  searchArch === "legacy" ? "bg-slate-700/80 text-slate-100 font-medium" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                傳統參數搜尋（相容）
+              </button>
+            </div>
           </div>
-          <Button
-            icon={Play}
-            loading={startMutation.isPending}
-            disabled={!selectedSource}
-            onClick={() => startMutation.mutate()}
-          >
-            啟動參數搜尋
-          </Button>
+          {searchArch === "legacy" && (
+            <Button
+              icon={Play}
+              loading={startMutation.isPending}
+              disabled={!selectedSource}
+              onClick={() => startMutation.mutate()}
+            >
+              啟動參數搜尋
+            </Button>
+          )}
         </CardHeader>
+
+        {searchArch === "multi_engine" ? (
+          selectedSource ? (
+            <MultiEngineSearchPanel
+              instrumentId={selectedSource.instrument.id}
+              versionId={selectedSource.version_id}
+              interval={selectedSource.interval || "1d"}
+              trainCutoffMs={splitMode === "cutoff" && cutoffDate ? new Date(`${cutoffDate}T23:59:59.999Z`).getTime() : 0}
+              objective={objective}
+              minTrades={minTrades}
+              maxDDLimitPct={maxDDLimitPct}
+            />
+          ) : (
+            <div className="mt-3 rounded-lg border border-dashed border-white/10 p-4 text-center text-xs text-slate-400">
+              請先於上方選擇行情標的。
+            </div>
+          )
+        ) : (
+          <>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-7">
           <div className="xl:col-span-2">
@@ -1112,17 +1263,44 @@ export function ResonanceSearchPanel({
             />
           </div>
           <div>
-            <label className={labelClass}>樣本切分 (訓練/盲測)</label>
-            <select
-              className={inputClass}
-              value={String(trainRatio)}
-              onChange={(e) => setTrainRatio(Number(e.target.value))}
-            >
-              <option value="0.7">70% / 30%</option>
-              <option value="0.8">80% / 20%</option>
-              <option value="0.6">60% / 40%</option>
-              <option value="0">全樣本</option>
-            </select>
+            <label className={labelClass}>樣本切分 (物理截斷 / 比例)</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                className={inputClass}
+                value={splitMode === "cutoff" ? "cutoff" : splitMode === "full" ? "0" : String(trainRatio)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "cutoff") {
+                    setSplitMode("cutoff");
+                  } else if (v === "0") {
+                    setSplitMode("full");
+                    setTrainRatio(0);
+                  } else {
+                    setSplitMode("ratio");
+                    setTrainRatio(Number(v));
+                  }
+                }}
+              >
+                <option value="cutoff">依截止日期</option>
+                <option value="0.7">70% / 30%</option>
+                <option value="0.8">80% / 20%</option>
+                <option value="0.6">60% / 40%</option>
+                <option value="0">全樣本</option>
+              </select>
+              {splitMode === "cutoff" ? (
+                <input
+                  type="date"
+                  className={inputClass}
+                  value={cutoffDate}
+                  title="訓練集物理截斷日期（≤ 此日進入搜尋，之後完全封鎖至凍榜後才盲測揭露）"
+                  onChange={(e) => setCutoffDate(e.target.value)}
+                />
+              ) : (
+                <div className="flex items-center rounded-lg border border-white/10 bg-slate-950/50 px-2 text-[11px] text-slate-400">
+                  {splitMode === "full" ? "無盲測" : `前 ${Math.round(trainRatio * 100)}%`}
+                </div>
+              )}
+            </div>
           </div>
           <div>
             <label className={labelClass}>最低筆數 / 回撤上限%</label>
@@ -1146,6 +1324,49 @@ export function ResonanceSearchPanel({
                 title="樣本內最大回撤上限 %（0=不限）"
                 onChange={(e) => setMaxDDLimitPct(Math.max(0, Number(e.target.value) || 0))}
               />
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div>
+            <label className={labelClass}>亂數種子 Seed（固定可重現）</label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                className={inputClass}
+                value={seed}
+                onChange={(e) => setSeed(Math.max(1, Number(e.target.value) || 1))}
+              />
+              <button
+                type="button"
+                className="min-h-9 shrink-0 rounded-lg border border-white/10 bg-slate-900 px-2.5 text-xs text-slate-300 hover:border-teal-400/50"
+                onClick={() => setSeed((Date.now() % 89999999) + 10000000)}
+              >
+                隨機
+              </button>
+            </div>
+          </div>
+          <div>
+            <label className={labelClass}>原始追蹤日誌 Trace Mode</label>
+            <select
+              className={inputClass}
+              value={traceMode}
+              onChange={(e) => setTraceMode(e.target.value as ResonanceTraceMode)}
+            >
+              <option value="off">關閉 (Off)</option>
+              <option value="summary">摘要 (Summary)</option>
+              <option value="detailed">詳細 (Detailed)</option>
+              <option value="full">逐筆全紀錄 (Full)</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <div className="w-full rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-2 text-[11px] text-emerald-200/90">
+              {splitMode === "cutoff"
+                ? `零洩漏物理截斷：訓練引擎僅讀入 <= ${cutoffDate} K 線，盲測盤於搜尋凍榜後才揭露。`
+                : splitMode === "ratio"
+                  ? `比例切分：前 ${Math.round(trainRatio * 100)}% 進搜尋引擎，其餘於凍榜後盲測。`
+                  : "注意：全樣本模式無盲測留存，建議僅供檢查用。"}
             </div>
           </div>
         </div>
@@ -1204,7 +1425,25 @@ export function ResonanceSearchPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
             <span className="text-slate-400">訊號引擎：</span>
-            {(["tri_core", "dual_engine", "adaptive_swing", "combined", "right_only", "left_only"] as ResonanceTradeMode[]).map((m) => (
+            {(
+              [
+                "tri_core",
+                "dual_engine",
+                "dual_engine_v2",
+                "adaptive_swing",
+                "bull_alpha",
+                "bear_sniper",
+                "chop_harvester",
+                "dual_engine_or",
+                "dual_engine_fast",
+                "dual_engine_max_wave",
+                "bear_swing",
+                "universal_shield",
+                "combined",
+                "right_only",
+                "left_only"
+              ] as ResonanceTradeMode[]
+            ).map((m) => (
               <label key={m} className="inline-flex cursor-pointer items-center gap-1">
                 <input
                   type="checkbox"
@@ -1350,7 +1589,7 @@ export function ResonanceSearchPanel({
 
         {showSpace && (
           <div className="mt-3 space-y-3 border-t border-white/10 pt-3">
-            {tradeModes.includes("adaptive_swing") && (
+            {tradeModes.some(isVolAdaptiveMode) && (
               <div>
                 <div className="mb-1.5 text-[11px] font-semibold text-cyan-300">
                   0. 波動自適應短波段參數（IBS 低點買進 + 低波趨勢上限）
@@ -1720,6 +1959,8 @@ export function ResonanceSearchPanel({
             </button>
           </div>
         )}
+          </>
+        )}
       </Card>
 
       {/* 運算任務清單 + 即時進度 */}
@@ -1819,11 +2060,13 @@ export function ResonanceSearchPanel({
                   </div>
                   <div className="mt-1 text-xs text-slate-400">
                     標的：{activeTask.symbol_label} [{activeTask.interval}]（{activeTask.bar_count} 根） ・ 切分：
-                    {activeTask.train_ratio > 0
-                      ? `樣本內 ${Math.round(activeTask.train_ratio * 100)}% / 樣本外 ${Math.round(
-                          (1 - activeTask.train_ratio) * 100
-                        )}%`
-                      : "全樣本"}{" "}
+                    {activeTask.search_spec?.train_cutoff_ms && activeTask.search_spec.train_cutoff_ms > 0
+                      ? `物理截斷 <= ${new Date(activeTask.search_spec.train_cutoff_ms).toISOString().slice(0, 10)}`
+                      : activeTask.train_ratio > 0
+                        ? `樣本內 ${Math.round(activeTask.train_ratio * 100)}% / 樣本外 ${Math.round(
+                            (1 - activeTask.train_ratio) * 100
+                          )}%`
+                        : "全樣本"}{" "}
                     ・ 排序：{objectiveLabels[activeTask.objective] ?? activeTask.objective} ・ 耗時：
                     {(activeTask.elapsed_ms / 1000).toFixed(2)}s
                   </div>
@@ -1942,6 +2185,34 @@ export function ResonanceSearchPanel({
                 </div>
               </div>
 
+              {/* 防黑箱與零洩漏稽核面板 */}
+              {activeTask.audit && (
+                <div className="space-y-3">
+                  <SearchAuditBanner audit={activeTask.audit} accent="teal" />
+                  <SearchFormulaAndRejectPanel audit={activeTask.audit} />
+                </div>
+              )}
+
+              {((activeTask.grid_coverage?.length ?? 0) > 0 || (activeTask.observations?.length ?? 0) > 0) && (
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <SearchGridCoveragePanel axes={activeTask.grid_coverage} />
+                  <SearchAllObservationsPlot
+                    observations={activeTask.observations}
+                    title={`全樣本觀測散點圖 (${activeTask.observations?.length ?? 0} 組含淘汰點)`}
+                  />
+                </div>
+              )}
+
+              {(activeTask.trace_mode || (activeTask.trace?.length ?? 0) > 0) && (
+                <SearchTraceConsole
+                  trace={activeTask.trace}
+                  mode={activeTask.trace_mode ?? "summary"}
+                  onChangeMode={(next) =>
+                    traceModeMutation.mutate({ id: activeTask.id, mode: next })
+                  }
+                />
+              )}
+
               {/* Top-K 排行榜 */}
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -1978,14 +2249,22 @@ export function ResonanceSearchPanel({
                           </tr>
                         );
                       }
-                      return visibleResults.map((c) => (
-                        <tr key={c.rank} className="border-b border-white/5 hover:bg-white/[0.03]">
-                          <td className="py-2 pr-2 font-mono text-slate-300">
-                            {c.rank}
-                            {!c.qualified && (
-                              <span className="ml-1 rounded bg-slate-800 px-1 text-[10px] text-slate-400">未達標</span>
-                            )}
-                          </td>
+                      return visibleResults.map((c) => {
+                        const isExpanded = expandedRank === c.rank;
+                        return (
+                          <Fragment key={c.rank}>
+                            <tr className="border-b border-white/5 hover:bg-white/[0.03]">
+                              <td className="py-2 pr-2 font-mono text-slate-300">
+                                {c.rank}
+                                {!c.qualified && (
+                                  <span
+                                    className="ml-1 rounded bg-slate-800 px-1 text-[10px] text-slate-400"
+                                    title={c.reject_reason || "未達標"}
+                                  >
+                                    未達標
+                                  </span>
+                                )}
+                              </td>
                           <td className="py-2 pr-2 text-slate-200">
                             <div className="font-medium">
                               {tradeModeLabels[c.params.trade_mode]}・{c.params.allow_short ? "多空" : "純多"}
@@ -1996,7 +2275,7 @@ export function ResonanceSearchPanel({
                               )}
                               ・左{c.params.left_min_score}/右{c.params.right_min_score}
                             </div>
-                            {c.params.trade_mode === "adaptive_swing" ? (
+                            {isVolAdaptiveMode(c.params.trade_mode) ? (
                               <div className="font-mono text-[11px] text-cyan-300">
                                 EMA {c.params.fast_ma}/{c.params.mid_ma}/{c.params.slow_ma} ・ IBS&lt;{c.params.ibs_threshold ?? 0.3} ・ HV
                                 {c.params.vol_period ?? 10}&lt;{c.params.calm_vol_cap_pct ?? 20}% ・ 熊反彈RSI2&lt;
@@ -2102,6 +2381,19 @@ export function ResonanceSearchPanel({
                               )}
                               <button
                                 type="button"
+                                className={`inline-flex items-center gap-0.5 rounded-md border px-2 py-1 text-[11px] ${
+                                  isExpanded
+                                    ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                                    : "border-white/15 bg-slate-900/70 text-slate-300 hover:bg-slate-800"
+                                }`}
+                                title="展開完整參數 JSON 並執行獨立零洩漏重算驗證"
+                                onClick={() => setExpandedRank(isExpanded ? null : c.rank)}
+                              >
+                                {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                稽核
+                              </button>
+                              <button
+                                type="button"
                                 disabled={saveModelMutation.isPending && savingCandidateRank === c.rank}
                                 className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-slate-800/80 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
                                 onClick={() => saveModelMutation.mutate(c)}
@@ -2112,7 +2404,27 @@ export function ResonanceSearchPanel({
                             </div>
                           </td>
                         </tr>
-                      ));
+                        {isExpanded && (
+                          <tr className="border-b border-white/10 bg-slate-950/75">
+                            <td colSpan={8} className="p-3">
+                              <CandidateAuditDetails
+                                payload={c}
+                                onVerify={() =>
+                                  verifyMutation.mutate({
+                                    id: activeTask.id,
+                                    rank: c.rank,
+                                    params: c.params
+                                  })
+                                }
+                                verifyLoading={verifyingRank === c.rank && verifyMutation.isPending}
+                                verifyResult={verifyResults[c.rank] ?? null}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                          </Fragment>
+                        );
+                      });
                     })()}
                   </tbody>
                 </table>
@@ -2147,7 +2459,11 @@ export function ResonanceModelLibraryPanel({
   selectedSource: MarketChartSource | null;
   startTimeMs?: number;
   endTimeMs?: number;
-  onInspectBacktest: (params: ResonanceParams, source?: { instrument_id: string; version_id: number; interval: string }) => void;
+  onInspectBacktest: (
+    params: ResonanceParams,
+    source?: { instrument_id: string; version_id: number; interval: string },
+    multiEngine?: { spec_type?: string; multi_engine_spec?: import("../../shared/services/resonance").MultiEngineSpec }
+  ) => void;
 }) {
   const queryClient = useQueryClient();
   const modelsQuery = useQuery({
@@ -2210,33 +2526,40 @@ export function ResonanceModelLibraryPanel({
   }, [models, liveScope, liveMap]);
 
   const handleLoad = (m: ResonanceSavedModel, crossValidate: boolean) => {
+    const multiEngine =
+      m.spec_type === "multi_engine" && m.multi_engine_spec
+        ? { spec_type: m.spec_type, multi_engine_spec: m.multi_engine_spec }
+        : undefined;
     if (crossValidate && selectedSource) {
-      onInspectBacktest(m.params, {
-        instrument_id: selectedSource.version_id ? "" : selectedSource.instrument.id,
-        version_id: selectedSource.version_id ?? 0,
-        interval: selectedSource.interval
-      });
+      onInspectBacktest(
+        m.params,
+        {
+          instrument_id: selectedSource.version_id ? "" : selectedSource.instrument.id,
+          version_id: selectedSource.version_id ?? 0,
+          interval: selectedSource.interval
+        },
+        multiEngine
+      );
       return;
     }
-    onInspectBacktest(m.params, {
-      instrument_id: m.instrument_id,
-      version_id: m.version_id,
-      interval: m.interval
-    });
+    onInspectBacktest(
+      m.params,
+      {
+        instrument_id: m.instrument_id,
+        version_id: m.version_id,
+        interval: m.interval
+      },
+      multiEngine
+    );
   };
 
   return (
     <Card>
       <CardHeader className="flex-wrap gap-3">
-        <div>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Database className="h-4 w-4 text-teal-400" />
-            共鳴模型保存庫 ({models.length})
-          </CardTitle>
-          <CardDescription>
-            各模型預設顯示「保存當下原標的的靜態快照」；請點右側按鈕以「目前標的＋上方日期區間」一次重算全部模型，才能在同一把尺上公平比較。
-          </CardDescription>
-        </div>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Database className="h-4 w-4 text-teal-400" />
+          共鳴模型保存庫 ({models.length})
+        </CardTitle>
         <div className="flex flex-wrap items-center gap-2">
           {selectedSource && models.length > 0 && (
             <Button size="sm" onClick={handleRunAllOnCurrent} disabled={isComparingAll}>
@@ -2416,7 +2739,20 @@ export function ResonanceModelLibraryPanel({
               )}
 
               <div className="mt-2 font-mono text-[11px] text-slate-400">
-                {m.params.trade_mode === "adaptive_swing" ||
+                {m.spec_type === "multi_engine" && m.multi_engine_spec ? (
+                  <>
+                    <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-teal-300">
+                      多引擎 · {m.multi_engine_spec.fusion_mode}
+                    </span>{" "}
+                    ・ {m.multi_engine_spec.direction || "long_only"} ・ {m.multi_engine_spec.long_leverage}x
+                    {m.multi_engine_spec.target_vol_pct ? ` ・ 目標波動${m.multi_engine_spec.target_vol_pct}%` : ""}
+                    {m.multi_engine_spec.stop_loss_pct ? ` ・ SL${m.multi_engine_spec.stop_loss_pct}%` : ""}
+                    {m.multi_engine_spec.trailing_stop_pct ? ` ・ TS${m.multi_engine_spec.trailing_stop_pct}%` : ""}
+                    {m.multi_engine_spec.atr_stop_mult ? ` ・ ATR${m.multi_engine_spec.atr_stop_mult}x` : ""}
+                    {" ・ "}
+                    {(m.multi_engine_spec.engines ?? []).filter((e) => e.enabled).map((e) => e.name).join(" + ")}
+                  </>
+                ) : m.params.trade_mode === "adaptive_swing" ||
                 m.params.trade_mode === "dual_engine" ||
                 m.params.trade_mode === "tri_core" ||
                 m.params.trade_mode === "dual_engine_shield" ||

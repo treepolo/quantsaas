@@ -786,6 +786,10 @@ type DatasetMetadata struct {
 	ImportedStartMs int64  `gorm:"not null;default:0"`
 	ImportedEndMs   int64  `gorm:"not null;default:0"`
 	FullCoverage    bool   `gorm:"not null;default:false"`
+	BarCount        int64  `gorm:"not null;default:0"`
+	FirstOpenMs     int64  `gorm:"not null;default:0"`
+	LastOpenMs      int64  `gorm:"not null;default:0"`
+	BarsUpdatedAtMs int64  `gorm:"not null;default:0"`
 }
 
 func (DatasetMetadata) TableName() string {
@@ -2215,6 +2219,11 @@ type ResonanceSearchTask struct {
 	BestScore           float64    `gorm:"not null;default:0"`
 	SearchSpecJSON      string     `gorm:"type:text;not null"`
 	TopResultsJSON      string     `gorm:"type:text;not null"`
+	TraceMode           string     `gorm:"size:16;not null;default:'summary'"`
+	AuditJSON           string     `gorm:"type:text"`
+	GridCoverageJSON    string     `gorm:"type:text"`
+	ObservationsJSON    string     `gorm:"type:text"`
+	TraceJSON           string     `gorm:"type:text"`
 	ErrorMessage        string     `gorm:"type:text"`
 	StartedAt           *time.Time `gorm:"index"`
 	CompletedAt         *time.Time `gorm:"index"`
@@ -2222,6 +2231,69 @@ type ResonanceSearchTask struct {
 
 func (ResonanceSearchTask) TableName() string {
 	return "resonance_search_tasks"
+}
+
+type ResonanceStrategySearchTask struct {
+	ID               uint `gorm:"primaryKey"`
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	OwnerUserID      uint       `gorm:"not null;index"`
+	Name             string     `gorm:"size:128;not null"`
+	Status           string     `gorm:"size:24;not null;index"` // running | completed | cancelled | failed
+	TraceMode        string     `gorm:"size:16;not null;default:'summary'"`
+	Seed             int64      `gorm:"not null;default:0"`
+	TrainCutoffMs    int64      `gorm:"not null;default:0"`
+	Done             int        `gorm:"not null;default:0"`
+	Total            int        `gorm:"not null;default:0"`
+	QualifiedCount   int        `gorm:"not null;default:0"`
+	BestScore        float64    `gorm:"not null;default:0"`
+	Phase            string     `gorm:"size:256"`
+	SpecJSON         string     `gorm:"type:text;not null"`
+	AuditJSON        string     `gorm:"type:text"`
+	GridCoverageJSON string     `gorm:"type:text"`
+	ObservationsJSON string     `gorm:"type:text"`
+	TraceJSON        string     `gorm:"type:text"`
+	ResultsJSON      string     `gorm:"type:text"`
+	ErrorMessage     string     `gorm:"type:text"`
+	StartedAt        *time.Time `gorm:"index"`
+	CompletedAt      *time.Time `gorm:"index"`
+}
+
+func (ResonanceStrategySearchTask) TableName() string {
+	return "resonance_strategy_search_tasks"
+}
+
+type ResonanceFuturesSearchTask struct {
+	ID               uint `gorm:"primaryKey"`
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	OwnerUserID      uint       `gorm:"not null;index"`
+	Name             string     `gorm:"size:128;not null"`
+	ContractType     string     `gorm:"size:32;not null;default:'TMF'"`
+	ExecMode         string     `gorm:"size:32;not null;default:'next_day_open'"`
+	ModelMode        string     `gorm:"size:32;not null;default:'single'"`
+	Status           string     `gorm:"size:24;not null;index"` // running | completed | cancelled | failed
+	TraceMode        string     `gorm:"size:16;not null;default:'summary'"`
+	Seed             int64      `gorm:"not null;default:0"`
+	TrainCutoffMs    int64      `gorm:"not null;default:0"`
+	Done             int        `gorm:"not null;default:0"`
+	Total            int        `gorm:"not null;default:0"`
+	QualifiedCount   int        `gorm:"not null;default:0"`
+	BestScore        float64    `gorm:"not null;default:0"`
+	Phase            string     `gorm:"size:256"`
+	SpecJSON         string     `gorm:"type:text;not null"`
+	AuditJSON        string     `gorm:"type:text"`
+	GridCoverageJSON string     `gorm:"type:text"`
+	ObservationsJSON string     `gorm:"type:text"`
+	TraceJSON        string     `gorm:"type:text"`
+	ResultsJSON      string     `gorm:"type:text"`
+	ErrorMessage     string     `gorm:"type:text"`
+	StartedAt        *time.Time `gorm:"index"`
+	CompletedAt      *time.Time `gorm:"index"`
+}
+
+func (ResonanceFuturesSearchTask) TableName() string {
+	return "resonance_futures_search_tasks"
 }
 
 type ResonanceSavedModel struct {
@@ -2241,7 +2313,9 @@ type ResonanceSavedModel struct {
 	VersionID      uint    `gorm:"not null;default:0"`
 	SymbolLabel    string  `gorm:"size:128;not null"`
 	Interval       string  `gorm:"size:16;not null"`
-	ParamsJSON     string  `gorm:"type:text;not null"`
+	ParamsJSON          string  `gorm:"type:text;not null"`
+	SpecType            string  `gorm:"size:24;not null;default:'legacy'"`
+	MultiEngineSpecJSON string  `gorm:"type:text"`
 	SummaryJSON    string  `gorm:"type:text;not null"`
 	MarketsJSON    string  `gorm:"type:text"`
 	CalmarRatio    float64 `gorm:"not null;default:0"`
@@ -2303,6 +2377,84 @@ type ResonanceFuturesStrategy struct {
 
 func (ResonanceFuturesStrategy) TableName() string {
 	return "resonance_futures_strategies"
+}
+
+type ResearchAblationRun struct {
+	ID                  uint `gorm:"primaryKey"`
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	OwnerUserID         uint    `gorm:"not null;uniqueIndex:idx_ablation_owner_spec"`
+	SpecHash            string  `gorm:"size:64;not null;uniqueIndex:idx_ablation_owner_spec"`
+	Label               string  `gorm:"size:160;not null"`
+	Symbol              string  `gorm:"size:64;not null;index"`
+	Interval            string  `gorm:"size:16;not null"`
+	StartTimeMs         int64   `gorm:"not null;default:0"`
+	EndTimeMs           int64   `gorm:"not null;default:0"`
+	DataFingerprint     string  `gorm:"size:64;not null"`
+	BarCount            int     `gorm:"not null;default:0"`
+	FirstBarTimeMs      int64   `gorm:"not null;default:0"`
+	LastBarTimeMs       int64   `gorm:"not null;default:0"`
+	SpecJSON            string  `gorm:"type:text;not null"`
+	SummaryJSON         string  `gorm:"type:text;not null"`
+	ResultJSON          string  `gorm:"type:text;not null"`
+	AblationJSON        string  `gorm:"type:text"`
+	AnnualizedReturnPct float64 `gorm:"not null;default:0"`
+	MaxDrawdownPct      float64 `gorm:"not null;default:0"`
+	CalmarRatio         float64 `gorm:"not null;default:0"`
+	TradeCount          int     `gorm:"not null;default:0"`
+}
+
+func (ResearchAblationRun) TableName() string {
+	return "research_ablation_runs"
+}
+
+type ResearchDynamicRun struct {
+	ID              uint `gorm:"primaryKey"`
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	OwnerUserID     uint   `gorm:"not null;uniqueIndex:idx_dyn_owner_spec"`
+	SpecHash        string `gorm:"size:64;not null;uniqueIndex:idx_dyn_owner_spec"`
+	EngineID        string `gorm:"size:64;not null;index"`
+	EngineName      string `gorm:"size:160;not null"`
+	Symbol          string `gorm:"size:64;not null;index"`
+	Interval        string `gorm:"size:16;not null"`
+	StateMode       string `gorm:"size:32;not null"` // "sma200_pos" | "sma200_slope" | "vol_regime"
+	WindowYears     int    `gorm:"not null;default:3"`
+	DataFingerprint string `gorm:"size:64;not null"`
+	BarCount        int    `gorm:"not null;default:0"`
+	LastBarTimeMs   int64  `gorm:"not null;default:0"`
+	ResultJSON      string `gorm:"type:text;not null"`
+}
+
+func (ResearchDynamicRun) TableName() string {
+	return "research_dynamic_runs"
+}
+
+type ResearchWatchlistGroup struct {
+	ID          uint `gorm:"primaryKey"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	OwnerUserID uint   `gorm:"not null;index"`
+	Name        string `gorm:"size:120;not null"`
+	IsDefault   bool   `gorm:"not null;default:false"`
+	SortOrder   int    `gorm:"not null;default:0"`
+}
+
+func (ResearchWatchlistGroup) TableName() string {
+	return "research_watchlist_groups"
+}
+
+type ResearchWatchlistItem struct {
+	ID           uint `gorm:"primaryKey"`
+	CreatedAt    time.Time
+	GroupID      uint   `gorm:"not null;index;uniqueIndex:idx_watch_group_inst"`
+	OwnerUserID  uint   `gorm:"not null;index"`
+	InstrumentID string `gorm:"size:64;not null;uniqueIndex:idx_watch_group_inst"`
+	SortOrder    int    `gorm:"not null;default:0"`
+}
+
+func (ResearchWatchlistItem) TableName() string {
+	return "research_watchlist_items"
 }
 
 type EventStateSnapshot struct {

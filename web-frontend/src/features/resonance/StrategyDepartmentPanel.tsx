@@ -7,6 +7,7 @@ import {
   type ResonanceRebalanceMode
 } from "../../shared/services/resonance";
 import type { MarketChartSource } from "../../shared/services/marketData";
+import { KeepAlivePane } from "../../shared/lib/keepAlive";
 import { Button } from "../../shared/ui/Button";
 import { Card, CardDescription, CardHeader, CardTitle } from "../../shared/ui/Card";
 import {
@@ -122,14 +123,9 @@ export function StrategyDepartmentPanel({
     <div className="space-y-4">
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <Compass className="h-4 w-4 text-sky-400" />
-              跨標的策略部門（統一基準：EWT ＋ QQQ ＋ SPY ＋ ^SOX）
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              策略成品卡與模型卡採用完全相同的三段績效表（全區間／訓練集 &lt;2016／測驗集 2016~今），數值一律由伺服端正式引擎實算並直接對應模型庫規格。
-            </p>
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+            <Compass className="h-4 w-4 text-sky-400" />
+            跨標的策略部門
           </div>
           <div className="inline-flex rounded-xl border border-white/10 bg-slate-950/75 p-1">
             <button
@@ -172,14 +168,14 @@ export function StrategyDepartmentPanel({
         </div>
       </Card>
 
-      {subTab === "search" && (
+      <KeepAlivePane active={subTab === "search"}>
         <StrategySearchPanel
           availableSources={availableSources}
           onLoadStrategyToBacktest={onLoadStrategyToBacktest}
         />
-      )}
+      </KeepAlivePane>
 
-      {subTab === "method" && (
+      <KeepAlivePane active={subTab === "method"}>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {DISPATCH_METHODS.map((dm) => (
             <Card key={dm.mode} className="border border-white/10">
@@ -207,9 +203,9 @@ export function StrategyDepartmentPanel({
             </Card>
           ))}
         </div>
-      )}
+      </KeepAlivePane>
 
-      {subTab === "library" && (
+      <KeepAlivePane active={subTab === "library"} className="space-y-4">
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -472,7 +468,7 @@ export function StrategyDepartmentPanel({
             </div>
           )}
         </div>
-      )}
+      </KeepAlivePane>
     </div>
   );
 }

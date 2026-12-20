@@ -187,6 +187,10 @@ func simulateSwing2Way(bars []Bar, ind indicatorSeries, p Params) (Summary, []Eq
 				})
 			}
 		}
+		openW := 0.0
+		if openTot := cash + longShares*longBars[i].Open + shortShares*shortBars[i].Open; openTot > 0 && i >= warmup {
+			openW = math.Min(100.0, (longShares*longBars[i].Open+shortShares*shortBars[i].Open)/openTot*100.0)
+		}
 
 		mtm := math.Max(0.0001, cash+longShares*longBars[i].Close+shortShares*shortBars[i].Close)
 		if i < warmup {
@@ -225,9 +229,10 @@ func simulateSwing2Way(bars []Bar, ind indicatorSeries, p Params) (Summary, []Eq
 			Position:         curSide,
 			DrawdownPct:      round2(dd),
 			WeightPct:        round2(effWt),
+			OpenWeightPct:    openW,
 		}
 
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 
@@ -282,6 +287,7 @@ func simulateSwing2Way(bars []Bar, ind indicatorSeries, p Params) (Summary, []Eq
 		}
 		targetW = nextW
 		pendingReason = reason
+		setCausalNextTarget(&equityCurve[i], targetW)
 	}
 
 	if curSide != 0 && n > 0 {

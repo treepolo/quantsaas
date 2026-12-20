@@ -64,3 +64,49 @@ func (h *ResonanceHandler) RefreshPortfolioStrategies(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"updated": n, "count": strconv.Itoa(n)})
 }
+
+func (h *ResonanceHandler) ListStrategySearchTasks(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.service.ListStrategySearchTasks(c.Request.Context(), currentUserID(c), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) DeleteStrategySearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "共鳴服務未初始化"})
+		return
+	}
+	if err := h.service.DeleteStrategySearchTask(c.Request.Context(), currentUserID(c), c.Param("id")); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}
+
+func (h *ResonanceHandler) VerifyStrategySearchCandidate(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "共鳴服務未初始化"})
+		return
+	}
+	var req struct {
+		Rank int `json:"rank"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.VerifyStrategySearchCandidate(c.Request.Context(), currentUserID(c), c.Param("id"), req.Rank)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}

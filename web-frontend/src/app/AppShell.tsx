@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { NavLink, useLocation, useNavigate, useOutlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, LogOut, Menu, X } from "lucide-react";
 import { AppBackground } from "./AppBackground";
@@ -8,6 +8,7 @@ import { useI18n } from "../i18n/useI18n";
 import { hasFeature } from "../shared/config/features";
 import { brandIcon as BrandIcon, navGroups, navItems, type NavGroup } from "../shared/config/navigation";
 import { cn } from "../shared/lib/cn";
+import { ScrollMemoryContext } from "../shared/lib/keepAlive";
 import { systemApi } from "../shared/services/system";
 import { Button } from "../shared/ui/Button";
 import { defaultSystemStatus, useSystemStatusStore } from "../stores/systemStatusStore";
@@ -166,7 +167,46 @@ function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
 export function AppShell() {
   const setStatus = useSystemStatusStore((state) => state.setStatus);
   const location = useLocation();
+  const outlet = useOutlet();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const visitedRef = useRef<Array<{ path: string; element: ReactElement }>>([]);
+  if (outlet && !visitedRef.current.some((entry) => entry.path === location.pathname)) {
+    visitedRef.current.push({ path: location.pathname, element: outlet });
+  }
+
+  const [subKeys, setSubKeys] = useState<Record<string, string>>({});
+  const setRouteSubKey = useCallback((routePath: string, subKey: string) => {
+    setSubKeys((prev) => (prev[routePath] === subKey ? prev : { ...prev, [routePath]: subKey }));
+  }, []);
+  const scrollCtxValue = useMemo(() => ({ setRouteSubKey }), [setRouteSubKey]);
+
+  const compositeScrollKey = `${location.pathname}::${subKeys[location.pathname] ?? ""}`;
+  const mainRef = useRef<HTMLElement | null>(null);
+  const scrollPosRef = useRef<Record<string, number>>({});
+  const activeScrollKeyRef = useRef<string>(compositeScrollKey);
+  const latestScrollKeyRef = useRef<string>(compositeScrollKey);
+  latestScrollKeyRef.current = compositeScrollKey;
+
+  const handleMainScroll = useCallback(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    if (activeScrollKeyRef.current === latestScrollKeyRef.current) {
+      scrollPosRef.current[activeScrollKeyRef.current] = el.scrollTop;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = mainRef.current;
+    if (el) {
+      el.scrollTop = scrollPosRef.current[compositeScrollKey] ?? 0;
+    }
+    activeScrollKeyRef.current = compositeScrollKey;
+    const raf = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [compositeScrollKey]);
 
   const { data } = useQuery({
     queryKey: ["system-status"],
@@ -184,12 +224,27 @@ export function AppShell() {
       <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
       <div className="flex h-screen min-h-0 flex-col lg:pl-64">
         <Topbar onOpenMobile={() => setMobileOpen(true)} />
-        <main className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6">
-          <div className="mx-auto max-w-[1800px]">
-            <PageErrorBoundary resetKey={location.pathname}>
-              <Outlet />
-            </PageErrorBoundary>
-          </div>
+        <main
+          ref={mainRef}
+          onScroll={handleMainScroll}
+          className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6"
+        >
+          <ScrollMemoryContext.Provider value={scrollCtxValue}>
+            <div className="mx-auto max-w-[1800px]">
+              {visitedRef.current.map((entry) => {
+                const isActive = entry.path === location.pathname;
+                return (
+                  <div
+                    key={entry.path}
+                    className={isActive ? "block" : "hidden"}
+                    aria-hidden={!isActive}
+                  >
+                    <PageErrorBoundary resetKey={entry.path}>{entry.element}</PageErrorBoundary>
+                  </div>
+                );
+              })}
+            </div>
+          </ScrollMemoryContext.Provider>
         </main>
       </div>
     </div>

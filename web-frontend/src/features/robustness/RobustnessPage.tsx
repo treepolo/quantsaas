@@ -229,16 +229,13 @@ export function RobustnessPage() {
   return (
     <section className="space-y-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-100"><Grid3X3 className="h-6 w-6 text-teal-300" />參數穩健區域</h1>
-          <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-400">以實際回測格點檢查參數附近是否仍然合格。預測與提案點只作提示，不會進入正式區域、邊界或中心判定。</p>
-        </div>
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-100"><Grid3X3 className="h-6 w-6 text-teal-300" />參數穩健區域</h1>
         {!pageVisible && <span className="flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-xs text-amber-300"><Pause className="h-3 w-3" />背景頁面已停止輪詢</span>}
       </header>
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,.75fr)]">
         <Card>
-          <CardHeader><div><CardTitle>建立研究</CardTitle><CardDescription>先預覽固定計算清單，再由你明確啟動；切換圖表與疊圖不會重跑回測。</CardDescription></div></CardHeader>
+          <CardHeader><CardTitle>建立研究</CardTitle></CardHeader>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <ParameterPicker label="來源參數" genomes={genomes} value={genomeId} onChange={setGenomeId}/>
             <Field label="研究模式">
@@ -275,7 +272,7 @@ export function RobustnessPage() {
         </Card>
 
         <Card>
-          <CardHeader><div><CardTitle>既有研究</CardTitle><CardDescription>研究設定與分析快照不可變；補算會形成新的評估點集合與分析版本。</CardDescription></div></CardHeader>
+          <CardHeader><CardTitle>既有研究</CardTitle></CardHeader>
           <div className="max-h-[590px] space-y-2 overflow-auto pr-1">
             {(studiesQuery.data ?? []).map((item) => (
               <button key={item.id} className={`w-full rounded-xl border p-3 text-left transition ${selectedStudyId === item.id ? "border-teal-400/35 bg-teal-400/[0.08]" : "border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.05]"}`} onClick={() => { setSelectedStudyId(item.id); setTaskId(item.compute_task_id ?? 0); }}>

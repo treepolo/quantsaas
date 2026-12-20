@@ -44,11 +44,12 @@ func runMultiSleevePortfolio(
 	}
 
 	type sleeveSeries struct {
-		label    string
-		targetW  float64
-		eqMap    map[string]float64
-		invMap   map[string]float64
-		longMap  map[string]float64
+		label      string
+		targetW    float64
+		eqMap      map[string]float64
+		invMap     map[string]float64
+		openInvMap map[string]float64
+		longMap    map[string]float64
 		shortMap map[string]float64
 		shMap    map[string]float64
 		startDay string
@@ -86,9 +87,10 @@ func runMultiSleevePortfolio(
 		ss := sleeveSeries{
 			label:    sp.Label,
 			targetW:  math.Max(0, sp.WeightPct),
-			eqMap:    make(map[string]float64, 4096),
-			invMap:   make(map[string]float64, 4096),
-			longMap:  make(map[string]float64, 4096),
+			eqMap:      make(map[string]float64, 4096),
+			invMap:     make(map[string]float64, 4096),
+			openInvMap: make(map[string]float64, 4096),
+			longMap:    make(map[string]float64, 4096),
 			shortMap: make(map[string]float64, 4096),
 			shMap:    make(map[string]float64, 4096),
 			bhMap:    make(map[string]float64, 4096),
@@ -216,6 +218,7 @@ func runMultiSleevePortfolio(
 					wPct = 100.0
 				}
 				ss.invMap[d] = math.Min(100.0, wPct)
+				ss.openInvMap[d] = effectiveOpenWeightPct(pt)
 				if pt.Position < 0 {
 					ss.shortMap[d] = math.Min(100.0, wPct)
 				} else if pt.Position > 0 {
@@ -406,12 +409,14 @@ func runMultiSleevePortfolio(
 		lbhBase = 1.0
 	}
 
+	var prevSH safeHavenResolved
 	for i, d := range days {
-		shRet := 0.0
-		shActive := ""
+		var curSH safeHavenResolved
 		if useSafeHaven && i > 0 {
-			shRet, shActive = resolveSafeHavenDay(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
+			curSH = resolveSafeHavenDayDetail(d, idleMode, cfg.SafeHavenSymbols, cashSym, shSignals, cashSignals)
 		}
+		shRet := curSH.ret
+		shActive := curSH.active
 
 		// Detect newly onboarded sleeve (strictly causal: enters at close of its first live bar, earns return from next bar)
 		newOnboard := false
@@ -433,12 +438,19 @@ func runMultiSleevePortfolio(
 					onboardedLabels = append(onboardedLabels, sleeves[s].label)
 				} else if prevEq[s] > 0 {
 					r := px/prevEq[s] - 1.0
-					// For SingleLeg sleeves, idle cash earns safe-haven return if configured
-					if cfg.Sleeves[s].SingleLeg != nil && useSafeHaven && shActive != "" {
-						idle := 1.0 - math.Min(100.0, math.Max(0.0, lastInv[s]))/100.0
-						if idle > 0 {
-							r += idle * shRet
-							shPct += curW[s] * idle * 100.0
+					// For SingleLeg sleeves, idle cash earns open-rebalanced safe-haven return minus switching fee
+					if cfg.Sleeves[s].SingleLeg != nil && useSafeHaven && (curSH.active != "" || prevSH.active != "") {
+						priorIdle := 1.0 - math.Min(100.0, math.Max(0.0, lastInv[s]))/100.0
+						openInv := lastInv[s]
+						if ov, ok2 := sleeves[s].openInvMap[d]; ok2 {
+							openInv = ov
+						}
+						openIdle := 1.0 - math.Min(100.0, math.Max(0.0, openInv))/100.0
+						if priorIdle > 0 || openIdle > 0 {
+							r += calcSafeHavenSlotReturn(d, priorIdle, openIdle, prevSH, curSH, shSignals, cashSym, cashSignals, cfg.RebalanceFeeRate)
+							if curSH.active != "" && openIdle > 0 {
+								shPct += curW[s] * openIdle * 100.0
+							}
 						}
 					} else {
 						shPct += curW[s] * sleeves[s].shMap[d]
@@ -449,6 +461,9 @@ func runMultiSleevePortfolio(
 				lastInv[s] = sleeves[s].invMap[d]
 			}
 			invPct += curW[s] * lastInv[s]
+		}
+		if useSafeHaven && i > 0 {
+			prevSH = curSH
 		}
 
 		fee := 0.0

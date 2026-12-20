@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Award,
@@ -9,12 +9,19 @@ import {
   Play,
   Radar,
   RefreshCw,
+  Search,
   ShieldAlert,
   Trash2
 } from "lucide-react";
 import { FuturesBacktestPage } from "./FuturesBacktestPage";
+import { FuturesSearchPanel } from "./FuturesSearchPanel";
 import { ModelSpecChips } from "./PerformanceSplit";
+import { ResonanceSearchPanel } from "./ResonanceSearchAndModels";
+import { KeepAlivePane, useRouteTabScroll } from "../../shared/lib/keepAlive";
+import { marketDataApi, type MarketChartSource } from "../../shared/services/marketData";
 import {
+  defaultResonanceParams,
+  isTAIFEXContract,
   resonanceApi,
   type ResonanceFuturesBacktestRequest,
   type ResonanceFuturesStrategy,
@@ -34,10 +41,53 @@ function fmtPct(v: number, signed = true) {
 export function FuturesHubPage() {
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState<FuturesTab>("terminal");
+  const [terminalSubTab, setTerminalSubTab] = useState<"library" | "search">("library");
+  const [ingredientSubTab, setIngredientSubTab] = useState<"library" | "search">("library");
+  const [strategySubTab, setStrategySubTab] = useState<"library" | "search">("library");
+  useRouteTabScroll(
+    "/futures-leverage",
+    `${activeTab}:${
+      activeTab === "terminal"
+        ? terminalSubTab
+        : activeTab === "ingredient"
+          ? ingredientSubTab
+          : activeTab === "strategy"
+            ? strategySubTab
+            : ""
+    }`
+  );
+  const [selectedSourceKey, setSelectedSourceKey] = useState<string>("");
+  const [modelSearchNotice, setModelSearchNotice] = useState<string | null>(null);
   const [modelTargetFilter, setModelTargetFilter] = useState<TargetFilter>("futures");
   const [strategyTargetFilter, setStrategyTargetFilter] = useState<TargetFilter>("futures");
   const [pendingConfig, setPendingConfig] = useState<Partial<ResonanceFuturesBacktestRequest> | null>(null);
   const [pendingStrategyId, setPendingStrategyId] = useState<number | null>(null);
+
+  const chartSourcesQuery = useQuery({
+    queryKey: ["market-chart-sources"],
+    queryFn: () => marketDataApi.chartSources()
+  });
+
+  const dailySources = useMemo(
+    () => (chartSourcesQuery.data?.items ?? []).filter((s) => (s.interval || "1d") === "1d"),
+    [chartSourcesQuery.data?.items]
+  );
+
+  const sourceKeyOf = (s: MarketChartSource) => `${s.instrument.id}|${s.version_id || 0}`;
+
+  useEffect(() => {
+    if (dailySources.length === 0 || selectedSourceKey) return;
+    const preferred =
+      dailySources.find((s) => /TX_DAY/i.test(s.instrument.symbol) || /TX_DAY/i.test(s.instrument.id)) ??
+      dailySources.find((s) => /\^TWII/i.test(s.instrument.symbol)) ??
+      dailySources[0];
+    if (preferred) setSelectedSourceKey(sourceKeyOf(preferred));
+  }, [dailySources.length]);
+
+  const selectedSource: MarketChartSource | null = useMemo(
+    () => dailySources.find((s) => sourceKeyOf(s) === selectedSourceKey) ?? dailySources[0] ?? null,
+    [dailySources, selectedSourceKey]
+  );
 
   const modelsQuery = useQuery({
     queryKey: ["resonance-models"],
@@ -62,29 +112,28 @@ export function FuturesHubPage() {
   const allModels = modelsQuery.data?.items ?? [];
   const allFuturesStrategies = futuresStrategiesQuery.data?.items ?? [];
 
-  const visibleModels = useMemo(() => {
-    const roleKey = activeTab === "ingredient" ? "ingredient" : "terminal";
-    return allModels.filter((m) => {
-      const roles = m.roles && m.roles.length > 0 ? m.roles : ["terminal"];
-      if (!roles.includes(roleKey)) return false;
-      const t = m.asset_target || "stock";
-      if (modelTargetFilter === "all") return true;
-      return t === modelTargetFilter;
-    });
-  }, [allModels, activeTab, modelTargetFilter]);
-
-  const roleCounts = useMemo(() => {
-    const roleKey = activeTab === "ingredient" ? "ingredient" : "terminal";
-    let f = 0;
-    let s = 0;
-    for (const m of allModels) {
-      const roles = m.roles && m.roles.length > 0 ? m.roles : ["terminal"];
-      if (!roles.includes(roleKey)) continue;
-      if ((m.asset_target || "stock") === "futures") f++;
-      else s++;
-    }
-    return { futures: f, stock: s, all: f + s };
-  }, [allModels, activeTab]);
+  const modelsByRole = useMemo(() => {
+    const build = (roleKey: "terminal" | "ingredient") => {
+      let futures = 0;
+      let stock = 0;
+      const visible: ResonanceSavedModel[] = [];
+      for (const m of allModels) {
+        const roles = m.roles && m.roles.length > 0 ? m.roles : ["terminal"];
+        if (!roles.includes(roleKey)) continue;
+        const t = m.asset_target || "stock";
+        if (t === "futures") futures++;
+        else stock++;
+        if (modelTargetFilter === "all" || t === modelTargetFilter) {
+          visible.push(m);
+        }
+      }
+      return { visible, counts: { futures, stock, all: futures + stock } };
+    };
+    return {
+      terminal: build("terminal"),
+      ingredient: build("ingredient")
+    };
+  }, [allModels, modelTargetFilter]);
 
   const visibleStrategies = useMemo(() => {
     return allFuturesStrategies.filter((st) => {
@@ -133,9 +182,6 @@ export function FuturesHubPage() {
             <Flame className="h-5 w-5 text-amber-400" />
             多指標共鳴波段（期貨）
           </h1>
-          <p className="text-xs text-slate-400">
-            採用相同多指標共鳴波段架構，針對台指期／0050 股期以日線（1d）、真實離散整數口數、日／夜盤分離與 Option B 盤中零追繳口徑進行研究與回測。
-          </p>
         </div>
       </div>
 
@@ -213,188 +259,295 @@ export function FuturesHubPage() {
       </div>
 
       {/* 1. 終端模型 / 2. 策略原料模型 */}
-      {(activeTab === "terminal" || activeTab === "ingredient") && (
-        <div className="space-y-4">
-          <Card>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                  {activeTab === "terminal" ? (
-                    <Award className="h-4 w-4 text-amber-400" />
-                  ) : (
-                    <Layers className="h-4 w-4 text-amber-400" />
-                  )}
-                  {activeTab === "terminal"
-                    ? "期貨終端模型庫（單模型直接驅動浮動槓桿期貨）"
-                    : "期貨策略原料模型庫（供多引擎期貨正交融合使用）"}
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  預設顯示以「期貨」為目標演化產生的模型，亦可透過下方篩選器跨界檢視並測試股票／ETF 目標模型。
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="text-slate-400">來源目標篩選：</span>
-                {(
-                  [
-                    { key: "futures", label: `期貨目標 (${roleCounts.futures})` },
-                    { key: "stock", label: `股票／ETF 目標 (${roleCounts.stock})` },
-                    { key: "all", label: `全部含跨界 (${roleCounts.all})` }
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => setModelTargetFilter(opt.key)}
-                    className={`rounded-md px-2.5 py-1 transition ${
-                      modelTargetFilter === opt.key
-                        ? opt.key === "futures"
-                          ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50 font-medium"
-                          : "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50 font-medium"
-                        : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </Card>
-
-          {visibleModels.length === 0 ? (
+      {(["terminal", "ingredient"] as const).map((roleKey) => {
+        const subTab = roleKey === "terminal" ? terminalSubTab : ingredientSubTab;
+        const setSubTab = roleKey === "terminal" ? setTerminalSubTab : setIngredientSubTab;
+        const { visible: roleModels, counts } = modelsByRole[roleKey];
+        return (
+          <KeepAlivePane key={roleKey} active={activeTab === roleKey} className="space-y-4">
             <Card>
-              <div className="py-10 text-center text-sm text-slate-400">目前篩選條件下尚無模型。</div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                    {roleKey === "terminal" ? (
+                      <Award className="h-4 w-4 text-amber-400" />
+                    ) : (
+                      <Layers className="h-4 w-4 text-amber-400" />
+                    )}
+                    {roleKey === "terminal"
+                      ? "期貨終端模型庫"
+                      : "期貨策略原料模型庫"}
+                  </div>
+                  <div className="mt-2 inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSubTab("library")}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                        subTab === "library"
+                          ? "bg-amber-500/20 text-amber-200"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      模型庫 ({roleModels.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubTab("search")}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                        subTab === "search"
+                          ? "bg-amber-500/20 text-amber-200"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                      參數搜尋（期貨 &lt;2005 截斷）
+                    </button>
+                  </div>
+                </div>
+                {subTab === "library" ? (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-slate-400">來源目標篩選：</span>
+                    {(
+                      [
+                        { key: "futures", label: `期貨目標 (${counts.futures})` },
+                        { key: "stock", label: `股票／ETF 目標 (${counts.stock})` },
+                        { key: "all", label: `全部含跨界 (${counts.all})` }
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setModelTargetFilter(opt.key)}
+                        className={`rounded-md px-2.5 py-1 transition ${
+                          modelTargetFilter === opt.key
+                            ? opt.key === "futures"
+                              ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50 font-medium"
+                              : "bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50 font-medium"
+                            : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-slate-400">主搜尋標的：</span>
+                    <select
+                      className="h-8 rounded-lg border border-white/10 bg-slate-950/80 px-2.5 text-xs text-slate-100 outline-none focus:border-amber-400/60"
+                      value={selectedSource ? sourceKeyOf(selectedSource) : ""}
+                      onChange={(e) => setSelectedSourceKey(e.target.value)}
+                    >
+                      {dailySources.map((s) => (
+                        <option key={sourceKeyOf(s)} value={sourceKeyOf(s)}>
+                          {s.instrument.display_name || s.instrument.symbol} [{s.interval || "1d"}]
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </Card>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              {visibleModels.map((m) => {
-                const isFuturesTarget = (m.asset_target || "stock") === "futures";
-                return (
-                  <Card
-                    key={m.id}
-                    className={`border ${isFuturesTarget ? "border-amber-400/35 bg-amber-500/[0.03]" : "border-white/10"}`}
-                  >
-                    <CardHeader className="mb-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                          #{m.id}
-                        </span>
-                        <CardTitle className="text-sm">{m.name}</CardTitle>
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                            isFuturesTarget
-                              ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
-                              : "border-sky-400/35 bg-sky-500/10 text-sky-200"
-                          }`}
-                        >
-                          {isFuturesTarget ? "期貨目標" : "股票目標"}
-                        </span>
-                      </div>
-                      <Button size="sm" icon={Play} onClick={() => sendModelToBacktest(m)}>
-                        送入期貨模型回測
-                      </Button>
-                    </CardHeader>
-                    <div className="space-y-2 text-xs text-slate-300">
-                      {m.notes && <p className="text-slate-400">{m.notes}</p>}
-                      <div className="grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2.5 font-mono">
-                        <div>
-                          <div className="text-[10px] text-slate-500">參考年化 / 總報</div>
-                          <div className="text-teal-300 font-semibold">{fmtPct(m.total_return_pct)}</div>
+
+            <KeepAlivePane active={subTab === "search"} className="space-y-3">
+              {modelSearchNotice && (
+                <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  <span>{modelSearchNotice}</span>
+                  <button type="button" className="text-amber-300 hover:underline" onClick={() => setModelSearchNotice(null)}>
+                    關閉
+                  </button>
+                </div>
+              )}
+              <ResonanceSearchPanel
+                selectedSource={selectedSource}
+                availableSources={dailySources}
+                baseParams={defaultResonanceParams}
+                defaultAssetTarget="futures"
+                defaultCutoffDate="2004-12-31"
+                defaultRoles={[roleKey]}
+                onInspectBacktest={() =>
+                  setModelSearchNotice("請點右側「存入庫」將模型保存為期貨模型，即可於模型庫中「送入期貨模型回測」或至「3. 模型回測」選用。")
+                }
+              />
+            </KeepAlivePane>
+
+            <KeepAlivePane active={subTab === "library"}>
+              {roleModels.length === 0 ? (
+                <Card>
+                  <div className="py-10 text-center text-sm text-slate-400">目前篩選條件下尚無模型。</div>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                  {roleModels.map((m) => {
+                    const isFuturesTarget = (m.asset_target || "stock") === "futures";
+                    return (
+                      <Card
+                        key={m.id}
+                        className={`border ${isFuturesTarget ? "border-amber-400/35 bg-amber-500/[0.03]" : "border-white/10"}`}
+                      >
+                        <CardHeader className="mb-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                              #{m.id}
+                            </span>
+                            <CardTitle className="text-sm">{m.name}</CardTitle>
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                isFuturesTarget
+                                  ? "border-amber-400/40 bg-amber-500/15 text-amber-200"
+                                  : "border-sky-400/35 bg-sky-500/10 text-sky-200"
+                              }`}
+                            >
+                              {isFuturesTarget ? "期貨目標" : "股票目標"}
+                            </span>
+                          </div>
+                          <Button size="sm" icon={Play} onClick={() => sendModelToBacktest(m)}>
+                            送入期貨模型回測
+                          </Button>
+                        </CardHeader>
+                        <div className="space-y-2 text-xs text-slate-300">
+                          {m.notes && <p className="text-slate-400">{m.notes}</p>}
+                          <div className="grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-slate-950/60 p-2.5 font-mono">
+                            <div>
+                              <div className="text-[10px] text-slate-500">參考年化 / 總報</div>
+                              <div className="text-teal-300 font-semibold">{fmtPct(m.total_return_pct)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">參考回撤</div>
+                              <div className="text-rose-400 font-semibold">{fmtPct(m.max_drawdown_pct)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">Calmar</div>
+                              <div className="text-amber-300 font-semibold">{m.calmar_ratio.toFixed(2)}</div>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
+                            <span>均線 {m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma}</span>
+                            <span>模式 {m.params.trade_mode}</span>
+                            <span>{m.params.allow_short ? "多空雙向" : "純做多"}</span>
+                            <span>出場 {m.params.long_exit_rule}</span>
+                            {m.params.atr_stop_mult > 0 && <span>ATR 停損 {m.params.atr_stop_mult}x</span>}
+                          </div>
                         </div>
-                        <div>
-                          <div className="text-[10px] text-slate-500">參考回撤</div>
-                          <div className="text-rose-400 font-semibold">{fmtPct(m.max_drawdown_pct)}</div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-slate-500">Calmar</div>
-                          <div className="text-amber-300 font-semibold">{m.calmar_ratio.toFixed(2)}</div>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
-                        <span>均線 {m.params.fast_ma}/{m.params.mid_ma}/{m.params.slow_ma}</span>
-                        <span>模式 {m.params.trade_mode}</span>
-                        <span>{m.params.allow_short ? "多空雙向" : "純做多"}</span>
-                        <span>出場 {m.params.long_exit_rule}</span>
-                        {m.params.atr_stop_mult > 0 && <span>ATR 停損 {m.params.atr_stop_mult}x</span>}
-                      </div>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
+            </KeepAlivePane>
+          </KeepAlivePane>
+        );
+      })}
 
       {/* 3. 期貨模型回測 */}
-      {activeTab === "model_backtest" && (
+      <KeepAlivePane active={activeTab === "model_backtest"}>
         <FuturesBacktestPage
           savedModels={allModels}
           savedStrategies={allFuturesStrategies}
+          availableSources={dailySources}
           mode="model"
           pendingConfig={pendingConfig}
           onClearPendingConfig={() => setPendingConfig(null)}
         />
-      )}
+      </KeepAlivePane>
 
       {/* 4. 期貨策略庫 */}
-      {activeTab === "strategy" && (
+      <KeepAlivePane active={activeTab === "strategy"} className="space-y-4">
         <div className="space-y-4">
           <Card>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
                   <Compass className="h-4 w-4 text-sky-400" />
-                  期貨策略庫（已驗證之多引擎／浮動槓桿期貨成品）
+                  期貨策略庫
                 </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  所有期貨策略績效皆由伺服端以真實離散整數口數、期交所稅費滑價、換月價差與 Option B 盤中維持率實算保存。
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-slate-400">來源目標篩選：</span>
-                {(
-                  [
-                    { key: "futures", label: `期貨策略 (${allFuturesStrategies.filter((s) => (s.asset_target || "futures") === "futures").length})` },
-                    { key: "all", label: `全部 (${allFuturesStrategies.length})` }
-                  ] as const
-                ).map((opt) => (
+                <div className="mt-2 inline-flex rounded-lg border border-white/10 bg-slate-950/70 p-0.5 text-xs">
                   <button
-                    key={opt.key}
                     type="button"
-                    onClick={() => setStrategyTargetFilter(opt.key)}
-                    className={`rounded-md px-2.5 py-1 transition ${
-                      strategyTargetFilter === opt.key
-                        ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50 font-medium"
-                        : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                    onClick={() => setStrategySubTab("library")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                      strategySubTab === "library"
+                        ? "bg-sky-500/20 text-sky-200"
+                        : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    {opt.label}
+                    <Compass className="h-3.5 w-3.5" />
+                    策略成品庫 ({visibleStrategies.length})
                   </button>
-                ))}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={refreshAllMut.isPending}
-                  onClick={() => refreshAllMut.mutate()}
-                >
-                  <RefreshCw className={`mr-1 h-3.5 w-3.5 ${refreshAllMut.isPending ? "animate-spin" : ""}`} />
-                  {refreshAllMut.isPending ? "引擎重算中..." : "引擎重算全部三段績效"}
-                </Button>
-                <Button size="sm" variant="secondary" onClick={() => futuresStrategiesQuery.refetch()}>
-                  <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                  重新整理
-                </Button>
+                  <button
+                    type="button"
+                    onClick={() => setStrategySubTab("search")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition ${
+                      strategySubTab === "search"
+                        ? "bg-amber-500/20 text-amber-200"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    期貨策略搜尋（Option B ＋ 物理截斷）
+                  </button>
+                </div>
               </div>
+              {strategySubTab === "library" && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-slate-400">來源目標篩選：</span>
+                  {(
+                    [
+                      { key: "futures", label: `期貨策略 (${allFuturesStrategies.filter((s) => (s.asset_target || "futures") === "futures").length})` },
+                      { key: "all", label: `全部 (${allFuturesStrategies.length})` }
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setStrategyTargetFilter(opt.key)}
+                      className={`rounded-md px-2.5 py-1 transition ${
+                        strategyTargetFilter === opt.key
+                          ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/50 font-medium"
+                          : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={refreshAllMut.isPending}
+                    onClick={() => refreshAllMut.mutate()}
+                  >
+                    <RefreshCw className={`mr-1 h-3.5 w-3.5 ${refreshAllMut.isPending ? "animate-spin" : ""}`} />
+                    {refreshAllMut.isPending ? "引擎重算中..." : "引擎重算全部三段績效"}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => futuresStrategiesQuery.refetch()}>
+                    <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                    重新整理
+                  </Button>
+                </div>
+              )}
             </div>
           </Card>
 
-          {visibleStrategies.length === 0 ? (
-            <Card>
-              <div className="py-10 text-center text-sm text-slate-400">
-                尚無保存的期貨策略，請至「5. 策略回測」執行並點選「存入期貨策略庫」。
-              </div>
-            </Card>
-          ) : (
+          <KeepAlivePane active={strategySubTab === "search"}>
+            <FuturesSearchPanel
+              savedModels={allModels}
+              availableSources={dailySources}
+              onLoadConfigToBacktest={(cfg) => {
+                setPendingStrategyId(null);
+                setPendingConfig(cfg);
+                setActiveTab("strategy_backtest");
+              }}
+            />
+          </KeepAlivePane>
+          <KeepAlivePane active={strategySubTab === "library"}>
+            {visibleStrategies.length === 0 ? (
+              <Card>
+                <div className="py-10 text-center text-sm text-slate-400">
+                  尚無保存的期貨策略，請至「5. 策略回測」執行並點選「存入期貨策略庫」。
+                </div>
+              </Card>
+            ) : (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               {visibleStrategies.map((st) => {
                 const passB = st.margin_call_days === 0 && st.min_maint_ratio >= 1.0;
@@ -402,14 +555,27 @@ export function FuturesHubPage() {
                 const sz = cfg?.sizing;
                 const mm = st.model_mode || cfg?.model_mode || "quad_futures";
                 const subSpecs =
-                  mm === "quad_futures"
+                  mm === "tri_regime_v1"
                     ? [
-                        { id: 23, prior: 1.2 },
-                        { id: 24, prior: 1.0 },
-                        { id: 25, prior: 0.8 },
-                        { id: 26, prior: 0.7 }
+                        { id: 34, prior: 1.0 },
+                        { id: 35, prior: 1.0 },
+                        { id: 36, prior: 1.0 }
                       ]
-                    : mm === "tri_engine"
+                    : mm === "quad_futures_v2"
+                    ? [
+                        { id: 27, prior: 1.2 },
+                        { id: 28, prior: 1.2 },
+                        { id: 29, prior: 1.0 },
+                        { id: 30, prior: 1.0 }
+                      ]
+                    : mm === "quad_futures"
+                      ? [
+                          { id: 23, prior: 1.2 },
+                          { id: 24, prior: 1.0 },
+                          { id: 25, prior: 0.8 },
+                          { id: 26, prior: 0.7 }
+                        ]
+                      : mm === "tri_engine"
                       ? [
                           { id: 17, prior: 3.0 },
                           { id: 21, prior: 5.0 },
@@ -420,7 +586,7 @@ export function FuturesHubPage() {
 
                 const splits = st.summary?.splits;
                 const isNight =
-                  (st.exec_mode || cfg?.exec_mode) === "after_hours_open" && st.contract_type !== "NYF_0050";
+                  (st.exec_mode || cfg?.exec_mode) === "after_hours_open" && isTAIFEXContract(st.contract_type);
                 const splitRows = [
                   splits?.full
                     ? { key: "full", label: "全區間", hint: `${splits.full.start_date} ~ ${splits.full.end_date}`, data: splits.full }
@@ -493,8 +659,19 @@ export function FuturesHubPage() {
                           本金={Math.round((cfg?.initial_capital ?? 1000000) / 10000)}萬
                         </span>
                         <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
-                          合成={mm} (lb=30d, {mm === "quad_futures" ? "p=2.5" : mm === "tri_engine" ? "p=3.5" : "單核"}
-                          {(cfg?.mr_boost ?? 0) > 0 ? `, +${cfg?.use_mr3 ? "MR3" : "MR2"}×${cfg?.mr_boost}` : ""})
+                          {mm === "tri_regime_v1" ? (
+                            <>合成=三盤勢因果合成 (A多頭+B熊市+C震盪)</>
+                          ) : (
+                            <>
+                              合成={mm} (lb=30d,{" "}
+                              {mm === "quad_futures" || mm === "quad_futures_v2"
+                                ? "p=2.5"
+                                : mm === "tri_engine"
+                                  ? "p=3.5"
+                                  : "單核"}
+                              {(cfg?.mr_boost ?? 0) > 0 ? `, +${cfg?.use_mr3 ? "MR3" : "MR2"}×${cfg?.mr_boost}` : ""})
+                            </>
+                          )}
                         </span>
                         {sz && (
                           <>
@@ -510,6 +687,26 @@ export function FuturesHubPage() {
                             <span className="rounded bg-slate-800 px-1.5 py-0.5">
                               下行煞車={sz.dn_vol_brake_pct}%({sz.dn_vol_brake_lb}d)
                             </span>
+                            {(sz.dd_gov_floor_pct ?? 0) > 0 && (
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-rose-200">
+                                回撤煞車={sz.dd_gov_floor_pct}%
+                              </span>
+                            )}
+                            {(sz.intraday_trail_atr_mult ?? 0) > 0 && (
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-orange-200">
+                                盤中停損={sz.intraday_trail_atr_mult}ATR
+                              </span>
+                            )}
+                            {sz.use_us_lead && (
+                              <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
+                                美股清晨領先(砍{sz.us_crash_cut_pct ?? 2}%/追+{Math.round((sz.us_lead_boost ?? 0) * 100)}%)
+                              </span>
+                            )}
+                            {(sz.max_contracts ?? 0) > 0 && (
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-amber-200">
+                                口數上限={sz.max_contracts}口
+                              </span>
+                            )}
                           </>
                         )}
                       </div>
@@ -623,15 +820,17 @@ export function FuturesHubPage() {
                 );
               })}
             </div>
-          )}
+            )}
+          </KeepAlivePane>
         </div>
-      )}
+      </KeepAlivePane>
 
       {/* 5. 期貨策略回測 */}
-      {activeTab === "strategy_backtest" && (
+      <KeepAlivePane active={activeTab === "strategy_backtest"}>
         <FuturesBacktestPage
           savedModels={allModels}
           savedStrategies={allFuturesStrategies}
+          availableSources={dailySources}
           mode="strategy"
           pendingConfig={pendingConfig}
           pendingStrategyId={pendingStrategyId}
@@ -640,7 +839,7 @@ export function FuturesHubPage() {
             setPendingStrategyId(null);
           }}
         />
-      )}
+      </KeepAlivePane>
     </div>
   );
 }

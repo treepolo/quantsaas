@@ -23,12 +23,14 @@ func NewResonanceHandler(md *marketdata.Service, svc *resonancesvc.Service) *Res
 }
 
 type resonanceBacktestAPIRequest struct {
-	InstrumentID string           `json:"instrument_id"`
-	VersionID    uint             `json:"version_id"`
-	Interval     string           `json:"interval"`
-	StartTimeMs  int64            `json:"start_time_ms"`
-	EndTimeMs    int64            `json:"end_time_ms"`
-	Params       resonance.Params `json:"params"`
+	InstrumentID    string                     `json:"instrument_id"`
+	VersionID       uint                       `json:"version_id"`
+	Interval        string                     `json:"interval"`
+	StartTimeMs     int64                      `json:"start_time_ms"`
+	EndTimeMs       int64                      `json:"end_time_ms"`
+	Params          resonance.Params           `json:"params"`
+	SpecType        string                     `json:"spec_type,omitempty"`
+	MultiEngineSpec *resonance.MultiEngineSpec `json:"multi_engine_spec,omitempty"`
 }
 
 func (h *ResonanceHandler) DefaultParams(c *gin.Context) {
@@ -93,6 +95,33 @@ func (h *ResonanceHandler) Backtest(c *gin.Context) {
 			Close:  b.Close,
 			Volume: b.Volume,
 		}
+	}
+
+	if req.SpecType == "multi_engine" && req.MultiEngineSpec != nil && len(req.MultiEngineSpec.Engines) > 0 {
+		mRes := resonance.SimulateMultiEngine(bars, *req.MultiEngineSpec)
+		chartBars := make([]resonance.ChartBar, len(bars))
+		for i, b := range bars {
+			chartBars[i] = resonance.ChartBar{
+				TimeMs: b.TimeMs,
+				Open:   b.Open,
+				High:   b.High,
+				Low:    b.Low,
+				Close:  b.Close,
+			}
+		}
+		res := resonance.BacktestResult{
+			Params:  resonance.DefaultParams(),
+			Summary: mRes.Summary,
+			Bars:    chartBars,
+			Signals: mRes.Signals,
+			Equity:  mRes.EquityCurve,
+			Trades:  mRes.Trades,
+		}
+		if evalStartMs > 0 {
+			res = resonance.SliceBacktestResult(res, evalStartMs)
+		}
+		c.JSON(http.StatusOK, res)
+		return
 	}
 
 	res, err := resonance.RunBacktest(bars, req.Params)
@@ -465,4 +494,460 @@ func (h *ResonanceHandler) RefreshFuturesStrategies(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"updated": updated})
+}
+
+func (h *ResonanceHandler) SetSearchTaskTraceMode(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	mode, err := h.service.SetSearchTaskTraceMode(c.Request.Context(), currentUserID(c), uint(id), req.Mode)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"mode": mode})
+}
+
+func (h *ResonanceHandler) VerifySearchCandidate(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的任務 ID"})
+		return
+	}
+	var req struct {
+		Rank   int               `json:"rank"`
+		Params *resonance.Params `json:"params,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.VerifySearchCandidate(c.Request.Context(), currentUserID(c), uint(id), req.Rank, req.Params)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) StartFuturesSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨搜尋服務未初始化"})
+		return
+	}
+	var req resonancesvc.StartFuturesSearchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	task, err := h.service.StartFuturesSearchTask(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func (h *ResonanceHandler) ListFuturesSearchTasks(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.service.ListFuturesSearchTasks(c.Request.Context(), currentUserID(c), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) GetFuturesSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的期貨搜尋任務 ID"})
+		return
+	}
+	task, err := h.service.GetFuturesSearchTask(c.Request.Context(), currentUserID(c), uint(id))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func (h *ResonanceHandler) CancelFuturesSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的期貨搜尋任務 ID"})
+		return
+	}
+	if err := h.service.CancelFuturesSearchTask(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "cancelled"})
+}
+
+func (h *ResonanceHandler) DeleteFuturesSearchTask(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的期貨搜尋任務 ID"})
+		return
+	}
+	if err := h.service.DeleteFuturesSearchTask(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}
+
+func (h *ResonanceHandler) VerifyFuturesSearchCandidate(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "期貨搜尋服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的期貨搜尋任務 ID"})
+		return
+	}
+	var req struct {
+		Rank int `json:"rank"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.VerifyFuturesSearchCandidate(c.Request.Context(), currentUserID(c), uint(id), req.Rank)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) RunAblation(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "消融驗證服務未初始化"})
+		return
+	}
+	var req resonancesvc.RunAblationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.RunAblationStudy(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) ListAblationRuns(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "消融驗證服務未初始化"})
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.service.ListAblationRuns(c.Request.Context(), currentUserID(c), limit)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) DeleteAblationRun(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "消融驗證服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的紀錄 ID"})
+		return
+	}
+	if err := h.service.DeleteAblationRun(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "deleted"})
+}
+
+func (h *ResonanceHandler) SearchMultiEngine(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "多引擎搜尋服務未初始化"})
+		return
+	}
+	var req resonancesvc.MultiEngineSearchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.SearchMultiEngine(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) FactorResearchScan(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "因子研究服務未初始化"})
+		return
+	}
+	var req resonancesvc.FactorScanRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.FactorResearchScan(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) FactorCrossCheck(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "因子研究服務未初始化"})
+		return
+	}
+	var req resonancesvc.FactorCrossCheckRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.FactorCrossCheck(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func parseGroupIDQuery(c *gin.Context) uint {
+	v, err := strconv.ParseUint(strings.TrimSpace(c.Query("group_id")), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return uint(v)
+}
+
+func (h *ResonanceHandler) ListResearchGroups(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "研究分組服務未初始化"})
+		return
+	}
+	items, err := h.service.ListResearchGroups(c.Request.Context(), currentUserID(c))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *ResonanceHandler) CreateResearchGroup(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "研究分組服務未初始化"})
+		return
+	}
+	var req resonancesvc.ResearchGroupSaveRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	item, err := h.service.CreateResearchGroup(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *ResonanceHandler) UpdateResearchGroup(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "研究分組服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的分組 ID"})
+		return
+	}
+	var req resonancesvc.ResearchGroupSaveRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	item, err := h.service.UpdateResearchGroup(c.Request.Context(), currentUserID(c), uint(id), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *ResonanceHandler) DeleteResearchGroup(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "研究分組服務未初始化"})
+		return
+	}
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的分組 ID"})
+		return
+	}
+	if err := h.service.DeleteResearchGroup(c.Request.Context(), currentUserID(c), uint(id)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func (h *ResonanceHandler) FactorResearchCoverage(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "因子研究服務未初始化"})
+		return
+	}
+	res, err := h.service.FactorResearchCoverage(c.Request.Context(), currentUserID(c), parseGroupIDQuery(c))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) FactorDynamicAnalyze(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "因子動態研究服務未初始化"})
+		return
+	}
+	var req resonancesvc.FactorDynamicRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.FactorDynamicAnalyze(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) FactorDynamicCoverage(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "因子動態研究服務未初始化"})
+		return
+	}
+	res, err := h.service.FactorDynamicCoverage(c.Request.Context(), currentUserID(c), parseGroupIDQuery(c), strings.TrimSpace(c.Query("state_mode")))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) EngineResearchAnalyze(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "引擎研究服務未初始化"})
+		return
+	}
+	var req resonancesvc.EngineResearchAnalyzeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "無效的請求格式: " + err.Error()})
+		return
+	}
+	res, err := h.service.EngineResearchAnalyze(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) EngineResearchCoverage(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "引擎研究服務未初始化"})
+		return
+	}
+	res, err := h.service.EngineResearchCoverage(c.Request.Context(), currentUserID(c), parseGroupIDQuery(c))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) GetFactorCatalog(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"factors":   resonance.FactorCatalog(),
+		"behaviors": resonance.BehaviorCatalog(),
+		"presets":   resonance.PresetEngineConfigs(),
+	})
+}
+
+func (h *ResonanceHandler) BehaviorResearchAnalyze(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "行為研究服務未初始化"})
+		return
+	}
+	var req resonancesvc.BehaviorAnalyzeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "參數格式錯誤: " + err.Error()})
+		return
+	}
+	res, err := h.service.BehaviorResearchAnalyze(c.Request.Context(), currentUserID(c), req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (h *ResonanceHandler) BehaviorResearchCoverage(c *gin.Context) {
+	if h.service == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "行為研究服務未初始化"})
+		return
+	}
+	res, err := h.service.BehaviorResearchCoverage(c.Request.Context(), currentUserID(c), parseGroupIDQuery(c))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }

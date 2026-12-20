@@ -150,6 +150,10 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 				}
 			}
 		}
+		openW := 0.0
+		if openTot := cash + shares*openPx; openTot > 0 && shares > 0 {
+			openW = math.Min(100.0, (shares*openPx)/openTot*100.0)
+		}
 
 		// 2) Mark-to-market at bar i close
 		posVal := shares * closePx
@@ -196,10 +200,11 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        wPct,
+			OpenWeightPct:    openW,
 		}
 
 		// 3) Compute bar i close signal for next-day OPEN
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 		c := bars[i].Close
@@ -276,8 +281,9 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			}
 		}
 		targetW = rawW
+		setCausalNextTarget(&equityCurve[i], targetW)
 
-		if prevTarget == 0 && targetW > 0 {
+		if i < n-1 && prevTarget == 0 && targetW > 0 {
 			reason := "雙引擎共振進場"
 			if s1 > 0 && s2 == 0 {
 				reason = "短波段引擎進場(50%)"
@@ -293,7 +299,7 @@ func simulateDualEngine(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 				Score:   int(math.Round(targetW * 10)),
 				Reasons: []string{reason},
 			})
-		} else if prevTarget > 0 && targetW == 0 {
+		} else if i < n-1 && prevTarget > 0 && targetW == 0 {
 			pendingReason = "雙引擎全撤防禦"
 			signals = append(signals, SignalMarker{
 				Index:   i,

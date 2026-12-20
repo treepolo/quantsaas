@@ -599,17 +599,11 @@ export function BacktestingPage() {
 
   return (
     <section className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-100">回測</h1>
-        <p className="mt-1 text-sm text-slate-400">可以測試策略參數，也可以完全不套用參數，只分析標的本身績效；每月投入沿用現有設定。</p>
-      </div>
+      <h1 className="text-2xl font-bold text-slate-100">回測</h1>
 
       <Card>
         <CardHeader>
-          <div>
-            <CardTitle>{selectedInstrument?.display_name ?? "研究標的"}</CardTitle>
-            <CardDescription>可選擇完全不套用策略參數；資金與每月投入仍使用現有回測設定。</CardDescription>
-          </div>
+          <CardTitle>{selectedInstrument?.display_name ?? "研究標的"}</CardTitle>
         </CardHeader>
         <form className="grid gap-4 md:grid-cols-2" onSubmit={submit}>
           <div className="md:col-span-2"><MarketSourcePicker label="回測使用的行情資料" mode="backtest" sources={marketSources} value={selectedMarketSource ? marketSourceKey(selectedMarketSource) : ""} onChange={(source) => changeDataset(marketSourceKey(source))} disabled={instrumentsQuery.isPending} emptyLabel="目前沒有可回測的行情"/><span className="mt-1 block text-xs text-slate-500">目前分類：{selectedMarketSource ? marketSourceCategoryLabels[marketSourceCategory(selectedMarketSource)] : instrumentsQuery.isPending ? "正在載入商品" : "目前沒有可用行情"}。可搜尋、篩選、釘選與優先顯示最近使用的行情。</span>{marketSourcesQuery.isError && fallbackMarketSources.length > 0 ? <span className="mt-1 block text-xs text-amber-300">研究行情清單暫時無法載入，目前仍可選擇原始行情。</span> : null}</div>
@@ -771,10 +765,7 @@ export function BacktestingPage() {
 
           <Card>
             <CardHeader className="items-center">
-              <div>
-                <CardTitle>淨值曲線</CardTitle>
-                <CardDescription>使用下方時間滑塊調整顯示區間，游標移入圖表可同步讀值。</CardDescription>
-              </div>
+              <CardTitle>淨值曲線</CardTitle>
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.03] p-1" aria-label="顯示模式">
                   <button type="button" className={cn("rounded-md px-3 py-1.5 text-sm transition", valueMode === "nav" ? "bg-[#2dd4bf] text-slate-950" : "text-slate-300 hover:bg-white/[0.06]")} onClick={() => setValueMode("nav")}>

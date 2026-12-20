@@ -341,6 +341,12 @@ export const marketDataApi = {
   deleteInstrument(id: string) {
     return apiFetch<{ status: string }>(`/market-data/instruments/${encodeURIComponent(id)}`, { method: "DELETE" });
   },
+  deleteInstrumentKLines(id: string, interval: string) {
+    return apiFetch<{ deleted_bars: number; interval: string }>(
+      `/market-data/instruments/${encodeURIComponent(id)}/klines?interval=${encodeURIComponent(interval)}`,
+      { method: "DELETE" }
+    );
+  },
   reorderInstruments(ids: string[]) {
     return apiFetch<{ status: string }>("/market-data/instruments/order", {
       method: "PATCH",

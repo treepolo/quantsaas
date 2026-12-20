@@ -139,6 +139,10 @@ func simulateWaveHunter(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 				}
 			}
 		}
+		openW := 0.0
+		if openTot := cash + shares*openPx; openTot > 0 && shares > 0 {
+			openW = math.Min(100.0, (shares*openPx)/openTot*100.0)
+		}
 
 		posVal := shares * closePx
 		mtm := math.Max(1e-9, cash+posVal)
@@ -173,9 +177,10 @@ func simulateWaveHunter(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        wPct,
+			OpenWeightPct:    openW,
 		}
 
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 		c := bars[i].Close
@@ -266,8 +271,9 @@ func simulateWaveHunter(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 			}
 		}
 		targetW = rawW
+		setCausalNextTarget(&equityCurve[i], targetW)
 
-		if prevTarget == 0 && targetW > 0 {
+		if i < n-1 && prevTarget == 0 && targetW > 0 {
 			reason := "高上漲波進場"
 			if fastOn && !s1 && !s2 {
 				reason = "快攻起漲突破"
@@ -283,7 +289,7 @@ func simulateWaveHunter(bars []Bar, ind indicatorSeries, p Params) (Summary, []E
 				Score:   3,
 				Reasons: []string{reason},
 			})
-		} else if prevTarget > 0 && targetW == 0 {
+		} else if i < n-1 && prevTarget > 0 && targetW == 0 {
 			reason := "波段轉弱撤出"
 			if useVolBreaker && c < sSlow[i] && dn > panicCap {
 				reason = "下行波急煞避險"

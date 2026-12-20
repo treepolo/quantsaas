@@ -187,6 +187,10 @@ func simulateBearSwing(bars []Bar, ind indicatorSeries, p Params) (Summary, []Eq
 				entryReason = pendingReason
 			}
 		}
+		openW := 0.0
+		if openTot := cash + longShares*lOpen + shortShares*sOpen; openTot > 0 {
+			openW = math.Min(100.0, (longShares*lOpen+shortShares*sOpen)/openTot*100.0)
+		}
 
 		longPosVal := longShares * lClose
 		shortPosVal := shortShares * sClose
@@ -225,9 +229,10 @@ func simulateBearSwing(bars []Bar, ind indicatorSeries, p Params) (Summary, []Eq
 			Position:         pos,
 			DrawdownPct:      round2(dd),
 			WeightPct:        wPct,
+			OpenWeightPct:    openW,
 		}
 
-		if i < warmup || i >= n-1 {
+		if i < warmup {
 			continue
 		}
 
@@ -267,8 +272,9 @@ func simulateBearSwing(bars []Bar, ind indicatorSeries, p Params) (Summary, []Eq
 				targetW = -capW
 			}
 		}
+		setCausalNextTarget(&equityCurve[i], targetW)
 
-		if prevPos != posState {
+		if i < n-1 && prevPos != posState {
 			if posState == 1 {
 				pendingReason = "熊市極端恐慌防軋空反手多"
 				signals = append(signals, SignalMarker{Index: i, TimeMs: bars[i].TimeMs, Price: ci, Type: SignalLeftBuy, Score: 5, Reasons: []string{pendingReason}})

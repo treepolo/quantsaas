@@ -17,6 +17,7 @@ const (
 	DataSourceBinance   = "binance"
 	DataSourceYahoo     = "yahoo"
 	DataSourceFRED      = "fred"
+	DataSourceTAIFEX    = "taifex"
 	DataSourceGenerated = "generated"
 
 	InstrumentBTCUSDT = "BTCUSDT"
@@ -112,7 +113,7 @@ func SeedResearchInstruments(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"symbol", "display_name", "data_source", "supported_intervals", "market", "updated_at",
+			"symbol", "display_name", "data_source", "market", "updated_at",
 		}),
 	}).Create(&records).Error
 }
@@ -262,7 +263,7 @@ func normalizeUpsertInstrument(req UpsertInstrumentRequest) (ResearchInstrument,
 	if source == "" {
 		source = DataSourceYahoo
 	}
-	if source != DataSourceYahoo && source != DataSourceBinance && source != DataSourceFRED && source != DataSourceGenerated {
+	if source != DataSourceYahoo && source != DataSourceBinance && source != DataSourceFRED && source != DataSourceTAIFEX && source != DataSourceGenerated {
 		return ResearchInstrument{}, ErrUnsupportedSource
 	}
 	symbol := normalizeSymbol(req.Symbol)
@@ -286,7 +287,7 @@ func normalizeUpsertInstrument(req UpsertInstrumentRequest) (ResearchInstrument,
 			intervals = defaultBinanceIntervals
 		} else if source == DataSourceFRED {
 			intervals = defaultFredIntervals
-		} else if source == DataSourceGenerated {
+		} else if source == DataSourceTAIFEX || source == DataSourceGenerated {
 			intervals = []string{"1d"}
 		} else {
 			intervals = defaultYahooIntervals
@@ -327,6 +328,9 @@ func normalizeIntervals(values []string) []string {
 }
 
 func inferMarket(id string, symbol string, source string) string {
+	if source == DataSourceTAIFEX {
+		return "futures"
+	}
 	if source == DataSourceFRED {
 		return "macro"
 	}
