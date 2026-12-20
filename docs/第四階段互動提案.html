@@ -6,19 +6,25 @@
 @media(max-width:1110px){.grid{grid-template-columns:240px minmax(0,1fr)}.grid .maps,.jobs,.split{grid-template-columns:1fr}.tabs{flex-wrap:wrap}.tabs .brand{width:100%}.guide{flex-wrap:wrap}.panel{padding:14px}}
 @media(max-width:760px){.grid,.dual,.tri{grid-template-columns:1fr}.tabs button{font-size:13px;padding:7px}.tabs button span{margin-right:4px}.guide{display:block}.guide p{margin:6px 0}.branch{display:grid;grid-template-columns:1fr}.arrow{font-size:0;text-align:center}.arrow:after{content:'↓';font-size:18px}.map{gap:3px;grid-template-columns:33px repeat(6,minmax(0,1fr))}.map button{font-size:11px}.row{gap:6px}.metrics{gap:10px}.price{font-size:21px}.panel{padding:12px}.chart{padding:10px}.actions button{padding:7px 9px}.steps button{font-size:12px}.top{gap:12px}.tabs .brand{margin-bottom:4px}h1{font-size:20px}.grid .rail{grid-template-columns:repeat(2,minmax(0,1fr))}.field{padding:10px}.steps .num{margin-right:4px}}
 .jobs2{grid-template-columns:minmax(320px,2fr) minmax(0,3fr)}select{width:100%;min-width:0}label{min-width:0}.navpick button{font-size:13px}.rule span{text-align:right;max-width:70%}summary{cursor:pointer;color:var(--mint)}.job{overflow-wrap:anywhere}.stack>button.primary{min-height:44px}@media(max-width:840px){.jobs2{grid-template-columns:1fr}} </style>
-<header><div id="head" class="wrap"></div></header>
+<style>
+html{color-scheme:light;--bg:#f4f5f7;--panel:white;--tile:white;--line:#dde2e7;--ink:#162834;--mint:#007a66;--amber:#ae4b24;--muted:#5d6c79}
+body{font:15px/1.55 "Segoe UI","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#142333;color:white;border:0}header button{background:transparent;color:#bdccda;border:0}header button.on,header button:hover{background:#314456;color:white}header small{color:#c6d2df}header .between{padding:9px 0}.wrap{max-width:1330px}button,select{min-width:0;max-width:100%;background:white;border-radius:6px;padding:7px 11px}button:hover,select:hover,.on,button.on{background:#e7f5f0;color:#006e5a;border-color:#b7ded5}button.primary{color:white}button.primary:hover{background:#006451}button:focus-visible,select:focus-visible{outline-color:#108e8a}p,small{color:var(--muted)}.panel,.field,.focus,.job,.hint,dialog,th{background:white;color:var(--ink);border-color:var(--line)}.field,.hint,th{background:#f6f8f9}.panel{border-radius:10px;padding:22px;gap:18px}.job{color:var(--ink)}.note{color:#ae3723}.tool{margin:24px 0;gap:14px}.tool select{font-weight:700;font-size:20px;background:none;border:0;padding-left:0;width:auto}.ghost{background:transparent;border-color:transparent}.segment{display:inline-flex;background:#e6eaee;padding:3px;border-radius:8px}.segment button{background:none;border:none;color:#627180;padding:5px 15px}.segment .on{background:white;color:#173543;box-shadow:0 1px 3px #17243320}
+.entry{display:grid;align-items:center;grid-template-columns:minmax(104px,1fr) minmax(0,2fr);gap:12px;min-height:52px;border-bottom:1px solid #ebeff2;padding:6px 0}.entry select,.entry button,.cell{color:#006c60;font-weight:600;border-color:transparent;background:#f1f8f6;text-align:left;width:100%}.entry select:hover,.cell:hover{border-color:#72b9aa}.entry:last-child{border-bottom:none}.entry>span{font-size:14px}.sheet td{text-align:left}.sheet tr.sel{background:#e1f6ee}.sheet table{font-size:14px}.sheet td,.sheet th{padding:12px}.canvas{display:grid;gap:20px;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}.canvas>*{min-width:0}.segment button{white-space:nowrap}.price{font-size:22px}.number{font-size:20px;font-weight:600}.headline{font-size:17px;font-weight:700}.plot{width:100%;display:block;max-height:280px}.legendDot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}.tiny{font-size:13px}.link{font-weight:600}.soft{background:#eef2f5;border:0}.pool{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.pool button{text-align:left;padding:16px}.flow{display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:center;gap:8px}.flow>span{text-align:center;color:#94a2b0}.barline{display:block;height:9px;border-radius:2px}.ins{border-top:1px solid var(--line);padding-top:14px}.frame{margin:0 auto 32px}.frame h2{font-size:18px}dialog{width:min(760px,94vw)}dialog .stack{min-width:0}.cols{display:grid;gap:20px;grid-template-columns:220px minmax(0,1fr)}.cols button{text-align:left}.changed{background:#fff5df}.sheet select{min-width:120px}.dim{font-size:14px}.gridLine{border-bottom:1px solid var(--line);padding-bottom:11px}.track{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;flex:1}.track i{height:20px;border-radius:2px}.warn{color:#ad391c;font-size:14px}
+@media(max-width:880px){.canvas,.cols{grid-template-columns:1fr}.panel{padding:15px}.tool{margin:15px 0}.entry{grid-template-columns:96px minmax(0,1fr);gap:5px}.tool select{font-size:18px}.tool button{font-size:13px;padding:6px 8px}.pool button{padding:9px}.frame{gap:12px}.cols>.stack{flex-direction:row;flex-wrap:wrap}.flow{gap:3px;grid-template-columns:minmax(0,1fr) 12px minmax(0,1fr)}header button{padding:5px 9px}.sheet td{padding:8px}.entry select{padding:8px 4px}}
+</style><header><div id="head" class="wrap"></div></header>
 <main class="wrap" id="app"></main>
 <dialog id="modal"></dialog>
 <script>
 
-const $=id=>document.getElementById(id),letters='ABCDE',names=['同頁工作台','分步引導','結構圖','研究清單','雙欄對照'],types=['因子','引擎','模型','策略','行為'],themes=['一組進退如何同時使用多個指標？','因子分別用 AND 或 OR，結果差多少？','兩顆引擎如何接力與分配資金？','兩條調度規則都成立時，如何分配模型？','同樣的初始曝險，實際持有有何不同？']
+const $=id=>document.getElementById(id),letters='ABCDE',names=['規則配對','元件選取','比較矩陣','時間軸','差異表'],types=['因子','引擎','模型','策略','行為'],themes=['一組進退如何同時使用多個指標？','因子分別用 AND 或 OR，結果差多少？','兩顆引擎如何接力與分配資金？','兩條調度規則都成立時，如何分配模型？','同樣的初始曝險，實際持有有何不同？']
 let page=Math.max(0,letters.indexOf(location.hash.slice(1))),t=3,tab=0,stage=0,mode=0,chosen=0,win=1,lib=[],tasks=[],refs=[],runs=[],drafts=types.map(()=>({})),opt=false
 const B=(txt,act,c='')=>`<button class="${c}" onclick="${act}">${txt}</button>`,box=(s,c='')=>`<section class="panel stack ${c}">${s}</section>`,field=(a,b)=>`<div class="field"><small>${a}</small>${b}</div>`,row=s=>`<div class="row">${s}</div>`,note=s=>`<div class="hint">${s}</div>`,title=s=>`<h2>${s}</h2>`,v=k=>drafts[t][k]??0
 const logic=[
 [['進場','收盤 ＞ EMA(N) 且 RSI(P) ＜ H|收盤 ＞ EMA(N)|RSI(P) ＜ H'],['出場','收盤 ＜ EMA(N) 且 RSI(P) ＞ H|收盤 ＜ EMA(N)|RSI(P) ＞ H|收盤 ＞ EMA(N)'],['門檻與週期','進退共用各自參數，聯合搜尋']],
 [['加入因子','趨勢 ＋ 動能 ＋ 突破|趨勢 ＋ 動能|動能 ＋ 突破'],['子集','所有非空子集|只比較兩因子|選定的完整集合'],['進場集合','研究 AND 和 OR|固定 AND|固定 OR'],['出場集合','研究 AND 和 OR|固定 OR|固定 AND']],
 [['引擎組','趨勢 ＋ 反彈|趨勢 ＋ 突破|趨勢 ＋ 反彈 ＋ 突破'],['啟動','比較 OR、AND、多數決|任一有效|全部有效|嚴格過半'],['解除','全部無效|任一無效|研究合法的解除方式'],['資金','比較三種分配|共同持倉|固定比例|有效引擎動態分配'],['衝突','研究適用處理方式|多空抵銷|多空獨立|多方優先|空方優先|引擎優先|空手|維持']],
-[['模型 A','趨勢接力|動能共振'],['模型 B','低位反彈|防守配置'],['調度條件','收盤 ≥ EMA(X) 選 A，＜ EMA(Y) 選 B|收盤 ＞ EMA(X) 選 A，＜ EMA(Y) 選 B'],['週期關係','X、Y 獨立搜尋，允許相等|共用同一週期'],['重疊','自動比較合法處理|兩模型等權|優先 A|優先 B|未指定'],['缺口','自動比較合法處理|空手|維持配置，初始空手|指定 B|未指定']],
+[['模型 A','趨勢接力|動能共振'],['模型 B','低位反彈|防守配置'],['調度條件','收盤 ≥ EMA(X) 選 A，＜ EMA(Y) 選 B|收盤 ＞ EMA(X) 選 A，＜ EMA(Y) 選 B'],['週期關係','X、Y 獨立搜尋，允許相等|共用同一週期'],['重疊','自動研究|兩模型等權|優先 A|優先 B|未指定'],['缺口','自動研究|空手|維持配置，初始空手|指定 B|未指定']],
 [['邏輯來源','策略 · 雙模型切換|模型 · 趨勢接力|引擎 · 趨勢|因子 · 多指標'],['比較','邏輯與行為聯合搜尋|固定來源邏輯，觀察行為差異']]
 ]
 const hand=[['未選期間','持續更新|重新建立|兩種皆研究'],['參與','跟隨目前狀態|等下一次進場|兩種皆研究'],['交接','按淨差調整|原部位延續至退出|線性逐步交接|非線性逐步交接|全部研究'],['風控參考','延續原參考|重設參考起點|兩種皆研究']]
@@ -41,7 +47,7 @@ function form(g){return g.map(([k,s])=>`<label class="stack" style="gap:4px"><sm
 function edit(k,i){drafts[t][k]=i;if(stage===2)stage=0;draw()}
 function issue(){
 if(t===0&&(![[0,1,2],[0,1],[0,2]][v('進場')].includes(v('出場'))))return '進出可能同時成立。請讓兩側至少有一對互斥條件。'
-if(t===3&&groups()[0].some(([k])=>['重疊','缺口'].includes(k)&&v(k)===4))return '仍有可達狀態未指定處理。請明選規則或納入自動研究。'
+if(t===3&&groups()[0].some(([k])=>['重疊','缺口'].includes(k)&&v(k)===4))return '重疊或缺口缺少處理方式。'
 if(t===2&&v('解除')===1&&[1,3].includes(v('啟動')))return '部分引擎有效時會同時啟動與解除。請修正協作。'
 return ''
 }
@@ -55,7 +61,7 @@ function summary(d=drafts[t]){return groups().slice(0,4).flat().map(([k,s])=>`<d
 function key(){return JSON.stringify([t,drafts[t],opt])}
 function openType(i){t=i;tab=stage=chosen=0;draw()}
 function choose(i){tab=i;if(i===5)opt=true;stage=0;draw()}
-function run(){if(issue()){tab=stage=0;draw();return}let job={t,d:{...drafts[t]},opt,key:key()};runs[t]=job;tasks.unshift(job);chosen=0;stage=2;draw()}
+function run(){if(issue()){tab=stage=0;draw();settings(0);return}let job={t,d:{...drafts[t]},opt,key:key()};runs[t]=job;tasks.unshift(job);chosen=0;stage=2;draw()}
 function loadItem(j){t=j.t;drafts[t]={...j.d};opt=j.opt;tab=0;stage=2;runs[t]=j;chosen=j.point||0;$('modal').close();draw()}
 function overlay(a,s){let m=$('modal');m.innerHTML=`<div class="between">${title(a)}${B('關閉 ×',"$('modal').close()")}</div><div class="stack">${s}</div>`;if(!m.open)m.showModal()}
 function list(save){let arr=save?lib:tasks;return arr.map((j,i)=>'<div class="stack">'+B(`<small>${j.opt?'尋優':'研究'} · ${types[j.t]}　${save?i+1:arr.length-i}</small><br>${j.name||(j.d.source!=null?'引用成品 '+(j.d.source+1):value(logic[j.t][0],j.d))}`,`loadItem(${save?'lib':'tasks'}[${i}])`,'job')+(save?row((j.t<3?B('帶入'+types[j.t+1]+'研究',`reuse(${i},${j.t+1})`):'')+(j.t<4?B('研究行為',`reuse(${i},4)`):'')):'')+'</div>').join('')||'<p>尚無紀錄，請先預覽研究結果。</p>'}
@@ -69,9 +75,9 @@ function source(){
 let i=drafts[t].source
 if(i==null)return ''
 let j=lib[i]
-return field('引用試用成品 '+(i+1)+' · '+types[j.t],j.name+'<br><small>'+(j.d.source!=null?'引用成品 '+(j.d.source+1):value(logic[j.t][0],j.d))+' · '+value(logic[j.t][1],j.d)+'</small>')+B('解除引用','delete drafts[t].source;stage=0;draw()','compact')
+return field('引用試用成品 '+(i+1)+' · '+types[j.t],j.name+'<br><small>'+(j.d.source!=null?'引用成品 '+(j.d.source+1):value(logic[j.t][0],j.d))+' · '+value(logic[j.t][1],j.d)+'</small>')+B('解除引用','delete drafts[t].source;stage=0;draw();if($(\x27modal\x27).open)settings(0)','compact')
 }
-function records(save){overlay(save?'試用成品庫 · 重新整理會清空':'研究任務 · 示意紀錄',list(save))}
+function records(save){overlay(save?'成品庫':'研究任務',list(save))}
 function save(){lib.push({...runs[t],point:chosen,name:rows()[chosen][0]});records(true)}
 const filters=(k,arr)=>v(k)?[arr[v(k)-1]]:arr
 function rows(){
@@ -100,41 +106,67 @@ return [
 ][t]
 }
 function trace(){overlay('回測追溯 · '+rows()[chosen][0],field('決策依據',value(current()[0])+' · '+value(logic[t][1]))+field('執行要求',value(behavior[0])+' · '+value(behavior[1])+' · '+value(behavior[2]))+field('成交與帳務',value(env[2])+' · '+value(env[3])+' · '+value(env[4]))+note('下列固定案例用來說明成交拆解，與上方草稿分開。')+field('同商品交接紀錄','09:00　原持有 100 單位，成本 80<br>09:01　接手者需求 60，內部交接 60<br>09:02　實際賣出 40，僅對 40 計費'))}
-function timeline(){return `<div class="stack"><div class="between">${title('動態研究 · '+types[t])}${row(['前期','中期','後期'].map((a,i)=>B(a,`win=${i};draw()`,win===i?'on':'')).join(''))}</div><div class="tri">${field('超額年化報酬率',['+3','+8','−2'][win]+' 百分點')+field('最大回撤',['−14','−22','−18'][win]+'%')+field('延續性示意',['歷史辨識','後續延續','優勢衰退'][win])}</div>${note(value(dyn[0])+' · '+value(dyn[2])+' · '+['按每段開始時的狀態歸類損益','按進場時的狀態歸類整筆交易','按出場時的狀態歸類整筆交易'][v('歸因')]+'。觀察不改變交易。')}</div>`}
+function timeline(){return `<div class="stack"><div class="between">${title('動態研究 · '+types[t])}${row(['前期','中期','後期'].map((a,i)=>B(a,`win=${i};draw();if($(\x27modal\x27).open)settings(4)`,win===i?'on':'')).join(''))}</div><div class="tri">${field('超額年化報酬率',['+3','+8','−2'][win]+' 百分點')+field('最大回撤',['−14','−22','−18'][win]+'%')+field('延續性示意',['歷史辨識','後續延續','優勢衰退'][win])}</div>${note(value(dyn[0])+' · '+value(dyn[2])+' · '+['按每段開始時的狀態歸類損益','按進場時的狀態歸類整筆交易','按出場時的狀態歸類整筆交易'][v('歸因')]+'。觀察不改變交易。')}</div>`}
 function result(){
 let a=rows()
-return `${title(opt?value(goal[0]):analysisTitles[t])}<small>固定示意數字，展示閱讀順序。修改設定不會產生真實績效，列出的是分析切面。</small>${a.length?`<div class="sheet"><table><thead><tr><th>比較切面</th><th>超額年化報酬率<br>百分點</th><th>最大回撤</th></tr></thead><tbody>${a.map(([s,r,d],i)=>`<tr class="${chosen===i?'sel':''}"><td>${B(s,`chosen=${i};draw()`,chosen===i?'on':'')}</td><td>${r>0?'+':''}${r}</td><td>−${d}%</td></tr>`).join('')}</tbody></table></div>${analysis()}${opt?note('前推檢驗示例 · 訓練期 → 驗證期 → 最終保留期。保留資料不參與選擇。'):''}${row(B('追查回測','trace()')+B('動態觀察','choose(4)')+B(opt?'返回研究':'帶入尋優',opt?'opt=false;run()':'choose(5)')+B('另存新件','save()','primary'))}${timeline()}`:note('無符合限制的候選。系統保留回撤上限。')+B('修改限制','choose(5)')}`
+return `${title(opt?value(goal[0]):analysisTitles[t])}<small>固定示例</small>${a.length?`<div class="sheet"><table><thead><tr><th>比較切面</th><th>超額年化報酬率<br>百分點</th><th>最大回撤</th></tr></thead><tbody>${a.map(([s,r,d],i)=>`<tr class="${chosen===i?'sel':''}"><td>${B(s,`chosen=${i};draw()`,chosen===i?'on':'')}</td><td>${r>0?'+':''}${r}</td><td>−${d}%</td></tr>`).join('')}</tbody></table></div>${analysis()}${opt?note('前推檢驗示例 · 訓練期 → 驗證期 → 最終保留期。保留資料不參與選擇。'):''}${row(B('追查回測','trace()')+B('動態觀察','stage=0;draw();settings(4)')+B(opt?'返回研究':'帶入尋優',opt?'opt=false;run()':'opt=true;stage=0;draw();settings(5)')+B('另存新件','save()','primary'))}${timeline()}`:note('無符合限制的候選。系統保留回撤上限。')+B('修改限制','choose(5);settings(5)')}`
 }
 
 
-function nav(c='navpick'){return `<div class="${c}">${captions().map((x,i)=>groups()[i].length?B(x,`choose(${i})`,i===tab?'on':''):'').join('')}</div>`}
-function editor(){return title(captions()[tab])+(tab===0?source():'')+form(groups()[tab])+(tab===4?'<small>僅觀察，不修改原交易決策。</small>':'')}
-function plan(){
-let vars=[['指標週期','有效門檻'],['因子子集','進退集合'],['協作條件','資金權重'],[common()?'獨立週期 X、Y':'共用週期',...groups()[0].slice(4).filter(([k])=>!v(k)).map(a=>a[0]+'處理')],['來源邏輯與行為']][t]
-if(!v('每日重設 ETF'))vars.push('每日倍數 L')
-if(v('停損')||v('停利'))vars.push('啟用的風控參數')
-let scenario=t===3?`<div class="dual">${[['僅 A','只選 '+value(current()[0])],['僅 B','只選 '+value(logic[3][1])],['兩者都成立',common()?value(logic[3][4]):'不適用'],['兩者都沒成立',common()||v('調度條件')?value(logic[3][5]):'不適用']].map(a=>field(...a)).join('')}</div>`:''
-return title('執行前核對')+note(explain())+scenario+field('系統探索 · 摘要',vars.join('、'))+field('搜尋方式','可負擔時逐一遍歷，否則全域取樣、補缺與局部加密。')+`<details><summary>查看完整草稿與環境</summary>${summary()}</details>`+(tab===4?timeline():'')
+
+let focus=0,period=5,axis=0
+function sel([k,s],type=''){return `<select class="${type}" aria-label="${k}" title="${k}" onchange="change('${k}',this.selectedIndex)">${s.split('|').map((x,i)=>`<option ${v(k)===i?'selected':''}>${x}</option>`).join('')}</select>`}
+function change(k,i){let m=$('modal'),y=m.scrollTop;edit(k,i);if(m.open){settings(tab);m.scrollTop=y}}
+function entries(g){return g.map(a=>`<div class="entry"><span>${a[0]}</span>${sel(a)}</div>`).join('')}
+function settings(i){tab=i;let g=groups()[i];overlay(captions()[i],(i===0?source()+(issue()?'<div class="warn">'+issue()+'</div>':''):'')+`<div>${entries(g)}</div>`+(i===4?timeline():'')+B('完成',"$('modal').close();draw()",'primary'))}
+function stamp(){return `<div class="between">${title(types[t]+'配置')}${B('全部設定','settings(0)','link tiny')}</div>`}
+function rules(){
+if(t!==3)return `<div>${entries(groups()[0])}</div>`
+let a=current(),x=common()?'Y':'X'
+return `<div class="flow"><div class="row">收盤 ${sel(['調度條件','≥|＞'],'cell').replace('class="cell"','style="width:60px"')} EMA(X)</div><span>→</span>${sel(a[0],'cell')}<div>收盤 ＜ EMA(${x})</div><span>→</span>${sel(a[1],'cell')}</div>
+<div>${entries([['週期關係','獨立搜尋|共用週期'],...groups()[0].slice(4)])}</div>`
 }
-function compare(){
-let ref=refs[t]||{}
-return box(title('固定參考')+groups().flat().map(a=>field(a[0],value(a,ref)+(value(a)!==value(a,ref)?'　<span class="mint">已變更</span>':''))).join('')+B('以目前草稿更新參考','refs[t]={...drafts[t]};draw()'))
+function switches(){
+return row((t===3?B('交接','settings(1)','soft'):'')+B('行為','settings(2)','soft')+B('環境','settings(3)','soft')+B('動態研究','settings(4)','soft')+B('範圍','scopeView()','soft')+(opt?B('尋優條件','settings(5)','soft'):''))
 }
+function scopeView(){overlay('研究範圍',field('結構',value(current()[0]))+field('自動探索',[['指標參數'],['因子子集與進退集合'],['引擎協作與配置'],[common()?'X × Y':'X',...groups()[0].slice(4).filter(a=>!v(a[0])).map(a=>a[0])],['行為參數']][t].concat(v('每日重設 ETF')?[]:['每日倍數 L']).join(' × '))+field('取樣','可遍歷時逐一計算，否則先全域取樣再加密。')+summary())}
+function plot(){
+let vals=[[3,5,4,8,9,7,5,4,2,-1,2,3],[13,15,19,17,14,18,21,20,24,27,24,28]],xs=['10','15','20','25','30','35','40','45','50','55','60','65']
+return `<div class="between"><b>${['指標週期','因子週期','引擎權重 (%)','EMA 週期 X','每日倍數'][t]}</b><small>示例</small></div><svg class="plot" viewBox="0 0 540 245" role="img" aria-label="超額年化報酬率與最大回撤">${[20,70,120,170,220].map((y,i)=>`<path d="M36 ${y}H530" stroke="#e2e8ea"/><text x="28" y="${y+4}" font-size="12" fill="#6a7882" text-anchor="end">${10-10*i}</text>`).join('')}${vals.map((a,j)=>`<path d="M36 70 L${a.map((z,i)=>`${36+i*44} ${70+(j?1:-1)*5*z}`).join(' L')} L520 70Z" fill="${j?'#e6a078':'#20977e'}" opacity=".13"/><polyline points="${a.map((z,i)=>`${36+i*44},${70+(j?1:-1)*5*z}`).join(' ')}" fill="none" stroke="${j?'#c66c36':'#007c67'}" stroke-width="2.8"/>`).join('')}<path d="M${36+period*44} 14V222" stroke="#415264" stroke-dasharray="4 4"/>${xs.map((x,i)=>`<text x="${36+i*44}" y="240" text-anchor="middle" font-size="12" fill="#536575">${t===4?(1+i*.25).toFixed(2):x}</text><rect x="${14+i*44}" width="44" height="245" fill="transparent" onclick="period=${i};draw()" style="cursor:pointer"/>`).join('')}</svg><div class="between"><span class="mint">超額年化報酬率　<b>${vals[0][period]} 百分點</b></span><span class="amber">最大回撤　<b>−${vals[1][period]}%</b></span></div>`
+}
+function pool(){
+let g=groups()[0],a=g[Math.min(focus,g.length-1)]
+return `<div class="cols"><div class="stack">${g.map((p,i)=>B(p[0],`focus=${i};draw()`,a===p?'on':'ghost')).join('')}</div><div class="stack">${title(a[0])}<div class="pool">${a[1].split('|').map((s,i)=>B(s,`edit('${a[0]}',${i})`,i===v(a[0])?'on':'')).join('')}</div></div></div>`
+}
+function matrix(){
+let g=groups()[0],a=g[Math.min(axis,g.length-1)]
+return `<div class="between">${title('比較項目')}<select style="width:auto" aria-label="比較項目" onchange="axis=this.selectedIndex;draw()">${g.map(p=>`<option ${p===a?'selected':''}>${p[0]}</option>`).join('')}</select></div><div class="sheet"><table><thead><tr><th>${a[0]}</th><th>超額年化報酬率（百分點）</th><th>最大回撤</th></tr></thead><tbody>${a[1].split('|').map((s,i)=>`<tr class="${i===v(a[0])?'sel':''}"><td>${B(s,`edit('${a[0]}',${i})`,i===v(a[0])?'on':'ghost')}</td>${s==='未指定'||s.includes('自動')||s.includes('比較')?'<td>—</td><td>—</td>':`<td><div class="between"><i class="barline" style="background:#118c78;width:${[46,68,27,52,38,24,54,36][i]}%"></i>${[6,9,4,7,5,3,8,5][i]}</div></td><td>−${[19,29,13,22,16,21,25,18][i]}%</td>`}</tr>`).join('')}</tbody></table></div>`
+}
+function bands(){
+return ['高於慢線','高波動','持有部位'].map((x,i)=>`<div class="row"><span style="width:80px">${x}</span><div class="track">${Array.from({length:12},(_,j)=>`<i style="background:${['011101101110','010011001110','001111000111'][i][j]==='1'?['#188b76','#dfa062','#59799b'][i]:'#edf1f3'}"></i>`).join('')}</div></div>`).join('')
+}
+function delta(){
+return `<div class="between">${title('參考與草稿')}${B('固定目前設定','refs[t]={...drafts[t]};draw()','soft')}</div><div class="sheet"><table><thead><tr><th></th><th>參考</th><th>草稿</th></tr></thead><tbody>${groups()[0].concat(groups()[1],t===4?[]:groups()[2]).map(a=>`<tr class="${value(a,refs[t]||{})===value(a)?'':'changed'}"><td>${a[0]}</td><td>${value(a,refs[t]||{})}</td><td>${sel(a)}</td></tr>`).join('')}</tbody></table></div>`
+}
+
 function draw(){
 let ready=stage===2&&runs[t]?.key===key()
-$('head').innerHTML=`<nav class="tabs">${names.map((s,i)=>B(`<span>${letters[i]}</span>`+s,`location.hash='${letters[i]}'`,i===page?'on':'')).join('')}</nav><div class="guide"><b>新版流程</b><p>${['左側編輯，右側即時核對規則與自動搜尋範圍。','依序選結構、核對規則、預覽結果，隨時可返回修改。','點選邏輯節點切換研究層級。行為、環境與觀察獨立設定。','建立多份研究草稿，從清單重開先前的任務。','左側保留初始設定，右側修改並核對差異。'][page]}</p><span class="badge">設計試用 · 虛構資料 · 不執行運算</span></div>`
-let top=`<div class="between top"><div><div class="crumb">操縱變因搜尋系統　/　${opt?'尋優':'研究'}　/　${types[t]}</div><h1>${themes[t]}</h1></div>${row(B('研究','opt=false;stage=0;if(tab===5)tab=0;draw()',!opt?'on':'')+B('尋優','choose(5)',opt?'on':'')+B('任務 '+tasks.length,'records(false)')+B('成品庫 '+lib.length,'records(true)'))}</div>`
-let typeNav=`<div class="${page===2?'panel branch':'navpick'}">${types.map((x,i)=>(page===2&&i?`<span class="arrow">${i===4?'＋':'→'}</span>`:'')+B(x+'研究',`openType(${i})`,i===t?'on':'')).join('')}${B('動態研究','choose(4)',tab===4?'on':'')}</div>`
-let proceed=issue()?`<div class="note">${issue()}</div>${B('回到結構','choose(0)')}`:B('預覽'+(opt?'尋優':'研究')+'結果 →','run()','primary')
-let l=box(nav()+editor()),r=box(ready?result()+B('返回設定','stage=0;draw()'):plan()+proceed),body=''
-if(page===0)body=`<div class="dual jobs2">${l+r}</div>`
-if(page===1)body=`<div class="wide stack" style="width:100%"><div class="steps">${['建立與設定','核對範圍','結果與保存'].map((s,i)=>B((i+1)+'　'+s,i===2?'run()':`stage=${i};draw()`,stage===i?'on':'')).join('')}</div>${stage===0?box(nav()+editor()+B('下一步 · 核對範圍','stage=1;draw()','primary')):r}</div>`
-if(page===2)body=box(nav()+`<div class="dual"><div class="stack">${editor()}</div>${r}</div>`)
-if(page===3)body=`<div class="grid">${box(title('任務清單')+B('＋ 同類新草稿','drafts[t]={};openType(t)')+list(false))}<div class="stack">${l+r}</div></div>`
-if(page===4)body=`<div class="dual">${compare()}<div class="stack">${l+r}</div></div>`
-$('app').innerHTML=top+`<div class="stack">${typeNav}${body}</div><footer>第四階段 · 各類草稿獨立保留。切換設計沿用同一草稿，重新整理清空。試用選項為代表案例，正式範圍見設計文件。</footer>`
+$('head').innerHTML=`<div class="between"><div class="row">${names.map((s,i)=>B(letters[i]+'　'+s,`location.hash='${letters[i]}'`,page===i?'on':'')).join('')}</div><small>介面提案　·　虛構數據</small></div>`
+let top=`<div class="between tool"><div class="row"><select aria-label="研究對象" onchange="axis=focus=0;openType(this.selectedIndex)">${types.map((x,i)=>`<option ${i===t?'selected':''}>${x}</option>`).join('')}</select><div class="segment">${B('研究','opt=false;stage=0;draw()',!opt?'on':'')+B('尋優','opt=true;stage=0;draw();settings(5)',opt?'on':'')}</div></div>${row(B('任務'+(tasks.length?' '+tasks.length:''),'records(false)','ghost')+B('成品庫'+(lib.length?' '+lib.length:''),'records(true)','ghost')+(ready?B('回到設定','stage=0;draw()','primary'):B(opt?'開始尋優':'開始研究','run()','primary')))}</div>`
+let warn=issue()?`<div class="warn">${issue()} ${B('修正','settings(0)','link')}</div>`:''
+let content
+if(ready)content=box(result(),'wide')
+else{
+let left=box(source()+rules()+warn+switches())
+content=[`<div class="canvas">${left+box(plot())}</div>`,
+box(pool()+warn)+box(`<div class="between">${title('已選')}${switches()}</div>${source()}<div class="tri">${groups()[0].map((a,i)=>B(`<small>${a[0]}</small><br>${value(a)}`,`focus=${i};draw()`,'job')).join('')}</div>`),
+box(warn+matrix()+`<div class="between ins">${B('編輯結構','settings(0)')}${switches()}</div>`),
+`<div class="canvas">${box(title('持倉歷程')+bands()+`<div>${entries(dyn.slice(0,4))}</div>`+B('延續與衰退','settings(4)','soft'))+left}</div>`,
+box(warn+delta()+`<div class="between">${B('引用來源','settings(0)')}${switches()}</div>`)][page]
 }
-window.onhashchange=()=>{page=Math.max(0,letters.indexOf(location.hash.slice(1)));draw();scrollTo(0,0)}
+$('app').innerHTML=top+`<div class="stack frame">${content}</div>`
+}
+window.onhashchange=()=>{page=Math.max(0,letters.indexOf(location.hash.slice(1)));stage=0;draw();scrollTo(0,0)}
 draw()
 
 </script></html>
