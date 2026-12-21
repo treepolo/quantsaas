@@ -1,172 +1,227 @@
-<!doctype html>
-<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>操縱變因搜尋系統 · 五套介面試用</title>
-<style>
-*{box-sizing:border-box}html{color-scheme:dark;--bg:#090f19;--panel:#101a29;--tile:#172337;--line:#28374c;--muted:#9bacbf;--mint:#50e0c0;--amber:#fac081;--ink:#edf5ff}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.58 "Segoe UI","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}button,select{font:inherit;border:1px solid var(--line);background:var(--tile);border-radius:7px;padding:8px 13px;color:inherit;cursor:pointer;transition:background .12s}button:hover,select:hover{border-color:#70b5bb;background:#233349}button:focus-visible,select:focus-visible{outline:3px solid #ffda82;outline-offset:2px}button.on,.on{background:#133b3d;color:var(--mint);border-color:#2f867d}button.primary{background:var(--mint);color:#042e2a;border-color:transparent;font-weight:700}button.primary:hover{background:#8ef3dc}.link{border:0;background:none;color:var(--mint);padding:5px}.dim,small{color:var(--muted)}small{font-size:12px}.mint{color:var(--mint)}.amber{color:var(--amber)}strong{font-weight:650}h1,h2,h3,p{margin:0}h1{font-size:23px;letter-spacing:.02em}h2{font-size:17px}h3{font-size:15px}p{color:#b4c5d8}b{font-weight:650}header{border-bottom:1px solid var(--line);background:#0e1725}.wrap{max-width:1510px;padding:0 clamp(14px,3vw,50px);margin:auto}.row,.between,.tabs,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:9px}.between{justify-content:space-between}.tabs{padding:15px 0;gap:6px}.tabs button{font-weight:600;flex:1;white-space:nowrap;padding:10px}.mark{width:31px;height:31px;border-radius:9px;background:var(--mint);display:grid;place-items:center}.tabs button span{font:700 13px monospace;opacity:.78;margin-right:8px}.badge{font-size:12px;color:var(--amber);border:1px solid #674932;background:#2c221e;border-radius:6px;padding:3px 8px}.guide{font-size:14px;padding:0 0 14px;display:flex;align-items:center;gap:12px}.guide b{color:var(--mint);flex:none}.guide p{flex:1}.top{padding:20px 0 15px}.crumb{font-size:12px;color:var(--muted);margin-bottom:4px}.panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}.stack{display:flex;flex-direction:column;gap:14px;min-width:0}.grid,.dual,.tri{display:grid;gap:16px;align-items:start}.grid{grid-template-columns:278px minmax(0,1fr)}.dual{grid-template-columns:repeat(2,minmax(0,1fr))}.tri{grid-template-columns:repeat(3,minmax(0,1fr))}.rail{display:grid;gap:8px}.rail button,.field{text-align:left;background:#0c1522;padding:12px;border:1px solid var(--line);border-radius:8px;min-width:0}.rail button.on{border-color:#3ba291;background:#103233}.field small,.rail small{display:block;margin-bottom:3px}.field b{display:block}.rule{font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:6px}.rule+.rule{margin-top:7px}.actions button,.compact{font-size:13px;padding:7px 11px}.bar{height:6px;border-radius:8px;background:#233149;overflow:hidden;margin:10px 0}.bar i{display:block;background:var(--mint);height:100%}.hr{border-top:1px solid var(--line);padding-top:14px}.focus{background:#122239;border:1px solid #314863;border-radius:9px;padding:14px}.price{display:block;font-size:clamp(20px,2vw,29px);font-weight:650;line-height:1.3}.map{display:grid;grid-template-columns:40px repeat(6,minmax(0,1fr));gap:4px;margin-top:12px;align-items:center;text-align:center;font-family:Consolas,monospace;font-size:12px}.map button{font:600 13px/1.1 Consolas,monospace;padding:0;min-width:0;min-height:37px;border:2px solid transparent;border-radius:4px;color:#fff}.map button:hover{filter:brightness(1.26)}.map button.pick{border-color:white;box-shadow:0 0 0 1px #fff}.chart{background:#0b1421;border:1px solid #223147;padding:14px;border-radius:9px;min-width:0}.legend{height:5px;max-width:90px;flex:1;border-radius:8px}.metrics{display:flex;flex-wrap:wrap;gap:12px 25px;align-items:center}.metrics>div{flex:1;min-width:100px}.steps{display:flex;gap:8px;flex-wrap:wrap}.steps button{flex:1;text-align:left;white-space:nowrap}.steps .num,.num{font:600 12px monospace;letter-spacing:.09em;color:#93b8dc;margin-right:7px}.steps button.on .num{color:var(--mint)}.wide{max-width:1120px;margin:auto}.branch{background:radial-gradient(#273951 1px,transparent 1px) 0 0/16px 16px,#0c1624;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;padding:25px 12px}.node{min-width:132px;padding:13px;text-align:left;background:#172337;display:grid;gap:3px}.arrow{color:var(--mint);font-size:22px}.sheet{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;white-space:nowrap}td,th{padding:10px 11px;border-bottom:1px solid var(--line)}th{color:#a9bad0;font-weight:500;background:#0d1725}td:first-child,th:first-child{text-align:left}tr.sel{background:#103036}td button{padding:4px 9px;font-size:13px}.bigchoice{display:flex;flex-direction:column;gap:9px;text-align:left;padding:16px}.bigchoice span{font-size:22px}.split{display:grid;gap:15px;grid-template-columns:minmax(0,1fr) 275px}.tag{display:inline-flex;align-items:center;border-radius:5px;color:#a5c8ed;background:#192e48;padding:3px 8px;font-size:12px}.hint{padding:12px 15px;border-left:3px solid #5297c6;background:#132239;line-height:1.75}.delta{border-color:#28665f;background:#0e272b}.spark{width:100%;height:auto;display:block}.inline{display:inline-block}.pair{display:flex;gap:12px;justify-content:space-between;align-items:center}.pair select{flex:1;min-width:0}.jobs{grid-template-columns: minmax(0,1.45fr) minmax(0,1fr)}.job{padding:13px;background:#0b1523;border-radius:8px;border:1px solid var(--line);text-align:left}.job .price{font-size:19px}footer{padding:18px 0 34px;font-size:12px;color:var(--muted)}dialog{width:min(730px,94vw);padding:22px;border:1px solid #45607b;border-radius:14px;background:#101c2d;color:var(--ink);max-height:90vh}dialog::backdrop{background:#020812c9}dialog .between:first-child{margin-bottom:15px}.note{color:var(--amber);font-size:13px}.plot{margin:8px 0}.tabline{border-bottom:1px solid var(--line);padding-bottom:10px}.label{font-size:12px;color:#95b6d9;letter-spacing:.08em}.navpick{display:flex;flex-wrap:wrap;gap:6px}.navpick button{flex:1;white-space:nowrap}.save{border-color:#358e81}.muted{opacity:.75}
-@media(max-width:1110px){.grid{grid-template-columns:240px minmax(0,1fr)}.grid .maps,.jobs,.split{grid-template-columns:1fr}.tabs{flex-wrap:wrap}.tabs .brand{width:100%}.guide{flex-wrap:wrap}.panel{padding:14px}}
-@media(max-width:760px){.grid,.dual,.tri{grid-template-columns:1fr}.tabs button{font-size:13px;padding:7px}.tabs button span{margin-right:4px}.guide{display:block}.guide p{margin:6px 0}.branch{display:grid;grid-template-columns:1fr}.arrow{font-size:0;text-align:center}.arrow:after{content:'↓';font-size:18px}.map{gap:3px;grid-template-columns:33px repeat(6,minmax(0,1fr))}.map button{font-size:11px}.row{gap:6px}.metrics{gap:10px}.price{font-size:21px}.panel{padding:12px}.chart{padding:10px}.actions button{padding:7px 9px}.steps button{font-size:12px}.top{gap:12px}.tabs .brand{margin-bottom:4px}h1{font-size:20px}.grid .rail{grid-template-columns:repeat(2,minmax(0,1fr))}.field{padding:10px}.steps .num{margin-right:4px}}
-.jobs2{grid-template-columns:minmax(320px,2fr) minmax(0,3fr)}select{width:100%;min-width:0}label{min-width:0}.navpick button{font-size:13px}.rule span{text-align:right;max-width:70%}summary{cursor:pointer;color:var(--mint)}.job{overflow-wrap:anywhere}.stack>button.primary{min-height:44px}@media(max-width:840px){.jobs2{grid-template-columns:1fr}} </style>
-<style>
-html{color-scheme:light;--bg:#f4f5f7;--panel:white;--tile:white;--line:#dde2e7;--ink:#162834;--mint:#007a66;--amber:#ae4b24;--muted:#5d6c79}
-body{font:15px/1.55 "Segoe UI","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}
-header{background:#142333;color:white;border:0}header button{background:transparent;color:#bdccda;border:0}header button.on,header button:hover{background:#314456;color:white}header small{color:#c6d2df}header .between{padding:9px 0}.wrap{max-width:1330px}button,select{min-width:0;max-width:100%;background:white;border-radius:6px;padding:7px 11px}button:hover,select:hover,.on,button.on{background:#e7f5f0;color:#006e5a;border-color:#b7ded5}button.primary{color:white}button.primary:hover{background:#006451}button:focus-visible,select:focus-visible{outline-color:#108e8a}p,small{color:var(--muted)}.panel,.field,.focus,.job,.hint,dialog,th{background:white;color:var(--ink);border-color:var(--line)}.field,.hint,th{background:#f6f8f9}.panel{border-radius:10px;padding:22px;gap:18px}.job{color:var(--ink)}.note{color:#ae3723}.tool{margin:24px 0;gap:14px}.tool select{font-weight:700;font-size:20px;background:none;border:0;padding-left:0;width:auto}.ghost{background:transparent;border-color:transparent}.segment{display:inline-flex;background:#e6eaee;padding:3px;border-radius:8px}.segment button{background:none;border:none;color:#627180;padding:5px 15px}.segment .on{background:white;color:#173543;box-shadow:0 1px 3px #17243320}
-.entry{display:grid;align-items:center;grid-template-columns:minmax(104px,1fr) minmax(0,2fr);gap:12px;min-height:52px;border-bottom:1px solid #ebeff2;padding:6px 0}.entry select,.entry button,.cell{color:#006c60;font-weight:600;border-color:transparent;background:#f1f8f6;text-align:left;width:100%}.entry select:hover,.cell:hover{border-color:#72b9aa}.entry:last-child{border-bottom:none}.entry>span{font-size:14px}.sheet td{text-align:left}.sheet tr.sel{background:#e1f6ee}.sheet table{font-size:14px}.sheet td,.sheet th{padding:12px}.canvas{display:grid;gap:20px;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}.canvas>*{min-width:0}.segment button{white-space:nowrap}.price{font-size:22px}.number{font-size:20px;font-weight:600}.headline{font-size:17px;font-weight:700}.plot{width:100%;display:block;max-height:280px}.legendDot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}.tiny{font-size:13px}.link{font-weight:600}.soft{background:#eef2f5;border:0}.pool{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.pool button{text-align:left;padding:16px}.flow{display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:center;gap:8px}.flow>span{text-align:center;color:#94a2b0}.barline{display:block;height:9px;border-radius:2px}.ins{border-top:1px solid var(--line);padding-top:14px}.frame{margin:0 auto 32px}.frame h2{font-size:18px}dialog{width:min(760px,94vw)}dialog .stack{min-width:0}.cols{display:grid;gap:20px;grid-template-columns:220px minmax(0,1fr)}.cols button{text-align:left}.changed{background:#fff5df}.sheet select{min-width:120px}.dim{font-size:14px}.gridLine{border-bottom:1px solid var(--line);padding-bottom:11px}.track{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;flex:1}.track i{height:20px;border-radius:2px}.warn{color:#ad391c;font-size:14px}
-@media(max-width:880px){.canvas,.cols{grid-template-columns:1fr}.panel{padding:15px}.tool{margin:15px 0}.entry{grid-template-columns:96px minmax(0,1fr);gap:5px}.tool select{font-size:18px}.tool button{font-size:13px;padding:6px 8px}.pool button{padding:9px}.frame{gap:12px}.cols>.stack{flex-direction:row;flex-wrap:wrap}.flow{gap:3px;grid-template-columns:minmax(0,1fr) 12px minmax(0,1fr)}header button{padding:5px 9px}.sheet td{padding:8px}.entry select{padding:8px 4px}}
-</style><header><div id="head" class="wrap"></div></header>
-<main class="wrap" id="app"></main>
-<dialog id="modal"></dialog>
-<script>
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>量化研究 · 五套設計</title><style>
+*{box-sizing:border-box}html{color-scheme:dark;--bg:#090f18;--p:#111c2a;--l:#263648;--mut:#99acc3;--a:#50e3bd;--r:#ff829b;--b:#88b1ff;--y:#efbf73}body{margin:0;background:var(--bg);color:#e7effa;font:14px/1.5 "Segoe UI","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}header{background:#101a27;border-bottom:1px solid var(--l)}main,header>div{max-width:1690px;margin:auto;padding:0 clamp(12px,2.4vw,42px)}button,select,input{background:#19283b;border:1px solid var(--l);border-radius:6px;padding:7px 11px;color:inherit;cursor:pointer;font:inherit;min-width:0;max-width:100%}input{width:105px}input[type=checkbox]{width:auto;accent-color:var(--a)}button:hover,select:hover{border-color:#518b91;background:#203449}button.on{color:var(--a);border-color:#36756d;background:#163836}.go{color:#042820;background:var(--a);border:0;font-weight:700}.go:hover{background:#9cf3dc}.flat,.nav button,.tabs button{background:none;border-color:transparent;color:var(--mut)}.flat:hover,.nav button:hover,.tabs button:hover{color:var(--a)}.nav button.on{background:#203447;border-color:transparent;color:white}.tabs button{padding:11px 9px;border-radius:0;font-size:15px}.tabs button.on{border-color:transparent;border-bottom:2px solid var(--a);background:none;color:white}.nav{padding-block:10px}.nav button,.small button,.small select,.small input{font-size:13px;padding:5px 9px}.row,.bt,.tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bt{justify-content:space-between}.bar{padding:14px 0}.stack{display:flex;flex-direction:column;gap:14px;min-width:0}.grid,.wall,.split,.strip,.quads,.pair{display:grid;gap:13px;grid-template-columns:repeat(2,minmax(0,1fr))}.wall{grid-template-columns:repeat(3,minmax(0,1fr))}.quads{grid-template-columns:repeat(4,minmax(0,1fr))}.strip{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.split{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}.rev{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}.grid>*,.wall>*,.split>*,.pair>*{min-width:0}.panel,.tile,dialog{background:var(--p);border:1px solid var(--l);border-radius:10px;padding:16px;min-width:0}.tile{padding:12px 14px;cursor:pointer}.tile:hover{border-color:#6b91ac}.tile.active{border-color:#43b99d;background:linear-gradient(125deg,#123335,#11202e);box-shadow:inset 3px 0 #48c5a8}.tile button{background:none;border:0;font-weight:650;text-align:left;padding:0}.tile svg{width:100%;display:block;max-height:146px}.strip .tile{padding:11px}.strip .bt{display:grid;gap:3px}.strip .nums{font-size:14px}h1,h2,h3,p{margin:0}h1{font-size:19px}h2{font-size:16px}h3{font-size:14px}p,small,.mut{color:var(--mut)}small,.tiny{font-size:12px}.a{color:var(--a)}.r{color:var(--r)}.b{color:var(--b)}.y{color:var(--y)}.nums,.big{font:600 16px Consolas,monospace;white-space:nowrap}.big{font-size:22px}.brand{letter-spacing:1px;font-weight:650;font-size:16px}.tag{font-size:12px;color:var(--y);background:#332a1e;padding:3px 7px;border-radius:5px}.divider{border-bottom:1px solid var(--l)}.title{margin-bottom:11px}.chart{width:100%;display:block;min-width:470px}svg text{font:11px "Segoe UI","Microsoft JhengHei",sans-serif;fill:var(--mut)}svg [onclick]{cursor:pointer}.sheet{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:8px;border-bottom:1px solid var(--l)}th{font-size:12px;color:var(--mut);font-weight:500}.field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;flex-wrap:wrap}.field>span{color:var(--mut)}.field select{flex:1;max-width:230px}.sub{background:#0d1622;padding:12px;border:1px solid var(--l);border-radius:8px}.heat{display:grid;gap:3px;align-items:center;text-align:center}.heat button{padding:5px 1px;border:1px solid transparent;border-radius:3px;font:12px/1.35 Consolas,monospace}.heat button.pick{border-color:white}.heat button:hover{filter:brightness(1.3)}dialog{width:min(900px,96vw);max-height:90vh;color:inherit;padding:21px}dialog::backdrop{background:#040910cd;backdrop-filter:blur(3px)}summary{cursor:pointer;color:var(--b)}footer{height:32px}.mark{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}.rail{background:#26384c;border-radius:8px;height:6px;overflow:hidden}.rail i{display:block;height:100%;background:var(--a)}
+@media(max-width:1150px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1fr}.nav button{padding:6px}.wall,.quads{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:810px){.pair,.grid{grid-template-columns:1fr}.nav .brand{display:none}.tabs button{padding:7px 4px;font-size:14px}.panel,dialog{padding:12px}.nav{gap:4px}.nav button{font-size:12px;padding:5px}.wall,.strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile{padding:9px}.tile .bt{display:grid;gap:3px}.tile .nums{font-size:14px}.row,.bt{gap:6px}.stack{gap:10px}.bar{padding:10px 0}button,select{font-size:13px;padding:6px 8px}.big{font-size:19px}}
+</style><header><div class="nav bt" id="head"></div></header><main id="app"></main><dialog id="modal"></dialog><script>
 
-const $=id=>document.getElementById(id),letters='ABCDE',names=['規則配對','元件選取','比較矩陣','時間軸','差異表'],types=['因子','引擎','模型','策略','行為'],themes=['一組進退如何同時使用多個指標？','因子分別用 AND 或 OR，結果差多少？','兩顆引擎如何接力與分配資金？','兩條調度規則都成立時，如何分配模型？','同樣的初始曝險，實際持有有何不同？']
-let page=Math.max(0,letters.indexOf(location.hash.slice(1))),t=3,tab=0,stage=0,mode=0,chosen=0,win=1,lib=[],tasks=[],refs=[],runs=[],drafts=types.map(()=>({})),opt=false
-const B=(txt,act,c='')=>`<button class="${c}" onclick="${act}">${txt}</button>`,box=(s,c='')=>`<section class="panel stack ${c}">${s}</section>`,field=(a,b)=>`<div class="field"><small>${a}</small>${b}</div>`,row=s=>`<div class="row">${s}</div>`,note=s=>`<div class="hint">${s}</div>`,title=s=>`<h2>${s}</h2>`,v=k=>drafts[t][k]??0
-const logic=[
-[['進場','收盤 ＞ EMA(N) 且 RSI(P) ＜ H|收盤 ＞ EMA(N)|RSI(P) ＜ H'],['出場','收盤 ＜ EMA(N) 且 RSI(P) ＞ H|收盤 ＜ EMA(N)|RSI(P) ＞ H|收盤 ＞ EMA(N)'],['門檻與週期','進退共用各自參數，聯合搜尋']],
-[['加入因子','趨勢 ＋ 動能 ＋ 突破|趨勢 ＋ 動能|動能 ＋ 突破'],['子集','所有非空子集|只比較兩因子|選定的完整集合'],['進場集合','研究 AND 和 OR|固定 AND|固定 OR'],['出場集合','研究 AND 和 OR|固定 OR|固定 AND']],
-[['引擎組','趨勢 ＋ 反彈|趨勢 ＋ 突破|趨勢 ＋ 反彈 ＋ 突破'],['啟動','比較 OR、AND、多數決|任一有效|全部有效|嚴格過半'],['解除','全部無效|任一無效|研究合法的解除方式'],['資金','比較三種分配|共同持倉|固定比例|有效引擎動態分配'],['衝突','研究適用處理方式|多空抵銷|多空獨立|多方優先|空方優先|引擎優先|空手|維持']],
-[['模型 A','趨勢接力|動能共振'],['模型 B','低位反彈|防守配置'],['調度條件','收盤 ≥ EMA(X) 選 A，＜ EMA(Y) 選 B|收盤 ＞ EMA(X) 選 A，＜ EMA(Y) 選 B'],['週期關係','X、Y 獨立搜尋，允許相等|共用同一週期'],['重疊','自動研究|兩模型等權|優先 A|優先 B|未指定'],['缺口','自動研究|空手|維持配置，初始空手|指定 B|未指定']],
-[['邏輯來源','策略 · 雙模型切換|模型 · 趨勢接力|引擎 · 趨勢|因子 · 多指標'],['比較','邏輯與行為聯合搜尋|固定來源邏輯，觀察行為差異']]
-]
-const hand=[['未選期間','持續更新|重新建立|兩種皆研究'],['參與','跟隨目前狀態|等下一次進場|兩種皆研究'],['交接','按淨差調整|原部位延續至退出|線性逐步交接|非線性逐步交接|全部研究'],['風控參考','延續原參考|重設參考起點|兩種皆研究']]
-const behavior=[['方向','做多|做空|分開研究多空'],['每日重設 ETF','自動搜尋倍數 L，含非整數|固定 1 倍|固定 2 倍'],['投入比例','全倉|固定半倉|自動搜尋比例|目標波動率'],['調倉','不再平衡（僅依進退）|定期調整|依偏離門檻調整'],['停損','關閉|固定|移動|ATR'],['停利','關閉|固定|移動'],['退出後','等待下次進場|冷卻 N 根後跟隨|冷卻 N 根後等新事件|自動比較三種']]
-const env=[['行情','示例標的甲 · 日線|示例標的乙 · 日線'],['計分','共同可比較期間|共同區間後半段'],['成交','次開成交|收盤成交假設'],['交易成本','手續費與滑價皆零|各 5 個基點'],['期末','只標市值|統計結算|實際清算']]
-const dyn=[['時間觀察','連續回測切片|每窗獨立啟動|兩種並列'],['窗口','自動研究長度|逐根滾動|分年度'],['市況','高於慢線|高波動|兩者交集'],['歸因','逐段報酬|進場狀態|出場狀態'],['延續性','比較過去與後續|追蹤區域漂移']]
-const goal=[['目標','帕累托前緣|最大超額年化報酬率|最小回撤深度'],['回撤上限','30%|20%|10%|不限制'],['檢驗','穩定性與前推驗證|前推驗證']]
-const common=()=>!v('週期關係'), visible=([k])=>!(k==='退出後'&&!v('停損')&&!v('停利')||k==='重疊'&&!common()||k==='缺口'&&!common()&&!v('調度條件'))
-function current(){
-let g=logic[t].map(x=>[...x]),i=drafts[t].source
-if(i!=null){
-let tag='成品 '+(i+1)
-g[0][1]=t===1?tag+' ＋ 動能 ＋ 突破|'+tag+' ＋ 動能':t===2?tag+' ＋ 反彈|'+tag+' ＋ 突破':tag
+const $=id=>document.getElementById(id),B=(s,a,c='')=>`<button class="${c}" onclick="${a}">${s}</button>`,div=(s,c)=>`<div class="${c}">${s}</div>`,row=(s,c='')=>div(s,'row '+c),bt=(s,c='')=>div(s,'bt '+c),box=(s,c='')=>div(s,'panel '+c),stack=s=>div(s,'stack'),grid=(s,c='pair')=>div(s,c),h=s=>`<h2>${s}</h2>`,sm=s=>`<small>${s}</small>`,R=n=>Array.from({length:n},(_,i)=>i),buttons=(a,x,act)=>a.map((s,i)=>B(s,act(i),i===x?'on':'')).join(''),sel=(a,x,act,label)=>`<select aria-label="${label}" onchange="${act.replaceAll('@','this.selectedIndex')}">${a.map((s,i)=>`<option ${i===x?'selected':''}>${s}</option>`).join('')}</select>`,field=(s,x)=>`<label class="field"><span>${s}</span>${x}</label>`,esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),clone=structuredClone,wrap=s=>div(s,'sheet')
+const letters='ABCDE',layouts=['全景矩陣','接力對照','跨市場','參數切面','時間推移'],types=['因子','引擎','模型','策略','行為','動態'],subjects=['台灣加權','美國大盤','那斯達克','半導體','日本大盤','黃金'],groups=[['主要市場',[0,1,2,3]],['科技',[2,3]],['全部標的',[0,1,2,3,4,5]]]
+let page=Math.max(0,letters.indexOf(location.hash.slice(1))),t=2,view=0,cur=2,asset=0,grp=0,x=6,y=2,z=1,w=0,reg=0,attr=0,origin=2,indep=0,hover=80,ax=0,ay=1,limit=1,objective=0,saved=[],tasks=[],msg=''
+const colors=['#88b1ff','#efbf73','#50e3bd','#a9b7cc'],plus=n=>(n>0?'+':'')+n.toFixed(1),num=o=>`<span class="nums"><span class="a">${plus(o.r)}</span> <span class="r">${o.d.toFixed(1)}%</span></span>`,legend=`<span class="tiny"><span class="a">━ 超額年化報酬率（百分點）</span>　<span class="r">▰ 最大回撤</span>　<span class="mut">┄ 買進持有基準</span></span>`
+const sets=[['均線趨勢','低位反彈','區間突破','趨勢＋動能','動能反轉','波動收斂'],['趨勢','反彈','趨勢 ∧ 反彈','趨勢 ∨ 反彈','趨勢 ∧ 突破','三因子共振'],['趨勢引擎','反彈引擎','雙引擎接力','共同確認','固定分配','動態分配'],['趨勢模型','防守模型','均線切換','延續原配置','等權配置','逐步交接'],['全倉','半倉','目標波動率','移動停損','分批調倉','固定停利']]
+const source=()=>t===5?origin:t,names=()=>sets[source()],axes=()=>[['EMA 週期','確認根數','引擎週期','調度週期 X','訊號週期'][source()],'每日倍數','觀察窗口'],vals=[R(13).map(i=>10+i*10),[1,1.25,1.5,1.75,2,2.5,3],[26,52,78,104]],coord=()=>[x,y,z]
+function point(i,j,k){x=i;y=j;z=k;draw()}
+function changeType(i){if(timer)play();if(i===5)w=w||1;if(i===5&&t!==5)origin=t;t=i;cur=2;msg='';draw()}
+function modal(title,body){let m=$('modal');m.innerHTML=bt(h(title)+B('關閉 ×',"$('modal').close()",'flat'),'title')+body;if(!m.open)m.showModal()}
+function closePop(){$('modal').close()}
+function tab(i){if(timer)play();view=i;msg='';draw()}
+const svg=(width,height,s,c='chart')=>`<svg viewBox="0 0 ${width} ${height}" class="${c}">${s}</svg>`,line=(x,y,a,b,c='#2b3c4f',dash='')=>`<path d="M${x} ${y}L${a} ${b}" stroke="${c}" stroke-dasharray="${dash}"/>`,txt=(x,y,s,a='middle')=>`<text x="${x}" y="${y}" text-anchor="${a}">${s}</text>`,path=(p,c,width=2,dash='')=>`<polyline points="${p.join(' ')}" fill="none" stroke="${c}" stroke-width="${width}" stroke-linejoin="round" stroke-dasharray="${dash}"/>`,hit=(x,w,h,a,l)=>`<rect x="${x}" y="0" width="${w}" height="${h}" fill="transparent" onclick="${a}"><title>${l}</title></rect>`,dot=(x,y,c)=>`<circle cx="${x}" cy="${y}" r="3.5" fill="${c}" stroke="#091321"/>`
+const cache=new Map()
+function sample(i=cur,j=x,k=y,a=asset,u=w,q=z){
+let key=[source(),i,j,k,a,u,q,indep].join('/')
+if(cache.has(key))return cache.get(key)
+let eq=[100],bh=[100],dd=[0],lights=[[],[]],peak=100,trade=0,last=0,ex=0
+let len=u?vals[2][q]:156,start=u?Math.round((156-len)*(u-1)/5):0
+for(let m=0;m<len;m++){
+let n=m+start,phase=n*.135+.45*a,ret=.0021+.014*Math.sin(phase)+.026*Math.sin(n*1.71+a*.36)+.012*Math.cos(n*.51+a)+.003*Math.sin(a*2+n*.046)
+let fast=Math.sin(phase-.12*j)+.48*Math.sin(n*.64)>.04,rev=Math.cos(phase-.07*j)+.58*Math.cos(n*.8)>.35
+let on=[fast,rev,fast||rev,fast&&rev,fast||rev,fast||rev][i]
+lights[0].push(fast);lights[1].push(rev)
+let f=[1,1,1,1,(fast+rev)*.5,fast&&rev?.9:1][i]
+if(source()===4){on=fast;f=[1,.5,.72,.8,.64,.58][i]}
+let risk=on&&!(u&&indep&&!m)?vals[1][k]*f:0
+if(!last&&risk)trade++
+last=risk;ex+=risk
+let shock=.009*Math.sin(n*1.11+i*2+source())+.004*Math.cos(n*.14+j*.9+i)
+let gain=(ret+shock-.0049+.002*Math.sin(j*.61+i+source())+.0016*Math.sin(j*1.6+i*2))*risk
+eq.push(eq.at(-1)*(1+gain));bh.push(bh.at(-1)*(1+ret));peak=Math.max(peak,eq.at(-1));dd.push(100*(eq.at(-1)/peak-1))
 }
-return g
+let o={eq,bh,dd,lights,trade,ex:ex/len,r:100*((eq.at(-1)/100)**(52/len)-(bh.at(-1)/100)**(52/len)),d:Math.min(...dd),start}
+if(cache.size>3200)cache.clear();cache.set(key,o);return o
 }
-const groups=()=>[current(),t===3?hand:[],behavior,env,dyn,goal].map(g=>g.filter(visible)), captions=()=>[types[t]+'結構','模型交接','執行行為','環境','動態研究','尋優條件']
-function value([k,s],d=drafts[t]){return s.split('|')[d[k]||0]}
-function form(g){return g.map(([k,s])=>`<label class="stack" style="gap:4px"><small>${k}</small><select aria-label="${k}" onchange="edit('${k}',this.selectedIndex)">${s.split('|').map((x,i)=>`<option ${v(k)===i?'selected':''}>${x}</option>`).join('')}</select></label>`).join('')}
-function edit(k,i){drafts[t][k]=i;if(stage===2)stage=0;draw()}
+function selectCurve(i,j){cur=i;x=j;draw()}
+function wall(compact=false){
+let all=names().map((s,i)=>vals[0].map((n,j)=>sample(i,j))),mx=Math.max(10,...all.flat().map(o=>o.r)),mn=Math.min(-10,...all.flat().map(o=>Math.min(o.d,o.r)))
+let Y=v=>10+(mx-v)*91/(mx-mn),X=i=>12+i*27
+return grid(all.map((ar,i)=>{
+let a=ar[x],p=ar.map((o,j)=>[X(j),Y(o.r)]),d=ar.map((o,j)=>[X(j),Y(o.d)])
+let chart=svg(350,122,`<polygon points="12,${Y(0)} ${d.join(' ')} 336,${Y(0)}" fill="#ff708e" opacity=".17"/>`+line(7,Y(0),343,Y(0),'#8b99aa','4 4')+path(d,'#ef7992',1.4)+path(p,'#54e2c0',2.4)+line(X(x),4,X(x),102,'#708695','2 3')+dot(...p[x],'#54e2c0')+dot(...d[x],'#ff8196')+[0,3,6,9,12].map(j=>txt(X(j),118,vals[0][j])).join('')+ar.map((o,j)=>hit(X(j)-12,25,110,`event.stopPropagation();selectCurve(${i},${j})`,`${vals[0][j]} · ${plus(o.r)} / ${o.d.toFixed(1)}%`)).join(''),'')
+return `<section class="tile ${cur===i?'active':''}" onclick="cur=${i};draw()">${bt(B(names()[i],`event.stopPropagation();cur=${i};draw()`)+num(a))}${chart}${bt(sm(a.trade+' 次進場')+sm('平均曝險 '+(a.ex*100).toFixed(0)+'%'))}</section>`
+}).join(''),compact?'strip':'wall')
+}
+
+
+function equity(){
+let o=sample(),refs=[sample(0).eq,sample(1).eq,o.eq,o.bh],n=o.eq.length-1,min=Math.min(...refs.flat()),max=Math.max(...refs.flat()),X=i=>52+520*i/n,Y=v=>9+133*(max-v)/(max-min),index=Math.round(hover*n/100)
+let s=R(4).map(i=>line(52,10+i*44,572,10+i*44)+txt(43,14+i*44,(max-i*(max-min)/3).toFixed(0),'end')).join('')+refs.map((series,i)=>path(series.map((v,j)=>[X(j),Y(v)]),colors[i],i===2?2.6:1.4,i===3?'5 4':'')).join('')
+s+=line(52,156,572,156)+txt(44,171,'回撤','end')+`<polygon points="52,156 ${o.dd.map((v,j)=>[X(j),156-v*38/Math.max(1,-o.d)]).join(' ')} 572,156" fill="#df5e7e" opacity=".7"/>`
+s+=o.lights.map((a,i)=>txt(44,216+i*17,['趨勢','反彈'][i],'end')+a.map((v,j)=>`<rect x="${X(j)}" y="${206+i*17}" width="${520/n+.2}" height="12" fill="${v?colors[i]:'#213044'}"/>`).join('')).join('')
+s+=line(X(index),4,X(index),237,'#b8c7d9','3 3')+dot(X(index),Y(o.eq[index]),colors[2])+R(5).map(j=>txt(X(j*n/4),252,'W'+Math.round(o.start+j*n/4))).join('')+R(n).map(j=>hit(X(j),520/n,237,`hover=${(j+1)*100/n};draw()`,`${o.start+j+1} 週 · ${o.eq[j+1].toFixed(1)}`)).join('')
+return box(bt(h('資金曲線與接力')+B('逐筆追溯 ↗','trades()','flat'),'title small')+row([names()[0],names()[1],names()[cur],'買進持有'].map((v,i)=>`<span class="tiny"><i class="mark" style="background:${colors[i]}"></i>${v} ${refs[i][index].toFixed(1)}</span>`).join(''))+wrap(svg(600,260,s)))
+}
+function bars(){
+let list=groups[grp][1],step=535/list.length,all=list.map(a=>[1,3,6].map(u=>sample(cur,x,y,a,u))),top=Math.max(10,...all.flat().map(a=>Math.abs(a.r))),bot=Math.max(10,...all.flat().map(a=>-a.d))
+let s=line(42,118,577,118,'#77889c')+txt(34,18,'+'+Math.ceil(top),'end')+txt(34,122,0,'end')+txt(34,214,'−'+Math.ceil(bot),'end')
+s+=all.map((ar,i)=>{let l=42+i*step,wide=step/5
+return ar.map((o,j)=>{let dx=l+(j+1)*wide,u=o.r*98/top,d=-o.d*90/bot
+return `<g onclick="asset=${list[i]};w=${[1,3,6][j]};draw()"><title>${subjects[list[i]]} · ${plus(o.r)} / ${o.d.toFixed(1)}%</title><rect x="${dx}" y="${118-Math.max(0,u)}" width="${wide*.48}" height="${Math.abs(u)}" fill="#54e2c0"/><rect x="${dx+wide*.48}" y="118" width="${wide*.45}" height="${d}" fill="#e47790"/>${txt(dx+wide*.5,233,['初','中','末'][j])}</g>`}).join('')+txt(l+step/2,253,subjects[list[i]])}).join('')
+return box(bt(h('跨標的 × 滾動窗口')+sm(vals[2][z]+' 週 / 窗'),'title')+row(sm(names()[cur]+'　'+axes()[0]+' '+vals[0][x]+'　每日 '+vals[1][y]+' 倍'))+wrap(svg(600,260,s)))
+}
+const cell=(o,act,p)=>B(plus(o.r)+'<br>'+o.d.toFixed(1),act,p?'pick':'').replace('<button ',`<button style="background:hsl(${o.r<0?341:168} 52% ${Math.min(34,13+Math.abs(o.r)*.72)}%)" `)
+function heat(){
+let axis=[ax,ay],other=3-ax-ay
+let heads=vals[ax].map(n=>sm(n)).join(''),list=vals[ay].map((m,j)=>sm(m)+vals[ax].map((n,i)=>{let p=coord();p[ax]=i;p[ay]=j;let o=sample(cur,p[0],p[1],asset,w||6,p[2]);return cell(o,`w=w||6;point(${p})`,coord()[ax]===i&&coord()[ay]===j)}).join('')).join('')
+return box(bt(h('參數地形')+row(['X','Y'].map((v,i)=>sm(v)+sel(axes(),axis[i],`swapAxis(${i},@)`,v)).join('')+sm(axes()[other])+sel(vals[other],coord()[other],`slice(${other},@)`,'切面'),'small'),'title')+wrap(`<div class="heat" style="grid-template-columns:46px repeat(${vals[ax].length},minmax(43px,1fr))">${sm('Y / X')+heads+list}</div>`)+bt(sm('上排超額百分點 · 下排回撤 %')+sm('窗口 '+(w||6))))
+}
+function swapAxis(i,j){if(!i){if(j===ay)ay=ax;ax=j}else{if(j===ax)ax=ay;ay=j}draw()}
+function slice(i,j){let a=coord();a[i]=j;w=w||6;point(...a)}
+function rolling(){
+let arr=R(6).map(j=>R(13).map(i=>sample(cur,i,y,asset,j+1)))
+return box(bt(h('參數隨時間的變化')+row(sel(vals[2].map(x=>x+' 週'),z,'z=@;w=w||6;draw()','窗口')+B('下一窗 →','w=w%6+1;draw()'),'small'),'title')+wrap(`<div class="heat" style="grid-template-columns:58px repeat(13,minmax(43px,1fr))">${sm('起始週')+vals[0].map(sm).join('')+arr.map((a,j)=>sm('W'+a[0].start)+a.map((o,i)=>cell(o,`w=${j+1};x=${i};draw()`,w===j+1&&x===i)).join('')).join('')}</div>`)+row(sm('市場狀態')+sel(['年線上下','年線斜率','高低波動'],reg,'reg=@;draw()','狀態')+sel(['逐段報酬','進場狀態','出場狀態'],attr,'attr=@;draw()','歸因')+sel(['連續切片','獨立啟動'],indep,'indep=@;w=w||6;draw()','起點')+B('狀態與延續性 ↗','stateView()','flat'),'small'))
+}
+function stateView(){
+let s=sample(),g=[0,0],cnt=[0,0],n=s.eq.length-1
+for(let i=0;i<n;i++){
+let j=i
+if(attr===1)while(j>0&&s.eq[j]!==s.eq[j-1])j--
+if(attr===2)while(j<n-1&&s.eq[j+2]!==s.eq[j+1])j++
+let a=reg===0?s.bh[j]>=s.bh.slice(Math.max(0,j-51),j+1).reduce((a,b)=>a+b,0)/Math.min(j+1,52):reg===1?s.bh[j]>s.bh[Math.max(0,j-13)]:Math.abs(s.bh[j]/s.bh[Math.max(0,j-1)]-1)>.02
+g[+a]+=s.eq[i+1]-s.eq[i];cnt[+a]++
+}
+modal('市場狀態與延續性',stack(grid(g.map((v,i)=>box(sm([['年線下','年線上'],['斜率非正','斜率為正'],['低波動','高波動']][reg][i])+div(plus(v),'big')+sm('損益 · '+cnt[i]+' 週'))).join(''))+grid(R(3).map(i=>box(h(['過去','後續一窗','後續兩窗'][i])+num(sample(cur,x,y,asset,1+2*i,0)))).join(''),'wall')+sm('固定參數 · 26 週樣本。狀態分類僅用於展示，未改動交易。')))
+}
+function trades(){
+let s=sample(),lst='',active=false
+s.eq.slice(1).forEach((v,i)=>{let valid=v!==s.eq[i];if(valid!==active){lst+=`<tr><td>W${i+1+s.start}</td><td>${s.lights[0][i]?'●':'—'}</td><td>${s.lights[1][i]?'●':'—'}</td><td>${valid?'建立':'退出'}</td><td>${s.eq[i].toFixed(2)}</td></tr>`;active=valid}})
+modal(names()[cur]+' · 部位變化',row(num(s)+sm('原始資金 100')+B('另存成品','save()','go'))+wrap(`<table><tr><th>週</th><th>趨勢</th><th>反彈</th><th>動作</th><th>期初權益</th></tr>${lst}</table>`))
+}
+
+
+const seed=()=>({lo:2,hi:250,entry:0,exit:0,ind:0,eng:[[0,2],[1]],en:[0,0],ex:[0,0],model:0,fund:0,conflict:0,ma:0,mb:1,share:0,strict:0,gap:0,over:0,join:0,when:0,mem:0,risk:0,dir:0,auto:0,lev:'1.75',pos:0,stop:0,take:0,again:0,fee:'0',slip:'0',act:0,ref:'',target:0,clock:0})
+let drafts=R(5).map(seed),d=drafts[2],catalog=['收盤與 EMA','RSI 回升','區間突破','價格與動能'],models=['趨勢接力','低位反彈','防守配置'],refs=[]
+const options=(a,k,l)=>sel(a,d[k],`d.${k}=@;draw()`,l),F=(l,a,k)=>field(l,options(a.split('|'),k,l)),input=(k,min=0)=>`<input aria-label="${k}" type="number" min="${min}" step="any" value="${esc(d[k])}" onchange="d.${k}=this.value;draw()">`
+function toggle(i,j){let a=d.eng[i];if(a.includes(j))a.splice(a.indexOf(j),1);else a.push(j);draw()}
+function addEngine(){d.eng.push([]);d.en.push(0);d.ex.push(0);draw()}
+function engine(i){let a=d.eng[i];return div(bt(`<b>引擎 ${i+1}</b>`+(d.eng.length>1?B('移除',`d.eng.splice(${i},1);d.en.splice(${i},1);d.ex.splice(${i},1);draw()`,'flat'):''))+row(catalog.map((s,j)=>B((a.includes(j)?'✓ ':'')+s,`toggle(${i},${j})`,a.includes(j)?'on':'')).join(''),'small')+(a.length>1?row(['進場','出場'].map((s,j)=>sm(s)+sel(['研究 AND / OR','AND','OR'],d[j?'ex':'en'][i],`d.${j?'ex':'en'}[${i}]=@;draw()`,s)).join(''),'small'):'')+(!a.length?sm('請加入因子'):''),'sub')}
+function factor(){
+let avg=['EMA','SMA','WMA'][d.avg||0]
+let a=['收盤 ＞ '+avg+'(N)','RSI(P) ＜ H','收盤 ＞ '+avg+'(N) 且 RSI(P) ＜ H','未設定','收盤突破前 N 根高點'],b=['收盤 ＜ '+avg+'(N)','RSI(P) ＞ H','收盤 ＜ '+avg+'(N) 且 RSI(P) ＞ H','收盤 ＞ '+avg+'(N)','未設定','收盤跌破前 N 根低點']
+return field('均線',sel(['EMA','SMA','WMA'],d.avg||0,'d.avg=@;draw()','均線'))+field('進場',options(a,'entry','進場'))+field('出場',options(b,'exit','出場'))+F('參數','同名共用，自動研究|依條件限定範圍','ind')+(d.ind?field('週期下限 / 上限',row(input('lo',1)+input('hi',1))):'')+B('加入共用因子庫','addFactor()')
+}
+function addFactor(){if(issue())return;catalog.push('自訂因子 '+(catalog.length+1));refs.push(clone(d));msg='已加入 '+catalog.at(-1);draw()}
 function issue(){
-if(t===0&&(![[0,1,2],[0,1],[0,2]][v('進場')].includes(v('出場'))))return '進出可能同時成立。請讓兩側至少有一對互斥條件。'
-if(t===3&&groups()[0].some(([k])=>['重疊','缺口'].includes(k)&&v(k)===4))return '重疊或缺口缺少處理方式。'
-if(t===2&&v('解除')===1&&[1,3].includes(v('啟動')))return '部分引擎有效時會同時啟動與解除。請修正協作。'
+if(!source()&&d.ind&&(!(Number(d.lo)>0)||Number(d.hi)<Number(d.lo)))return '週期範圍無效'
+if(source()===0&&(d.entry===3||d.exit===4||![[0,2],[1,2],[0,1,2],[],[5]][d.entry].includes(d.exit)))return '進退未完整或可能同時成立'
+if([1,2].includes(source())&&d.eng.slice(0,source()===1?1:undefined).some(a=>!a.length))return '引擎缺少因子'
+if(source()===3&&(!d.share&&d.over===4||(!d.share||d.strict)&&d.gap===4))return '調度仍有未處理的狀態'
+if(d.auto&&!(Number(d.lev)>0))return '請填入正倍數'
+if([d.fee,d.slip].some(v=>v===''||Number(v)<0))return '請確認費率與滑價'
 return ''
 }
-function explain(){
-let count=v('加入因子')?2:3
-return [ '一組進場與一組出場共同定義一個因子。參數交給系統探索。',`共 ${[2**count-1,count===3?3:1,1][v('子集')]} 個子集。多因子子集各有 ${(v('進場集合')?1:2)*(v('出場集合')?1:2)} 種進退搭配待驗證，衝突另列。`,'模型只讀引擎輸出。資金分配決定可用額度，實際投入與每日倍數由行為決定。',common()?'收盤 105，兩條均線分別為 100、110 時兩模型都命中。交換均線值則都未命中。':v('調度條件')?'共用週期且兩側皆嚴格比較，等值時仍需處理缺口。':'共用週期後，資料就緒時兩條件互補。重疊與缺口不再展開。','每日 ETF 重設和帳戶調倉分開。啟用停損或停利後可選擇再次參與方式。'][t]
+function logic(){
+let k=source()
+if(!k)return factor()
+if(k===1)return engine(0)+F('比較','全部非空子集|只取完整組合|限定雙因子','model')
+if(k===2)return stack(d.eng.map((a,i)=>engine(i)).join('')+row(B('＋ 新增引擎','addEngine()')+B('共用因子庫','library()','flat'))+div(F('協作','比較合法方式|OR|AND|嚴格多數|依優先順序','model')+F('資金','比較三種方式|共同持倉|固定比例|有效引擎動態分配','fund')+F('多空衝突','自動研究|多空抵銷|多空獨立|多方優先|空方優先|引擎優先|空手|維持原部位','conflict'),'small'))
+if(k===3)return field('收盤 '+(d.strict?'＞':'≥')+' EMA(X) →',options(models,'ma','模型 A'))+field('收盤 ＜ EMA('+(d.share?'X':'Y')+') →',options(models,'mb','模型 B'))+F('週期','獨立搜尋，可相等|共用','share')+F('等值','第一條含等值|皆不含等值','strict')+(!d.share?F('重疊','自動研究|等權|優先 A|優先 B|未指定','over'):'')+(!d.share||d.strict?F('缺口','自動研究|空手|維持，初始空手|指定 B|未指定','gap'):'')+F('未選期間','持續更新|重建狀態|兩者比較','mem')+F('參與','跟隨狀態|等下次進場|兩者比較','when')+F('交接','只調淨差|原部位延續|線性|非線性|全部研究','join')+F('風控參考','延續|重設參考起點|兩者比較','risk')
+return F('控制來源','因子 · 收盤與 EMA|引擎 · 趨勢|模型 · 雙引擎|策略 · 雙模型','target')+F('比較','聯合研究|固定邏輯觀察行為','act')
+}
+function behavior(){
+return F('方向','做多|做空|雙向','dir')+field('每日重設 ETF',row(options(['自動研究倍數','固定倍數'],'auto','槓桿')+(d.auto?input('lev',.001):'')))+F('投入','全倉|搜尋固定比例|目標波動率','pos')+F('帳戶調整','只依進退|定期|依偏離門檻','clock')+F('停損','關閉|固定|移動|ATR','stop')+F('停利','關閉|固定|移動','take')+(d.stop||d.take?F('再次參與','自動研究|等待下次進場|冷卻後跟隨|冷卻後等新事件','again'):'')
+}
+function preset(i){d=seed();d.eng=i?[[0],[1],[2]]:[[0,2],[1]];d.model=i?3:1;d.fund=i?2:1;msg='已套用示意設定，可逐項修改';draw()}
+function editor(){
+let k=source()
+return stack(bt(h(types[k]+'研究')+row((k===2?B('雙引擎設定','preset(0)')+B('三引擎設定','preset(1)'):'')+B('成品庫','library()')+B('重設草稿','d=seed();msg="";draw()','flat'),'small'))+grid(box(stack(h('邏輯')+(d.ref?div('引用　'+d.ref,'a'):'')+logic()))+stack(box(h('行為')+behavior())+box(h('環境')+field('手續費 · 基點',input('fee'))+field('滑價 · 基點',input('slip'))+sm('訊號收盤確認 · 次開成交 · 同期 1 倍持有基準'))+(t===5?box(h('動態觀察')+dynOptions()):'')))+bt(div(issue()||msg||'參數聯合探索 · 可遍歷時優先完整遍歷',issue()?'r':'mut')+row(B('保存草稿','saveDraft()')+B('預覽研究任務','queue()','go'))))
+}
+function library(){modal('共用成品庫',stack(row(catalog.map((s,i)=>B(s,`useFactor(${i})`)).join(''))+saved.map((q,i)=>box(bt(h(q.name)+row(B('開啟',`restore(${i})`)+(q.result?B('原標的回測',`restore(${i});trades()`):'')+(q.k<3?B('帶入'+types[q.k+1],`carry(${i})`):'')+B('研究行為',`carry(${i},4)`),'small')))).join('')+sm('試用資料僅存於此頁，重新整理後清除。')))}
+function useFactor(i){drafts[source()]=d;t=0;d=i>=4?clone(refs[i-4]):{...seed(),entry:[0,1,4,2][i],exit:[0,1,5,2][i],ref:catalog[i]};view=1;closePop();draw()}
+function saveDraft(){if(issue())return;let name=types[source()]+'草稿 '+(saved.length+1);saved.push({k:source(),d:clone(d),name});if(!source()){catalog.push(name);refs.push(clone(d))}if(source()===2)models.push(name);library()}
+function save(){let name=names()[cur]+' · '+subjects[asset]+' #'+(saved.length+1);saved.push({k:source(),name,result:[t,origin,cur,asset,grp,x,y,z,w,indep],d:seed()});if(source()===2)models.push(name);library()}
+function restore(i){drafts[source()]=d;let j=saved[i];if(j.result){[t,origin,cur,asset,grp,x,y,z,w,indep]=j.result;d=drafts[source()];view=0}else{t=j.k;d=clone(j.d);view=1}closePop();draw()}
+function carry(i,target=saved[i].k+1){drafts[source()]=d;let q=saved[i];t=target;view=1;d=seed();d.ref=q.name;if(t===1){if(!catalog.includes(q.name)){catalog.push(q.name);refs.push(clone(q.d))}d.eng=[[catalog.indexOf(q.name)]]}if(t===2)d.eng=[clone(q.d.eng[0]),[1]];if(t===3)d.ma=models.indexOf(q.name);if(t===4)d.target=q.k;closePop();draw()}
+function queue(){if(issue())return;tasks.push({name:types[t]+' · '+groups[grp][0]+' · '+subjects[asset],k:t,origin,grp,asset,d:clone(d),paused:false});jobs()}
+function resumeDraft(i){let a=tasks[i];drafts[source()]=d;t=a.k;origin=a.origin;grp=a.grp;asset=a.asset;d=clone(a.d);closePop();tab(1)}
+function jobs(){modal('任務預覽',stack(tasks.map((a,i)=>bt(h(a.name)+row(B(a.paused?'繼續':'暫停',`tasks[${i}].paused=!tasks[${i}].paused;jobs()`)+(a.d?B('還原草稿',`resumeDraft(${i})`):'')))).join('')+sm('僅預覽排程，不執行運算或改動研究成果。')))}
+
+
+function dynOptions(){return row(sel(['年線上下','年線斜率','高低波動'],reg,'reg=@;draw()','狀態')+sel(['逐段報酬','進場狀態','出場狀態'],attr,'attr=@;draw()','歸因')+sel(['連續切片','獨立啟動'],indep,'indep=@;draw()','起點')+sel(vals[2].map(i=>i+' 週'),z,'z=@;draw()','窗口'),'small')}
+function grouping(){
+let items=groups.map(([s,list],i)=>box(h(s)+row(subjects.map((sub,j)=>B((list.includes(j)?'✓ ':'')+sub,`membership(${i},${j})`,list.includes(j)?'on':'')).join('')))).join('')
+modal('選定清單',stack(items+row('<input id="gn" placeholder="分組名稱">'+B('新增分組',`if($('gn').value.trim()){groups.push([esc($('gn').value.trim()),[asset]]);draw();grouping()}`))))
+}
+function membership(i,j){let a=groups[i][1];if(a.includes(j)){if(a.length>1)a.splice(a.indexOf(j),1)}else a.push(j);if(!groups[grp][1].includes(asset))asset=groups[grp][1][0];draw();grouping()}
+function coverage(){
+let list=groups[grp][1],ok=0,todo=0
+let body=names().map((s,i)=>`<tr><td>${s}</td>`+list.map(a=>{
+let stat=(i*3+a*2+source())%11,ready=stat<7,p=sample(i,x,y,a),base=sample(sample(0,x,y,a).r>=sample(1,x,y,a).r?0:1,x,y,a)
+if(ready)ok++;else if(stat!==10)todo++
+return `<td>${ready?B(num(p)+`<br>${sm('Δ '+plus(p.r-base.r)+' / '+plus(p.d-base.d))}`,`asset=${a};cur=${i};view=0;draw()`,'flat'):B(['待續算','未研究','歷史修價','資料不足'][stat-7],`gap(${i},${a},${stat})`,stat===10?'flat':'')}</td>`}).join('')+'</tr>').join('')
+let counters=grid([['研究項目',ok+' / '+6*list.length],['取樣批次','832 / 1024'],['研究密度','13 週期 × 7 倍數'],['資料狀態',todo+' 項可補算']].map(([a,b])=>box(sm(a)+div(b,'big'))).join(''),'quads')
+return stack(bt(h('研究覆蓋度')+B('補齊可算缺口 · '+todo,'gap(-1,-1,0)','go'))+counters+box(wrap('<table><tr><th>'+types[source()]+'</th>'+list.map(a=>'<th>'+subjects[a]+'</th>').join('')+'</tr>'+body+'</table>')+sm('Δ 對照前兩項中超額較高者，兩項差異均為百分點。取樣進度不代表全域覆蓋。'))+bars())
+}
+function gap(i,a,s){if(s===10){modal('資料不足',sm('缺少共同暖機期間，無法比較。'));return}tasks.push({name:i<0?'補齊 · '+groups[grp][0]:subjects[a]+' · '+names()[i]});jobs()}
+function optimize(){
+let pool=vals[0].flatMap((_,j)=>vals[1].map((_,k)=>({j,k,...sample(cur,j,k)}))).filter(o=>-o.d<=[0,15,25,40,100][limit]),front=pool.filter(o=>!pool.some(p=>p.r>=o.r&&p.d>=o.d&&(p.r>o.r||p.d>o.d))).sort((a,b)=>b.r-a.r)
+if(objective===1)front=front.slice(0,1);if(objective===2)front=front.slice(-1)
+let head=bt(h('尋優　'+names()[cur])+row(sel(['帕累托前緣','最高超額','最低回撤'],objective,'objective=@;draw()','目標')+sm('回撤上限')+sel(['0%','15%','25%','40%','不限'],limit,'limit=@;draw()','上限')))
+let list=front.length?front.map(o=>bt(B(axes()[0]+' '+vals[0][o.j]+' · '+vals[1][o.k]+' 倍',`x=${o.j};y=${o.k};draw()`,x===o.j&&y===o.k?'on':'')+num(o))).join(''):div('無解 · 保留目前限制','y')
+let left=box(stack(h(pool.length+' / 91 組符合')+list+sm('前推驗證流程示例　訓練 → 驗證 → 最終保留。此頁未執行樣本外檢驗。')))
+let right=box(stack(h('目前研究選點')+num(sample())+row(B('返回研究','tab(0)')+B('逐筆回測','trades()')+B('另存成品','save()'))))
+return stack(head+grid(left+right)+wall(true))
 }
 
 
-function summary(d=drafts[t]){return groups().slice(0,4).flat().map(([k,s])=>`<div class="rule"><small>${k}</small><span>${value([k,s],d)}</span></div>`).join('')}
-function key(){return JSON.stringify([t,drafts[t],opt])}
-function openType(i){t=i;tab=stage=chosen=0;draw()}
-function choose(i){tab=i;if(i===5)opt=true;stage=0;draw()}
-function run(){if(issue()){tab=stage=0;draw();settings(0);return}let job={t,d:{...drafts[t]},opt,key:key()};runs[t]=job;tasks.unshift(job);chosen=0;stage=2;draw()}
-function loadItem(j){t=j.t;drafts[t]={...j.d};opt=j.opt;tab=0;stage=2;runs[t]=j;chosen=j.point||0;$('modal').close();draw()}
-function overlay(a,s){let m=$('modal');m.innerHTML=`<div class="between">${title(a)}${B('關閉 ×',"$('modal').close()")}</div><div class="stack">${s}</div>`;if(!m.open)m.showModal()}
-function list(save){let arr=save?lib:tasks;return arr.map((j,i)=>'<div class="stack">'+B(`<small>${j.opt?'尋優':'研究'} · ${types[j.t]}　${save?i+1:arr.length-i}</small><br>${j.name||(j.d.source!=null?'引用成品 '+(j.d.source+1):value(logic[j.t][0],j.d))}`,`loadItem(${save?'lib':'tasks'}[${i}])`,'job')+(save?row((j.t<3?B('帶入'+types[j.t+1]+'研究',`reuse(${i},${j.t+1})`):'')+(j.t<4?B('研究行為',`reuse(${i},4)`):'')):'')+'</div>').join('')||'<p>尚無紀錄，請先預覽研究結果。</p>'}
-function reuse(i,target){
-let src=lib[i];t=target;tab=stage=chosen=0;opt=false
-drafts[t]={...drafts[t],source:i,[logic[t][0][0]]:0}
-if(t===3)drafts[t]['模型 A']=0
-$('modal').close();draw()
+function controls(){
+let selects=sel(groups.map(a=>a[0]),grp,'grp=@;asset=groups[grp][1][0];draw()','標的分組')+B('編輯清單','grouping()','flat')+sel(groups[grp][1].map(i=>subjects[i]),groups[grp][1].indexOf(asset),'asset=groups[grp][1][@];draw()','標的')+(t===5?sel(types.slice(0,5),origin,'drafts[origin]=d;origin=@;d=drafts[origin];draw()','動態來源'):'')+(view===1?'':sel(['全期',...R(6).map(j=>'窗口 '+(j+1))],w,'w=@;draw()','期間'))
+return bt(row(selects,'small')+row(buttons(['成果','覆蓋度','研究操作','尋優'],[0,2,1,3].indexOf(view),i=>`tab(${[0,2,1,3][i]})`),'small'),'bar')
 }
-function source(){
-let i=drafts[t].source
-if(i==null)return ''
-let j=lib[i]
-return field('引用試用成品 '+(i+1)+' · '+types[j.t],j.name+'<br><small>'+(j.d.source!=null?'引用成品 '+(j.d.source+1):value(logic[j.t][0],j.d))+' · '+value(logic[j.t][1],j.d)+'</small>')+B('解除引用','delete drafts[t].source;stage=0;draw();if($(\x27modal\x27).open)settings(0)','compact')
+
+let ref=0,showDelta=false,radius=1,timer=0
+function controlRef(){return row(sm('比較基準')+sel(names().concat('買進持有'),ref,'ref=@;draw()','比較基準'),'small')}
+function baseline(a=asset){let p=sample(ref===6?0:ref,x,y,a);if(ref!==6)return p;let top=100,dd=0;for(let n of p.bh){top=Math.max(top,n);dd=Math.min(dd,100*(n/top-1))}return {r:0,d:dd}}
+function delta(o,b){return `<span class="nums"><span class="${o.r>=b.r?'a':'r'}">${plus(o.r-b.r)}</span>　<span class="${o.d>=b.d?'a':'r'}">${plus(o.d-b.d)}</span></span>`}
+function relay(){
+let s=sample(),a=s.lights[0],b=s.lights[1],codes=a.map((v,j)=>+v+2*b[j]),labels=['皆未啟用','僅趨勢','僅反彈','同時有效'],cl=['#728399',colors[0],colors[1],colors[2]],counts=R(4).map(i=>codes.filter(n=>n===i).length)
+let list=R(4).map(i=>bt(B(labels[i],`nextState(${i})`,'flat')+`<div style="flex:1" class="rail"><i style="background:${cl[i]};width:${counts[i]*100/codes.length}%"></i></div>`+sm(counts[i]+' 週'))).join('')
+return stack(bt(h('訊號交集')+sm('W'+(s.start+Math.round(hover*codes.length/100))))+div(list,'small')+controlRef()+bt(sm('Δ 超額 / Δ 回撤（百分點）')+delta(s,baseline())))
 }
-function records(save){overlay(save?'成品庫':'研究任務',list(save))}
-function save(){lib.push({...runs[t],point:chosen,name:rows()[chosen][0]});records(true)}
-const filters=(k,arr)=>v(k)?[arr[v(k)-1]]:arr
-function rows(){
-let n=logic[t].map(a=>value(a))
-let labels=[
-['進退共用參數','相鄰週期','較長週期'],
-[v('子集')===0?'單因子基準':'集合一',n[2]+' 進場',n[3]+' 出場'],
-filters('資金',['共同持倉','固定比例','動態分配']),
-[common()?n[4]+' · 重疊':'共用週期',common()||v('調度條件')?n[5]+' · 缺口':'另一週期',value(hand[2])+' · 交接'],
-['邏輯參數組甲','邏輯參數組乙','邏輯參數組丙']
-][t]
-if(labels.length===1)labels=['甲','乙','丙'].map(p=>labels[0]+' · '+p)
-let a=labels.map((s,i)=>[s,[6,11,-2][i],[18,27,33][i]])
-if(opt){a=a.filter(r=>r[2]<=[30,20,10,100][v('回撤上限')]);if(v('目標'))a=a.sort((x,y)=>v('目標')===1?y[1]-x[1]:x[2]-y[2]).slice(0,1);else a=a.filter(x=>!a.some(y=>y[1]>x[1]&&y[2]<x[2]))}
-return a
+function nextState(i){let s=sample(),n=s.eq.length-1,j=Math.round(hover*n/100);for(let l=0;l<n;l++){let k=(j+l)%n;if(+s.lights[0][k]+2*s.lights[1][k]===i){hover=(k+1)*100/n;draw();return}}}
+function cross(){
+let a=groups[grp][1]
+let cells=names().map((s,i)=>B(s,`cur=${i};draw()`,cur===i?'on':'flat')+a.map(j=>{let o=sample(i,x,y,j),q=baseline(j)
+return B(showDelta?delta(o,q):num(o),`cur=${i};asset=${j};draw()`,cur===i&&asset===j?'on':'')}).join('')).join('')
+return box(bt(h('跨市場比較')+row(B('績效','showDelta=false;draw()',showDelta?'':'on')+B('相對差異','showDelta=true;draw()',showDelta?'on':'')+controlRef(),'small'),'title')+wrap(`<div class="heat" style="grid-template-columns:98px repeat(${a.length},minmax(133px,1fr))"><span></span>${a.map(j=>sm(subjects[j])).join('')}${cells}</div>`)+sm(showDelta?'超額與回撤差異皆為百分點 · 正值代表改善':'超額百分點 / 最大回撤'))
 }
-const analysisTitles=['條件與參數分布','增減貢獻與重疊','引擎接力與資金歸屬','模型調度與交接','實際投入與等效曝險']
-function analysis(){
-let p=chosen
-return [
-`<div class="dual">${field('進場',value(logic[0][0]))+field('出場',value(logic[0][1]))}</div>`,
-`<div class="dual">${field('同條件增減示例','加入第二個因子，超額變化 +2 百分點')+field('共同有效 100 根','進場重疊 12 根 · 出場重疊 8 根')}</div>`,
-`<div class="dual">${field('兩引擎依序接力','甲有效 → 甲乙同時有效 → 乙有效')+field('資金處理',rows()[p][0]+'，同一筆本金只計一次。')}</div>`,
-`<div class="dual">${field('模型 A',value(current()[0]))+field('模型 B',value(logic[3][1]))}</div>${note(explain())}${field('交接方式',value(hand[2])+' · '+value(hand[3]))}`,
-`<div class="dual">${field('執行商品',value(behavior[1]))+field('帳戶投入',value(behavior[2]))}</div>${note('固定案例 · 先漲 10% 再跌 10%，每日 2 倍半倉不調倉剩 98；滿倉 1 倍剩 99。起始均為 100。')}`
-][t]
+function local(){
+let samples=vals[0].flatMap((n,i)=>vals[1].flatMap((l,j)=>Math.abs(i-x)<=radius&&Math.abs(j-y)<=radius?[sample(cur,i,j,asset,w||6)]:[]))
+let med=k=>samples.map(o=>o[k]).sort((a,b)=>a-b)[Math.floor(samples.length/2)]
+return box(bt(row(h('鄰近參數')+sel(['± 1 格','± 2 格','± 3 格'],radius-1,'radius=@+1;draw()','鄰域'))+row(sm('鄰域中位數')+num({r:med('r'),d:med('d')}))+row(sm('正超額')+div(samples.filter(o=>o.r>0).length+' / '+samples.length,'nums'))+row(sm('最深回撤')+div(Math.min(...samples.map(o=>o.d)).toFixed(1)+'%','r nums'))))
 }
-function trace(){overlay('回測追溯 · '+rows()[chosen][0],field('決策依據',value(current()[0])+' · '+value(logic[t][1]))+field('執行要求',value(behavior[0])+' · '+value(behavior[1])+' · '+value(behavior[2]))+field('成交與帳務',value(env[2])+' · '+value(env[3])+' · '+value(env[4]))+note('下列固定案例用來說明成交拆解，與上方草稿分開。')+field('同商品交接紀錄','09:00　原持有 100 單位，成本 80<br>09:01　接手者需求 60，內部交接 60<br>09:02　實際賣出 40，僅對 40 計費'))}
-function timeline(){return `<div class="stack"><div class="between">${title('動態研究 · '+types[t])}${row(['前期','中期','後期'].map((a,i)=>B(a,`win=${i};draw();if($(\x27modal\x27).open)settings(4)`,win===i?'on':'')).join(''))}</div><div class="tri">${field('超額年化報酬率',['+3','+8','−2'][win]+' 百分點')+field('最大回撤',['−14','−22','−18'][win]+'%')+field('延續性示意',['歷史辨識','後續延續','優勢衰退'][win])}</div>${note(value(dyn[0])+' · '+value(dyn[2])+' · '+['按每段開始時的狀態歸類損益','按進場時的狀態歸類整筆交易','按出場時的狀態歸類整筆交易'][v('歸因')]+'。觀察不改變交易。')}</div>`}
-function result(){
-let a=rows()
-return `${title(opt?value(goal[0]):analysisTitles[t])}<small>固定示例</small>${a.length?`<div class="sheet"><table><thead><tr><th>比較切面</th><th>超額年化報酬率<br>百分點</th><th>最大回撤</th></tr></thead><tbody>${a.map(([s,r,d],i)=>`<tr class="${chosen===i?'sel':''}"><td>${B(s,`chosen=${i};draw()`,chosen===i?'on':'')}</td><td>${r>0?'+':''}${r}</td><td>−${d}%</td></tr>`).join('')}</tbody></table></div>${analysis()}${opt?note('前推檢驗示例 · 訓練期 → 驗證期 → 最終保留期。保留資料不參與選擇。'):''}${row(B('追查回測','trace()')+B('動態觀察','stage=0;draw();settings(4)')+B(opt?'返回研究':'帶入尋優',opt?'opt=false;run()':'opt=true;stage=0;draw();settings(5)')+B('另存新件','save()','primary'))}${timeline()}`:note('無符合限制的候選。系統保留回撤上限。')+B('修改限制','choose(5);settings(5)')}`
+function play(){if(timer){clearInterval(timer);timer=0}else{timer=setInterval(()=>{w=w%6+1;draw()},1700)}draw()}
+function history(){
+let a=R(6).map(i=>sample(cur,x,y,asset,i+1))
+return box(bt(h('固定選點 · 後續表現')+B(timer?'停止播放':'▶ 播放','play()'),'title')+grid(a.map((o,i)=>B(sm('W'+o.start+' — '+(o.start+vals[2][z]))+'<br>'+num(o),`w=${i+1};draw()`,w===i+1?'on':'')).join(''),'strip'))
 }
 
 
-
-let focus=0,period=5,axis=0
-function sel([k,s],type=''){return `<select class="${type}" aria-label="${k}" title="${k}" onchange="change('${k}',this.selectedIndex)">${s.split('|').map((x,i)=>`<option ${v(k)===i?'selected':''}>${x}</option>`).join('')}</select>`}
-function change(k,i){let m=$('modal'),y=m.scrollTop;edit(k,i);if(m.open){settings(tab);m.scrollTop=y}}
-function entries(g){return g.map(a=>`<div class="entry"><span>${a[0]}</span>${sel(a)}</div>`).join('')}
-function settings(i){tab=i;let g=groups()[i];overlay(captions()[i],(i===0?source()+(issue()?'<div class="warn">'+issue()+'</div>':''):'')+`<div>${entries(g)}</div>`+(i===4?timeline():'')+B('完成',"$('modal').close();draw()",'primary'))}
-function stamp(){return `<div class="between">${title(types[t]+'配置')}${B('全部設定','settings(0)','link tiny')}</div>`}
-function rules(){
-if(t!==3)return `<div>${entries(groups()[0])}</div>`
-let a=current(),x=common()?'Y':'X'
-return `<div class="flow"><div class="row">收盤 ${sel(['調度條件','≥|＞'],'cell').replace('class="cell"','style="width:60px"')} EMA(X)</div><span>→</span>${sel(a[0],'cell')}<div>收盤 ＜ EMA(${x})</div><span>→</span>${sel(a[1],'cell')}</div>
-<div>${entries([['週期關係','獨立搜尋|共用週期'],...groups()[0].slice(4)])}</div>`
-}
-function switches(){
-return row((t===3?B('交接','settings(1)','soft'):'')+B('行為','settings(2)','soft')+B('環境','settings(3)','soft')+B('動態研究','settings(4)','soft')+B('範圍','scopeView()','soft')+(opt?B('尋優條件','settings(5)','soft'):''))
-}
-function scopeView(){overlay('研究範圍',field('結構',value(current()[0]))+field('自動探索',[['指標參數'],['因子子集與進退集合'],['引擎協作與配置'],[common()?'X × Y':'X',...groups()[0].slice(4).filter(a=>!v(a[0])).map(a=>a[0])],['行為參數']][t].concat(v('每日重設 ETF')?[]:['每日倍數 L']).join(' × '))+field('取樣','可遍歷時逐一計算，否則先全域取樣再加密。')+summary())}
-function plot(){
-let vals=[[3,5,4,8,9,7,5,4,2,-1,2,3],[13,15,19,17,14,18,21,20,24,27,24,28]],xs=['10','15','20','25','30','35','40','45','50','55','60','65']
-return `<div class="between"><b>${['指標週期','因子週期','引擎權重 (%)','EMA 週期 X','每日倍數'][t]}</b><small>示例</small></div><svg class="plot" viewBox="0 0 540 245" role="img" aria-label="超額年化報酬率與最大回撤">${[20,70,120,170,220].map((y,i)=>`<path d="M36 ${y}H530" stroke="#e2e8ea"/><text x="28" y="${y+4}" font-size="12" fill="#6a7882" text-anchor="end">${10-10*i}</text>`).join('')}${vals.map((a,j)=>`<path d="M36 70 L${a.map((z,i)=>`${36+i*44} ${70+(j?1:-1)*5*z}`).join(' L')} L520 70Z" fill="${j?'#e6a078':'#20977e'}" opacity=".13"/><polyline points="${a.map((z,i)=>`${36+i*44},${70+(j?1:-1)*5*z}`).join(' ')}" fill="none" stroke="${j?'#c66c36':'#007c67'}" stroke-width="2.8"/>`).join('')}<path d="M${36+period*44} 14V222" stroke="#415264" stroke-dasharray="4 4"/>${xs.map((x,i)=>`<text x="${36+i*44}" y="240" text-anchor="middle" font-size="12" fill="#536575">${t===4?(1+i*.25).toFixed(2):x}</text><rect x="${14+i*44}" width="44" height="245" fill="transparent" onclick="period=${i};draw()" style="cursor:pointer"/>`).join('')}</svg><div class="between"><span class="mint">超額年化報酬率　<b>${vals[0][period]} 百分點</b></span><span class="amber">最大回撤　<b>−${vals[1][period]}%</b></span></div>`
-}
-function pool(){
-let g=groups()[0],a=g[Math.min(focus,g.length-1)]
-return `<div class="cols"><div class="stack">${g.map((p,i)=>B(p[0],`focus=${i};draw()`,a===p?'on':'ghost')).join('')}</div><div class="stack">${title(a[0])}<div class="pool">${a[1].split('|').map((s,i)=>B(s,`edit('${a[0]}',${i})`,i===v(a[0])?'on':'')).join('')}</div></div></div>`
-}
-function matrix(){
-let g=groups()[0],a=g[Math.min(axis,g.length-1)]
-return `<div class="between">${title('比較項目')}<select style="width:auto" aria-label="比較項目" onchange="axis=this.selectedIndex;draw()">${g.map(p=>`<option ${p===a?'selected':''}>${p[0]}</option>`).join('')}</select></div><div class="sheet"><table><thead><tr><th>${a[0]}</th><th>超額年化報酬率（百分點）</th><th>最大回撤</th></tr></thead><tbody>${a[1].split('|').map((s,i)=>`<tr class="${i===v(a[0])?'sel':''}"><td>${B(s,`edit('${a[0]}',${i})`,i===v(a[0])?'on':'ghost')}</td>${s==='未指定'||s.includes('自動')||s.includes('比較')?'<td>—</td><td>—</td>':`<td><div class="between"><i class="barline" style="background:#118c78;width:${[46,68,27,52,38,24,54,36][i]}%"></i>${[6,9,4,7,5,3,8,5][i]}</div></td><td>−${[19,29,13,22,16,21,25,18][i]}%</td>`}</tr>`).join('')}</tbody></table></div>`
-}
-function bands(){
-return ['高於慢線','高波動','持有部位'].map((x,i)=>`<div class="row"><span style="width:80px">${x}</span><div class="track">${Array.from({length:12},(_,j)=>`<i style="background:${['011101101110','010011001110','001111000111'][i][j]==='1'?['#188b76','#dfa062','#59799b'][i]:'#edf1f3'}"></i>`).join('')}</div></div>`).join('')
-}
-function delta(){
-return `<div class="between">${title('參考與草稿')}${B('固定目前設定','refs[t]={...drafts[t]};draw()','soft')}</div><div class="sheet"><table><thead><tr><th></th><th>參考</th><th>草稿</th></tr></thead><tbody>${groups()[0].concat(groups()[1],t===4?[]:groups()[2]).map(a=>`<tr class="${value(a,refs[t]||{})===value(a)?'':'changed'}"><td>${a[0]}</td><td>${value(a,refs[t]||{})}</td><td>${sel(a)}</td></tr>`).join('')}</tbody></table></div>`
+function jump(i){let n=$('app').querySelectorAll('h2');let h=[...n].find(v=>v.textContent.includes(['資金曲線','跨市場比較','參數地形','參數隨時間','訊號交集','固定選點'][i]));if(h)h.closest('.panel').scrollIntoView({block:'start'})}
+function dashboard(){
+let v=sample(),b=sample(0),a=wall(page!==0),e=equity(),c=bars(),m=heat(),r=rolling()
+let detail=box(stack(bt(h(names()[cur])+num(v))+bt(sm('相對 '+names()[0])+div(plus(v.r-b.r)+' / '+plus(v.d-b.d)+' 百分點','a'))+row(B('逐筆回測','trades()')+B('帶入尋優','tab(3)')+B('另存成品','save()','go'),'small')))
+let k=page
+if(k===1)detail=box(stack(relay()+row(B("逐筆回測","trades()")+B("帶入尋優","tab(3)")+B("另存成品","save()","go"),"small")))
+let order=[a+grid(c+e)+detail+m+r,grid(e+detail,'split')+a+grid(c+r)+m,cross()+a+grid(c+e)+m+r+detail,m+local()+a+grid(c+e)+detail+r,r+history()+a+grid(e+c)+detail+m]
+let tools=[box(relay()),cross(),local(),history()].map((v,j)=>j+1===k?'':v).join('')
+return stack(bt(row(sel(names(),cur,'cur=@;draw()','結構')+sm(axes()[0])+sel(vals[0],x,'x=@;draw()','週期')+sel(vals[1].map(v=>v+' 倍'),y,'y=@;draw()','每日倍數')+B('另存','save()','flat')+sel(['跳至…','曲線','跨市場','地形','時間','重疊','延續'],0,'if(@)jump(@-1);this.selectedIndex=0','圖表導覽'),'small')+legend)+order[k]+tools)
 }
 
 function draw(){
-let ready=stage===2&&runs[t]?.key===key()
-$('head').innerHTML=`<div class="between"><div class="row">${names.map((s,i)=>B(letters[i]+'　'+s,`location.hash='${letters[i]}'`,page===i?'on':'')).join('')}</div><small>介面提案　·　虛構數據</small></div>`
-let top=`<div class="between tool"><div class="row"><select aria-label="研究對象" onchange="axis=focus=0;openType(this.selectedIndex)">${types.map((x,i)=>`<option ${i===t?'selected':''}>${x}</option>`).join('')}</select><div class="segment">${B('研究','opt=false;stage=0;draw()',!opt?'on':'')+B('尋優','opt=true;stage=0;draw();settings(5)',opt?'on':'')}</div></div>${row(B('任務'+(tasks.length?' '+tasks.length:''),'records(false)','ghost')+B('成品庫'+(lib.length?' '+lib.length:''),'records(true)','ghost')+(ready?B('回到設定','stage=0;draw()','primary'):B(opt?'開始尋優':'開始研究','run()','primary')))}</div>`
-let warn=issue()?`<div class="warn">${issue()} ${B('修正','settings(0)','link')}</div>`:''
-let content
-if(ready)content=box(result(),'wide')
-else{
-let left=box(source()+rules()+warn+switches())
-content=[`<div class="canvas">${left+box(plot())}</div>`,
-box(pool()+warn)+box(`<div class="between">${title('已選')}${switches()}</div>${source()}<div class="tri">${groups()[0].map((a,i)=>B(`<small>${a[0]}</small><br>${value(a)}`,`focus=${i};draw()`,'job')).join('')}</div>`),
-box(warn+matrix()+`<div class="between ins">${B('編輯結構','settings(0)')}${switches()}</div>`),
-`<div class="canvas">${box(title('持倉歷程')+bands()+`<div>${entries(dyn.slice(0,4))}</div>`+B('延續與衰退','settings(4)','soft'))+left}</div>`,
-box(warn+delta()+`<div class="between">${B('引用來源','settings(0)')}${switches()}</div>`)][page]
+$('head').innerHTML=div('<span class="a">▥</span>　量化研究','brand')+row(buttons(layouts.map((s,i)=>letters[i]+'　'+s),page,i=>`location.hash='${letters[i]}'`))+div('設計提案 · 虛構數據','tag')
+$('app').innerHTML=bt(div(buttons(types,t,i=>`drafts[source()]=d;changeType(${i});d=drafts[source()];draw()`),'tabs')+row(B('任務 '+tasks.length,'jobs()','flat')+B('成品庫 '+saved.length,'library()','flat'),'small'),'divider')+controls()+[dashboard,editor,coverage,optimize][view]()+'<footer></footer>'
 }
-$('app').innerHTML=top+`<div class="stack frame">${content}</div>`
-}
-window.onhashchange=()=>{page=Math.max(0,letters.indexOf(location.hash.slice(1)));stage=0;draw();scrollTo(0,0)}
+window.onhashchange=()=>{if(timer)play();page=Math.max(0,letters.indexOf(location.hash.slice(1)));draw();scrollTo(0,0)}
 draw()
 
 </script></html>
