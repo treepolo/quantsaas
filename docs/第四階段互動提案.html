@@ -227,7 +227,7 @@ return stack(bt(row(sel(names(),cur,'cur=@;draw()','結構')+sm(axes()[0])+sel(v
 
 
 const scenes=['世界之巔','少數人的世界','知識疆域','同場競技','秘密的價值','融合案']
-let scene=/^#C[1-6]$/.test(location.hash)?Number(location.hash[2])-1:5,year=5,closed=false,large=false,freeze=matchMedia('(prefers-reduced-motion: reduce)').matches,pose=0,offset=0,yearPlay=0
+let scene=/^#C[1-6]$/.test(location.hash)?Number(location.hash[2])-1:1,year=5,closed=false,large=false,freeze=matchMedia('(prefers-reduced-motion: reduce)').matches,pose=0,offset=0,yearPlay=0
 const rivals=['波克夏','S&P 500','FCNTX','輪動試算'],ink=['#6cbfff','#6adcc9','#bd98ff','#ffcd74']
 const sourceRows=[[2.4,29.6,4,15.8,25.5,10.9],[18.4,28.7,-18.1,26.3,25,17.9],[32.58,24.36,-28.26,39.33,35.97,21.8]]
 const leaders=R(5).map(j=>R(3).sort((a,b)=>sourceRows[b][j]-sourceRows[a][j])[0])
