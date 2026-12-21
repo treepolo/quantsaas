@@ -1,12 +1,16 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>量化研究 · 研究發現</title><style>
+<title>量化研究 · 六案比較</title><style>
 *{box-sizing:border-box}html{color-scheme:dark;--bg:#090f18;--p:#111c2a;--l:#263648;--mut:#99acc3;--a:#50e3bd;--r:#ff829b;--b:#88b1ff;--y:#efbf73}body{margin:0;background:var(--bg);color:#e7effa;font:14px/1.5 "Segoe UI","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums}header{background:#101a27;border-bottom:1px solid var(--l)}main,header>div{max-width:1690px;margin:auto;padding:0 clamp(12px,2.4vw,42px)}button,select,input{background:#19283b;border:1px solid var(--l);border-radius:6px;padding:7px 11px;color:inherit;cursor:pointer;font:inherit;min-width:0;max-width:100%}input{width:105px}input[type=checkbox]{width:auto;accent-color:var(--a)}button:hover,select:hover{border-color:#518b91;background:#203449}button.on{color:var(--a);border-color:#36756d;background:#163836}.go{color:#042820;background:var(--a);border:0;font-weight:700}.go:hover{background:#9cf3dc}.flat,.nav button,.tabs button{background:none;border-color:transparent;color:var(--mut)}.flat:hover,.nav button:hover,.tabs button:hover{color:var(--a)}.nav button.on{background:#203447;border-color:transparent;color:white}.tabs button{padding:11px 9px;border-radius:0;font-size:15px}.tabs button.on{border-color:transparent;border-bottom:2px solid var(--a);background:none;color:white}.nav{padding-block:10px}.nav button,.small button,.small select,.small input{font-size:13px;padding:5px 9px}.row,.bt,.tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.bt{justify-content:space-between}.bar{padding:14px 0}.stack{display:flex;flex-direction:column;gap:14px;min-width:0}.grid,.wall,.split,.strip,.quads,.pair{display:grid;gap:13px;grid-template-columns:repeat(2,minmax(0,1fr))}.wall{grid-template-columns:repeat(3,minmax(0,1fr))}.quads{grid-template-columns:repeat(4,minmax(0,1fr))}.strip{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.split{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}.rev{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}.grid>*,.wall>*,.split>*,.pair>*{min-width:0}.panel,.tile,dialog{background:var(--p);border:1px solid var(--l);border-radius:10px;padding:16px;min-width:0}.tile{padding:12px 14px;cursor:pointer}.tile:hover{border-color:#6b91ac}.tile.active{border-color:#43b99d;background:linear-gradient(125deg,#123335,#11202e);box-shadow:inset 3px 0 #48c5a8}.tile button{background:none;border:0;font-weight:650;text-align:left;padding:0}.tile svg{width:100%;display:block;max-height:146px}.strip .tile{padding:11px}.strip .bt{display:grid;gap:3px}.strip .nums{font-size:14px}h1,h2,h3,p{margin:0}h1{font-size:19px}h2{font-size:16px}h3{font-size:14px}p,small,.mut{color:var(--mut)}small,.tiny{font-size:12px}.a{color:var(--a)}.r{color:var(--r)}.b{color:var(--b)}.y{color:var(--y)}.nums,.big{font:600 16px Consolas,monospace;white-space:nowrap}.big{font-size:22px}.brand{letter-spacing:1px;font-weight:650;font-size:16px}.tag{font-size:12px;color:var(--y);background:#332a1e;padding:3px 7px;border-radius:5px}.divider{border-bottom:1px solid var(--l)}.title{margin-bottom:11px}.chart{width:100%;display:block;min-width:470px}svg text{font:11px "Segoe UI","Microsoft JhengHei",sans-serif;fill:var(--mut)}svg [onclick]{cursor:pointer}.sheet{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:8px;border-bottom:1px solid var(--l)}th{font-size:12px;color:var(--mut);font-weight:500}.field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;flex-wrap:wrap}.field>span{color:var(--mut)}.field select{flex:1;max-width:230px}.sub{background:#0d1622;padding:12px;border:1px solid var(--l);border-radius:8px}.heat{display:grid;gap:3px;align-items:center;text-align:center}.heat button{padding:5px 1px;border:1px solid transparent;border-radius:3px;font:12px/1.35 Consolas,monospace}.heat button.pick{border-color:white}.heat button:hover{filter:brightness(1.3)}dialog{width:min(900px,96vw);max-height:90vh;color:inherit;padding:21px}dialog::backdrop{background:#040910cd;backdrop-filter:blur(3px)}summary{cursor:pointer;color:var(--b)}footer{height:32px}.mark{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:5px}.rail{background:#26384c;border-radius:8px;height:6px;overflow:hidden}.rail i{display:block;height:100%;background:var(--a)}
 @media(max-width:1150px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}.split{grid-template-columns:1fr}.nav button{padding:6px}.wall,.quads{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:810px){.pair,.grid{grid-template-columns:1fr}.nav .brand{display:none}.tabs button{padding:7px 4px;font-size:14px}.panel,dialog{padding:12px}.nav{gap:4px}.nav button{font-size:12px;padding:5px}.wall,.strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile{padding:9px}.tile .bt{display:grid;gap:3px}.tile .nums{font-size:14px}.row,.bt{gap:6px}.stack{gap:10px}.bar{padding:10px 0}button,select{font-size:13px;padding:6px 8px}.big{font-size:19px}}
 </style><style>
 .sky{--gold:#f8cf8b;--cyan:#70e8e6;isolation:isolate;position:relative;background:#040b15;overflow:hidden;min-height:clamp(464px,56vh,780px);display:flex;flex-direction:column;justify-content:space-between;gap:14px;border-bottom:1px solid #334451}.sky canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-2;cursor:grab;touch-action:pan-y}.sky canvas:active{cursor:grabbing}.sky:before{position:absolute;inset:0;content:"";background:linear-gradient(90deg,#040b15ed 0%,#040b15ab 22%,transparent 48%),linear-gradient(0deg,#040b15cc,transparent 21%,transparent 81%,#040b15bb);pointer-events:none;z-index:-1}.sky .rim{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:17px 3.4%;pointer-events:none}.sky .rim>*{pointer-events:auto}.sky .switches{display:flex;gap:6px;flex-wrap:wrap}.sky button,.sky select{background:#071323a1;border-color:#344455;color:#c2d0e0;font-weight:500;backdrop-filter:blur(10px);padding:7px 13px}.sky button:hover,.sky .lit{background:#203947aa;border-color:#5d979b;color:#fff}.sky .lit{box-shadow:0 0 20px #2f9fb122 inset}.sky .switches button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:#93a9be;padding:6px 11px 9px;backdrop-filter:none}.sky .switches button.lit{color:var(--gold);border-color:var(--gold)}.sky .switches span{font:12px Consolas,monospace;letter-spacing:.1em;margin-right:8px}.sky .copy{margin-left:4.15%;width:38%;max-width:580px;pointer-events:none}.sky .copy>*{pointer-events:auto}.sky h1{font-size:clamp(30px,3.1vw,61px);line-height:1.27;font-weight:640;letter-spacing:.025em;margin:12px 0 16px;text-shadow:0 2px 18px #040b15}.sky em{font-style:normal;color:var(--gold)}.sky p{max-width:30em;font-size:15px;line-height:1.85;color:#bdcede;text-wrap:pretty}.sky .folio{color:var(--cyan);font:600 12px/1.5 "Segoe UI",sans-serif;letter-spacing:.18em}.sky .action{margin-top:22px;color:#221805;background:linear-gradient(103deg,#f9dda6,#dbb475);border:none;padding:10px 20px;font-weight:700}.sky .action:hover{background:#ffe8b8}.sky small{font-size:12px}.sky .dots{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sky .dots button{min-width:47px;padding:5px 9px}.sky .dots .lit{color:var(--gold);border-color:#be975a}.sky.collapse{min-height:0}.sky.collapse .rim{padding:9px 3.4%}.sky .corner{display:flex;align-items:center;gap:12px}.sky .compare{display:flex;gap:5px}.sky .compare button.lit{color:#fff0ca;border-color:#c6a568}.sky .compare button{font-size:13px}.sky.max{position:fixed;inset:0;z-index:20;height:100dvh;overflow:auto}.evidence strong{color:#ffda9d}.evidence p{font-size:14px}.evidence .sub{line-height:1.75}.sky .tag{background:none;padding:0}.sky .rim:last-child{padding-bottom:23px}.sky.collapse .rim:last-child{padding-bottom:9px}
 @media(max-width:1050px){.sky .copy{width:42%}.sky .switches button{padding:6px}.sky .switches span{display:none}.sky .copy p{font-size:14px}.sky .rim{padding-inline:2%}.sky .corner{gap:5px}}
-@media(max-width:800px){.sky{gap:9px;min-height:0}.sky .switches{width:100%;justify-content:space-between;gap:0}.sky .switches button{font-size:12px;padding:4px 2px 7px}.sky .rim{padding:10px 13px;gap:6px}.sky .corner{width:100%;justify-content:flex-end}.sky .corner small{margin-right:auto}.sky .copy{margin:clamp(208px,53vw,310px) 16px 0;width:auto}.sky h1{font-size:26px;margin:6px 0}.sky h1 br{display:none}.sky p{font-size:13px;line-height:1.55}.sky .action{margin-top:11px;padding:7px 12px}.sky:before{background:linear-gradient(0deg,#040b15 1%,#040b15b5 42%,transparent 65%)}.sky .compare button,.sky .dots button,.sky button{padding:5px 7px;font-size:12px}.sky .dots button{min-width:35px}.sky .folio{font-size:11px}.sky .rim:last-child{padding-bottom:11px}.sky .compare,.sky .dots{width:100%;justify-content:space-between}.sky.max{justify-content:flex-start}.sky.collapse .rim{padding:8px 14px}}</style><header><div class="nav bt" id="head"></div></header><section id="discovery"></section><main id="app"></main><dialog id="modal"></dialog><script>
+@media(max-width:800px){.sky{gap:9px;min-height:0}.sky .switches{width:100%;justify-content:space-between;gap:0}.sky .switches button{font-size:12px;padding:4px 2px 7px}.sky .rim{padding:10px 13px;gap:6px}.sky .corner{width:100%;justify-content:flex-end}.sky .corner small{margin-right:auto}.sky .copy{margin:clamp(208px,53vw,310px) 16px 0;width:auto}.sky h1{font-size:26px;margin:6px 0}.sky h1 br{display:none}.sky p{font-size:13px;line-height:1.55}.sky .action{margin-top:11px;padding:7px 12px}.sky:before{background:linear-gradient(0deg,#040b15 1%,#040b15b5 42%,transparent 65%)}.sky .compare button,.sky .dots button,.sky button{padding:5px 7px;font-size:12px}.sky .dots button{min-width:35px}.sky .folio{font-size:11px}.sky .rim:last-child{padding-bottom:11px}.sky .compare,.sky .dots{width:100%;justify-content:space-between}.sky.max{justify-content:flex-start}.sky.collapse .rim{padding:8px 14px}}
+.sky{min-height:clamp(525px,62vh,820px)}.sky .copy{width:37%;margin-left:3.6%}.sky h1{font-size:clamp(28px,2.75vw,55px);margin:10px 0}.sky .readouts{display:flex;gap:25px;margin:16px 0;flex-wrap:wrap}.readout b{display:block;font:600 clamp(17px,1.45vw,26px) Consolas,"Microsoft JhengHei",sans-serif}.readout:first-child b{color:var(--gold)}.sky .action{margin:0}.sky .copy .flat{background:none;border:0;color:#adbed1}.sky .switches{gap:1px}.sky .switches button{font-size:14px}.sky .copy p{font-size:14px;max-width:30em}.sky .rim{padding-inline:3.3%}.sky .rim small{color:#b5c3d4}.sky canvas{background:#040b15}.evidence a,dialog a{color:#82d8ee}.evidence .selected{background:#173443}.sky .dots button{min-width:0}
+@media(max-width:1100px){.sky .switches button{padding:5px;font-size:13px}.sky .corner button{font-size:12px;padding:6px 8px}.sky .copy{width:38%}.sky .readouts{gap:12px}.sky .switches span{display:none}}
+@media(max-width:850px){.sky{min-height:0;justify-content:flex-start}.sky .copy{margin:calc(min(51vw,320px) + 8px) 15px 0;width:auto;max-width:100%}.sky .switches{display:grid;grid-template-columns:repeat(3,1fr);width:100%}.sky .rim{gap:5px;padding:9px 12px}.sky .corner{width:100%;justify-content:center}.sky .copy h1{font-size:22px;margin:5px 0}.sky h1 br{display:inline}.sky .copy p{font-size:13px;max-width:100%}.sky .readouts{margin:9px 0;gap:18px}.sky .rim:last-child{padding-bottom:10px}.sky .dots{gap:3px}.sky .dots button{font-size:12px;padding:5px}.sky:before{background:linear-gradient(0deg,#040b15 10%,transparent 73%)}.sky .copy .row{gap:3px}.sky .action{padding:8px}.sky .corner button{padding:3px 10px}.sky .dots{width:100%;justify-content:space-between}}
+</style><header><div class="nav bt" id="head"></div></header><section id="discovery"></section><main id="app"></main><dialog id="modal"></dialog><script>
 
 const $=id=>document.getElementById(id),B=(s,a,c='')=>`<button class="${c}" onclick="${a}">${s}</button>`,div=(s,c)=>`<div class="${c}">${s}</div>`,row=(s,c='')=>div(s,'row '+c),bt=(s,c='')=>div(s,'bt '+c),box=(s,c='')=>div(s,'panel '+c),stack=s=>div(s,'stack'),grid=(s,c='pair')=>div(s,c),h=s=>`<h2>${s}</h2>`,sm=s=>`<small>${s}</small>`,R=n=>Array.from({length:n},(_,i)=>i),buttons=(a,x,act)=>a.map((s,i)=>B(s,act(i),i===x?'on':'')).join(''),sel=(a,x,act,label)=>`<select aria-label="${label}" onchange="${act.replaceAll('@','this.selectedIndex')}">${a.map((s,i)=>`<option ${i===x?'selected':''}>${s}</option>`).join('')}</select>`,field=(s,x)=>`<label class="field"><span>${s}</span>${x}</label>`,esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),clone=structuredClone,wrap=s=>div(s,'sheet')
 const letters='ABCDE',layouts=['全景矩陣','接力對照','跨市場','參數切面','時間推移'],types=['因子','引擎','模型','策略','行為','動態'],subjects=['台灣加權','美國大盤','那斯達克','半導體','日本大盤','黃金'],groups=[['主要市場',[0,1,2,3]],['科技',[2,3]],['全部標的',[0,1,2,3,4,5]]]
@@ -221,53 +225,79 @@ return stack(bt(row(sel(names(),cur,'cur=@;draw()','結構')+sm(axes()[0])+sel(v
 }
 
 
-let unsealed=false,skyMode=0,layer=1,cycle=6,closed=false,large=false,freeze=matchMedia('(prefers-reduced-motion: reduce)').matches,pose=0,offset=0
-const views=['雙軌交會','隱藏山脊','市場星系','訊號顯影','知識邊界']
-function finding(j=cycle){
-return subjects.map((name,a)=>{
-const [trend,bounce,dual]=[0,1,2].map(i=>sample(i,j,2,a,0,1,2)),strong=trend.r>bounce.r?trend:bounce
-return {name,trend,bounce,dual,lead:dual.r-strong.r,draw:dual.d-strong.d}
-})
+
+const scenes=['世界之巔','少數人的世界','知識疆域','同場競技','秘密的價值','融合案']
+let scene=/^#C[1-6]$/.test(location.hash)?Number(location.hash[2])-1:5,year=5,closed=false,large=false,freeze=matchMedia('(prefers-reduced-motion: reduce)').matches,pose=0,offset=0,yearPlay=0
+const rivals=['波克夏','S&P 500','FCNTX','輪動試算'],ink=['#6cbfff','#6adcc9','#bd98ff','#ffcd74']
+const sourceRows=[[2.4,29.6,4,15.8,25.5,10.9],[18.4,28.7,-18.1,26.3,25,17.9],[32.58,24.36,-28.26,39.33,35.97,21.8]]
+const leaders=R(5).map(j=>R(3).sort((a,b)=>sourceRows[b][j]-sourceRows[a][j])[0])
+const perf=sourceRows.map(a=>a.slice(1)).concat([leaders.map((i,j)=>sourceRows[i][j+1])])
+function wealth(returns){let a=[100];for(let v of returns)a.push(a.at(-1)*(1+v/100));return a}
+const tracks=perf.map(wealth),rate=(i,j=year)=>100*((tracks[i][j]/100)**(1/j)-1),dec=n=>n.toFixed(2),signed=n=>(n>0?'+':'')+dec(n),end=i=>tracks[i][year],best=()=>[0,1,2].sort((i,j)=>end(j)-end(i))[0]
+const weights=R(21).flatMap(i=>R(21-i).map(j=>[i/20,j/20,(20-i-j)/20]))
+const portfolios=weights.map(w=>wealth(R(5).map(j=>w.reduce((sum,f,i)=>sum+f*perf[i][j],0))))
+const stories=[
+['世界之巔','三座真實的高峰','誰站得更高？','以同一筆本金出發。山峰對應年化報酬，金色旗標是輪動規則，藍色地形是固定權重組合。'],
+['少數人的世界','在 231 種配置外','另走一條軌道','每顆星是一種固定配置。金色軌道每年改選上年領先者，距離中心越遠，期末資產越高。'],
+['知識疆域','從公開的動能研究','走到自己的假說','股票相對強弱、單一資產趨勢，是兩條不同路徑。把前者縮到三個標的、每年只選一個，結果如何？'],
+['同場競技','同樣的 100 美元','誰先拉開差距？','沿著四條資產光軌逐年回看。每個光點都是年末，線段只連接觀測值。'],
+['秘密的價值','只改一個決定','繼續持有，或換手？','兩條路都從 FCNTX 出發。一條持有到底，另一條每年重新選擇。看差距從哪一年開始。'],
+['融合案','一條公開規律','三個標的，一次改寫','把相對強弱變成年度輪動。從公開論文，到選擇規則，再到與三個具名標的的財富差距。']]
+function sceneStats(){
+let i=best(),lead=rate(3)-rate(i),win=portfolios.filter(a=>a[year]<end(3)-1e-8).length
+let stats=[
+['輪動年化',dec(rate(3))+'%',rivals[i]+' 年化',dec(rate(i))+'%'],
+['高於固定配置',win+' / 231','輪動期末','$'+dec(end(3))],
+['已觀察年份',year+' 年','當年持有',rivals[leaders[year-1]]],
+['輪動期末','$'+dec(end(3)),rivals[i]+' 期末','$'+dec(end(i))],
+['相對持有差額','$'+signed(end(3)-end(2)),'已換手',leaders.slice(1,year).filter((k,j)=>k!==leaders[j]).length+' 次'],
+['輪動年化',dec(rate(3))+'%','相對 '+rivals[i],signed(lead)+' 個百分點']
+][scene]
+return div([0,2].map(j=>div(sm(stats[j])+`<b>${stats[j+1]}</b>`,'readout')).join(''),'readouts')
 }
-function headline(){
-let ar=finding(),n=ar.filter(a=>a.lead>0).length,q=ar.filter(a=>a.lead>0&&a.draw>=0).length
-let top=cycle===6,sub=top?'台灣加權的兩個單引擎都落後大盤。接力後，六個市場的超額都高於兩個單引擎，'+(q===0?'但沒有一個同時改善回撤。':`其中 ${q} 個也改善了最大回撤。`):`週期 ${vals[0][cycle]} 時，${n} 個市場的接力超額高於兩個單引擎，${q} 個同時改善回撤。`
-if(layer===0)return ['同一段行情，<br><em>兩個各有弱點的訊號</em>','只看趨勢與反彈各自的超額年化報酬率，能看出誰領先，卻看不出它們接力時會發生什麼。']
-if(layer===2)return unsealed?['兩份筆記，<br><em>圈中了同一段山脊</em>','你從兩個弱訊號開始。他們從六個市場的共同轉折開始。兩邊都圈了週期 70，旁邊還寫著同一句話：「到 80 就變了。」']:['你的結論已封存。<br><em>他們看到了什麼？</em>','你的筆記裡，週期 70 的接力優勢橫跨六個市場。現在，打開另一支量化團隊的研究筆記。']
-return [[top?'單看都輸，<br><em>接力卻贏了大盤</em>':'換個週期，<br><em>優勢還在嗎？</em>',sub],['同一座山，<br><em>只有一段是山脊</em>','週期從 60 到 70 再到 80，接力優勢在六個市場之間重新分布。'+sub],['六個市場，<br><em>幾個留下了優勢？</em>','金色代表接力勝過兩個單引擎，粉色代表沒有。'+sub],['在訊號空窗裡，<br><em>看見另一條路</em>','把兩條訊號的有效區段疊起來，找出接手的時刻。'+sub],['優勢在哪裡<br><em>開始消失？</em>','由內至外是週期 50 到 90。金色代表接力超額更高，粉色代表沒有。'+sub]][skyMode]
+function displaySky(){
+let ops=B(closed?'展開':'收合','closed=!closed;stopYears();refreshSky()')
+if(closed)return div(bt(h('研究展示　·　'+scenes[scene])+ops,'rim'),'sky collapse')
+let items=scenes.map((s,i)=>B(`<span>0${i+1}</span>${s}`,`chooseScene(${i})`,i===scene?'lit':'')).join('')
+let story=stories[scene].slice()
+if(scene===5){story[1]='年度輪動';story[2]=end(3)>end(best())?'領先三個對照標的':'仍落後'+rivals[best()];story[3]='每年只選上一年的領先者。沿著金色光軌，比較這個決定與一路持有的差距。'}
+if(scene===4){story[1]=year===1?'從同一檔基金出發':'兩條路徑的差額';story[2]=year===1?'下一年，換不換？':'每 100 美元差 '+dec(Math.abs(end(3)-end(2)))+' 美元'}
+let head=div('歷史試算　 /　 2021 — '+(2020+year),'folio')+`<h1>${story[1]}<br><em>${story[2]}</em></h1><p>${story[3]}</p>`+sceneStats()+row(B('查看證據與反例 ↗','evidence()','action')+B('設計說明','concept()','flat'))
+let right=B(freeze?'啟動動態':'暫停動態','freeze=!freeze;refreshSky()')+B(large?'縮小':'放大','large=!large;refreshSky()')+ops
+let yr=B(yearPlay?'Ⅱ 停止':'▷ 逐年','toggleYears()')+R(5).map(i=>B(2021+i,`setYear(${i+1})`,year===i+1?'lit':'')).join('')
+return div(`<canvas id="cosmos" aria-label="${story[0]}，可拖動。數據另見證據表。"></canvas>`+bt(div(items,'switches')+div(right,'corner'),'rim')+div(head,'copy')+bt(sm('公開年度數據　·　事後選例　·　非自研模型實績')+div(yr,'dots'),'rim'),'sky'+(large?' max':''))
 }
-function skyHtml(){
-let ops=B(closed?'展開':'收合','closed=!closed;refreshSky()')
-if(closed)return div(bt(h('我的研究發現　·　雙引擎接力')+ops,'rim'),'sky collapse')
-let buttons=views.map((v,i)=>B(`<span>0${i+1}</span>${v}`,`skyMode=${i};offset=0;refreshSky()`,i===skyMode?'lit':'')).join('')
-let [a,b]=headline()
-let controls=sm('虛構案例　·　無機構背書')+B(freeze?'播放':'暫停','freeze=!freeze;refreshSky()')+B(large?'縮小':'放大','large=!large;refreshSky()')+ops
-let title=div('我的研究發現　/　雙引擎接力','folio')+`<h1>${a}</h1><p>${b}</p>`+B(layer===2?(unsealed?'並排核對兩份筆記　↗':'開啟另一份筆記　→'):'查看六市場證據　↗',layer===2&&!unsealed?'unsealed=true;refreshSky()':'evidence()','action')
-let stages=['單獨觀察','我的發現','獨立對照 · 假設'].map((v,i)=>B(v,`layer=${i};unsealed=false;if(layer===2)cycle=6;refreshSky()`,layer===i?'lit':'')).join('')
-let picker=layer===2?sm('情境演示　·　兩份筆記均為虛構'):sm('引擎週期')+[4,5,6,7,8].map(j=>B(vals[0][j],`cycle=${j};refreshSky()`,cycle===j?'lit':'')).join('')
-return div(`<canvas id="cosmos" aria-label="${views[skyMode]}，拖曳可轉動視角，數值見六市場證據"></canvas>`+bt(div(buttons,'switches')+div(controls,'corner'),'rim')+div(title,'copy')+bt(div(stages,'compare')+div(picker,'dots'),'rim'),'sky'+(large?' max':''))
-}
+function chooseScene(i){scene=i;offset=0;refreshSky();try{window.history.replaceState(null,'','#C'+(i+1))}catch{location.hash='C'+(i+1)}}
+function stopYears(){clearInterval(yearPlay);yearPlay=0}
+function setYear(i){stopYears();year=i;refreshSky()}
+function toggleYears(){if(yearPlay)stopYears();else{year=1;yearPlay=setInterval(()=>{year++;if(year===5)stopYears();refreshSky()},1750)}refreshSky()}
 function refreshSky(){
-let root=$('discovery');if(!root)return
-root.innerHTML=skyHtml();document.body.style.overflow=large&&!closed?'hidden':''
+let root=$('discovery')
+root.innerHTML=displaySky();document.body.style.overflow=large&&!closed?'hidden':''
 let c=$('cosmos');if(!c){large=false;return}
 let start=null
 c.onpointerdown=e=>{start=e.clientX;c.setPointerCapture(e.pointerId)}
-c.onpointermove=e=>{if(start!=null){offset+=(e.clientX-start)*.006;start=e.clientX;paintSky()}}
-c.onlostpointercapture=c.onpointercancel=c.onpointerup=()=>{start=null}
-paintSky()
+c.onpointermove=e=>{if(start!=null){offset=Math.max(-1,Math.min(1,offset+(e.clientX-start)*.007));start=e.clientX;paintSky()}}
+c.onlostpointercapture=c.onpointercancel=c.onpointerup=()=>{start=null};paintSky()
+}
+function cite(url,s){return `<a target="_blank" rel="noopener noreferrer" href="${url}">${s} ↗</a>`}
+const brk=cite('https://www.berkshirehathaway.com/2025ar/2025ar.pdf#page=24','波克夏 2025 年報，PDF 第 24 頁'),fc=cite('https://fundresearch.fidelity.com/mutual-funds/performance-and-risk/316071109','富達 FCNTX 曆年總報酬'),jt=cite('https://doi.org/10.1111/j.1540-6261.1993.tb04702.x','Jegadeesh 與 Titman，1993'),aq=cite('https://www.aqr.com/insights/datasets/time-series-momentum-factors-monthly','AQR 時序動能研究'),mf=cite('https://mebfaber.com/2017/12/13/episode-86-quantitative-approach-tactical-asset-allocation/','Faber 月末均線方法')
+function concept(){
+stopYears();refreshSky()
+modal('0'+(scene+1)+'　'+scenes[scene],stack(div([
+'三個具名標的與輪動試算各有一座標示高度的峰。山體輪廓為視覺構圖。背景網格按三個標的各 5% 步進建立 231 個配置，每年回到固定權重。高度比較限本期年化，缺日線風險資料，不聲稱風險排名。',
+'231 個點代表三個標的的固定權重試算，包含三個純持有頂點。半徑依期末資產排序，角度表達配置差異。裝飾星塵不計入比較。離群位置不能證明策略稀有或其他人不知情。',
+'藍色代表有出處的公開方法。金色為本頁延伸假說，虛線是待檢驗問題。連線只表示思路來源。沒有證據的獨立重現、機構認同及全球首創均不點亮。',
+'藍、綠、紫線是具名標的，金線是輪動，細線為 231 種固定配置。逐年視圖保留落後年份，曲線僅按年末財富繪製，不能還原期間最大回撤。',
+'固定首年持有標的、起始資金和試算期間，對照買入持有與每年重新評選。差額僅描述這段路徑，不能證明穩定優勢。2022 年的換手對這個例子很重要。',
+'左側的星群對應三項公開研究，中間以金色顯示本次假說，右側用四條同本金財富軌跡檢查結果。這三項研究並未共同背書此規則。'
+][scene],'sub')+h('公開研究與本頁改動')+div(jt+' 研究股票贏家與輸家的相對動能。此處改為跨三種標的、只持有上一年領先者，無賣空。<br>'+aq+' 以各標的自身過去報酬為訊號。<br>'+mf+' 比較月末價與十個月均線。後兩者作為相鄰概念，未用來產生本頁交易。','sub')+B('查看年度證據','evidence()','go'),'evidence'))
 }
 function evidence(){
-let ar=finding()
-let rows=ar.map((a,i)=>`<tr><td>${B(a.name,`inspectPoint(${i})`,'flat')}</td>${[a.trend,a.bounce,a.dual].map(o=>`<td>${num(o)}</td>`).join('')}<td>${delta(a.dual,a.trend.r>a.bounce.r?a.trend:a.bounce)}</td></tr>`).join('')
-let extra=layer===2?grid(box(h('我的筆記 · 虛構')+'「我本來要淘汰這兩個都輸給大盤的訊號。把它們接起來，週期 70 卻在六個市場都超過了單跑。到 80 就變了。」')+box(h('量化團隊的筆記 · 虛構')+'「先找六個市場共同出現的優勢，再回頭拆訊號。兩條單獨的線都解釋不了週期 70 的峰值。到 80 就變了。」')):''
-modal('雙引擎接力 · 虛構案例',stack(extra+row(sm('同一全期 · 每日 1.5 倍 · 週期 '+vals[0][cycle]))+wrap(`<table><tr><th>市場</th><th>趨勢</th><th>反彈</th><th>接力</th><th>相對較強單引擎</th></tr>${rows}</table>`)+sm('前兩數為超額年化報酬率（百分點）和最大回撤（%）。末欄與超額較高的單引擎相比，正值代表改善，單位均為百分點。')+div('相鄰週期 · 接力超過兩個單引擎的市場數','mut')+row([4,5,6,7,8].map(j=>B(`${vals[0][j]}　${finding(j).filter(o=>o.lead>0).length} / 6`,`cycle=${j};refreshSky();evidence()`,cycle===j?'on':'')).join(''))+sm('這些是模擬曲線，不能推論真實交易優勢、他人是否知情或某機構使用相同方法。')+B('在 C 案查看全部市場','inspectPoint(0)','go')) )
-}
-function inspectPoint(i){
-if(timer)play()
-drafts[source()]=d;t=2;d=drafts[2];cur=2;asset=i;grp=groups.findIndex(a=>a[1].length===6)
-if(grp<0){groups.push(['六市場',R(6)]);grp=groups.length-1}
-x=cycle;y=2;w=0;ref=0;showDelta=false;view=0;closed=true;large=false;closePop();draw();scrollTo(0,0)
+stopYears();refreshSky()
+let rows=R(6).map(j=>`<tr class="${j===year?'selected':''}"><td>${2020+j}</td>${sourceRows.map(r=>`<td>${signed(r[j])}%</td>`).join('')}<td>${j?rivals[leaders[j-1]]:'起始訊號'}</td><td>${j?'$'+dec(tracks[3][j]):'$100'}</td></tr>`).join('')
+let totals=rivals.map((n,i)=>`<tr><td>${n}</td><td>$${dec(end(i))}</td><td>${dec(rate(i))}%</td><td>${signed(rate(i)-rate(1))}</td></tr>`).join('')
+modal('歷史試算　/　2021 至 '+(2020+year),div(stack(sm('2020 年只決定第一年持有誰。每年選前一曆年報酬最高者，假設可完整取得下一年報酬。')+wrap('<table><tr><th>年份</th><th>波克夏</th><th>S&P 500 含息</th><th>FCNTX</th><th>輪動持有</th><th>輪動期末</th></tr>'+rows+'</table>')+wrap('<table><tr><th>同起點 $100</th><th>期末</th><th>年化</th><th>相對大盤（百分點）</th></tr>'+totals+'</table>')+div('<b>反例</b>　2021 年輪動低於波克夏及大盤。2023 年持有波克夏，落後 FCNTX '+dec(perf[2][2]-perf[0][2])+' 個百分點。2025 年重選與續抱 FCNTX 的當年報酬相同。','sub')+row(brk+fc)+sm('年度美元資料按公布精度複利。波克夏為每股市值變化，FCNTX 為基金級別總報酬。指數不可直接買入。未另扣換手、延遲、稅費與滑價。年末才知道輸贏，實盤無法保證即時換手。無日線回撤、無樣本外檢驗，不能用於投資人排名。')+B('比較研究依據','concept()','go')),'evidence'))
 }
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&large&&!$('modal').open){large=false;refreshSky()}})
 
@@ -275,107 +305,163 @@ window.addEventListener('keydown',e=>{if(e.key==='Escape'&&large&&!$('modal').op
 const skyGold='#ffcf82',skyBlue='#5edcf6',skyPink='#ff8eaa',white='#fff6db',TAU=2*Math.PI
 let lastFrame=0
 const rand=i=>{let s=Math.sin(i*127.13+1.729)*43758;return s-Math.floor(s)}
+
 function paintSky(){
 const cv=$('cosmos');if(!cv||!cv.offsetWidth)return
-let W=cv.clientWidth,H=cv.clientHeight,mobile=W<=800,dpr=Math.min(1.7,devicePixelRatio),size=mobile?Math.min(W/770,Math.min(319,W*.56)/493):Math.min(W/1390,H/540),X=mobile?W*.5:W*.694,Y=mobile?94+Math.min(303,W*.53)*.5:H*.48
+const W=cv.clientWidth,H=cv.clientHeight,mobile=W<=850,dpr=Math.min(1.75,devicePixelRatio),size=mobile?Math.min(W/816,.79):Math.min(W/1400,(H-103)/416),X=mobile?W*.5:W*.694,Y=mobile?cv.parentElement.querySelector('.rim').offsetHeight+size*213:H*.496
 if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
-let g=cv.getContext('2d')
-function grad(x,y,r,c,alpha=1){let b=g.createRadialGradient(x,y,0,x,y,r);b.addColorStop(0,c);b.addColorStop(1,c+'00');g.globalAlpha=alpha;g.fillStyle=b;g.fillRect(x-r,y-r,r*2,r*2);g.globalAlpha=1}
-function dots(x,y,r,c,a=1){g.fillStyle=c;g.globalAlpha=a;g.fillRect(x-r/2,y-r/2,r,r);g.globalAlpha=1}
-function trace(p,c,a=.6,b=1){g.globalAlpha=a;g.beginPath();for(let z of p)g.lineTo(z[0],z[1]);g.lineWidth=b;g.strokeStyle=c;g.stroke();g.globalAlpha=1}
+const g=cv.getContext('2d'),t=pose,rot=offset*.48+Math.sin(t*.29)*.045
+function grad(x,y,r,c,a=1){let b=g.createRadialGradient(x,y,0,x,y,r);b.addColorStop(0,c);b.addColorStop(1,c+'00');g.globalAlpha=a;g.fillStyle=b;g.fillRect(x-r,y-r,r*2,r*2);g.globalAlpha=1}
+function dot(x,y,r,c,a=1){g.fillStyle=c;g.globalAlpha=a;g.fillRect(x-r/2,y-r/2,r,r);g.globalAlpha=1}
+function trace(p,c,a=.6,b=1,fill=false){g.globalAlpha=a;g.beginPath();for(let z of p)g.lineTo(z[0],z[1]);g.lineWidth=b;g.strokeStyle=c;g.stroke();if(fill){g.fillStyle=fill;g.fill()}g.globalAlpha=1}
 function ring(x,y,rx,ry,u,c,a=.42){g.beginPath();g.ellipse(x,y,rx,ry,u,0,TAU);g.strokeStyle=c;g.globalAlpha=a;g.lineWidth=.8;g.stroke();g.globalAlpha=1}
-function jewel(x,y,c,r=1){grad(x,y,45*r,c,.27);grad(x,y,16*r,c,.78);dots(x,y,5*r,white);trace([[x-r*25,y],[x+r*25,y]],c,.7,.8);trace([[x,y-r*15],[x,y+r*15]],white,.9,.8)}
-function label(x,y,s,c=white){g.font=`500 ${mobile?22:14}px "Segoe UI","Microsoft JhengHei",sans-serif`;g.textAlign='center';g.fillStyle=c;g.shadowColor='#000';g.shadowBlur=6;g.fillText(s,x,y);g.shadowBlur=0}
+function jewel(x,y,c,r=1){grad(x,y,49*r,c,.31);grad(x,y,15*r,c,.95);dot(x,y,5*r,white);trace([[x-r*26,y],[x+r*26,y]],c,.82,.86);trace([[x,y-r*17],[x,y+r*17]],white,.98,.93)}
+function label(x,y,s,c=white,align='center',b=14){g.save();g.globalCompositeOperation='source-over';g.font=`600 ${mobile?Math.max(20,b*1.32):b}px "Segoe UI","Microsoft JhengHei",sans-serif`;g.textAlign=align;g.fillStyle=c;g.shadowColor='#020914';g.shadowBlur=6;g.lineWidth=4;g.strokeStyle='#05101dbd';g.strokeText(s,x,y);g.fillText(s,x,y);g.restore()}
+function lightpath(pts,c,w=1.4,a=1){trace(pts,c,a*.065,w*9);trace(pts,c,a*.21,w*3);trace(pts,c,a,w)}
+function flow(pts,c,r=1,speed=.12,seed=0){let f=((t*speed+seed)%1)*(pts.length-1),i=Math.floor(f),q=f-i;jewel(...pts[i].map((v,k)=>v*(1-q)+pts[i+1][k]*q),c,r)}
+function mist(x,y,width,height,col,count,bias=0){for(let i=0;i<count;i++){let a=rand(i+bias)*TAU+t*.025,r=rand(1240+i)**.68,u=Math.cos(a)*r*width,v=Math.sin(a)*r*height;dot(x+u,y+v-u*.21,rand(i+260)*1.97,col,.2+.62*rand(i+30))}}
+function sphere(x,y,r,c){
+grad(x,y,r*2,c,.19);ring(x,y,r,r,0,c,.84)
+for(let i=0;i<39;i++){
+let u=i*TAU/39+rot+t*.12
+ring(x,y,r,Math.abs(Math.sin(u))*r*.41,u,c,.105)
+}
+for(let i=0;i<980;i++){
+let k=1-2*i/980,b=Math.sqrt(1-k*k),a=i*2.39996+rot+t*.15
+dot(x+r*b*Math.cos(a),y+r*k,1.5,c,.24+.45*(1+Math.sin(a))/2)
+}
+jewel(x,y,c,1.32)
+}
 g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);g.setTransform(dpr*size,0,0,dpr*size,dpr*X,dpr*Y)
-let a=finding(),t=pose,rot=offset+.095*Math.sin(t*.45),lit=layer===1||unsealed,inc=layer===2,bar=(cycle-6)*.47
-grad(-140,-35,500,'#0a6989',.27);grad(167,50,332,'#805333',.23)
+grad(-145,-35,480,'#115d88',.27);grad(160,30,335,scene===2?'#493782':'#85512b',.22)
 g.globalCompositeOperation='lighter'
-for(let i=0;i<2400;i++){
+for(let i=0;i<2000;i++){
 let x=rand(i)*1600-1100,y=rand(i+6500)*700-350
-dots(x,y,rand(i+1400)*1.8,i%5?skyBlue:skyGold,.12+.55*rand(11001+i))
-if(i%173===0)jewel(x,y,skyBlue,.32)
+dot(x,y,rand(i+1400)*1.65,i%5?skyBlue:skyGold,.16+.47*rand(11001+i))
+if(i%179===0)jewel(x,y,skyBlue,.27)
 }
-for(let i=0;i<100;i++){let x=rand(i)*900-490,y=Math.sin(x*.009)*50+(rand(i+490)-.5)*183;grad(x,y,24+rand(i+78)*64,x>10?'#bc6a39':'#1689ab',.05)}
-if(skyMode===0){
-let center=lit?0:47
-for(let k=0;k<2;k++){
-let s=k===0?-1:1,color=s===1?skyGold:skyBlue
-function orbit(u,v){return [350*Math.sin(u)+18*Math.sin(v+u),center*s+s*Math.sin(2*u+v)*112+67*Math.sin(u+rot+v)+Math.sin(u*3+rot)*27+bar*35]}
-for(let j=0;j<39;j++)trace(R(160).map(i=>orbit(i*TAU/159+t*.045,(j-19)*.015)),color,j===19?.78:.072,j===19?1.45:.74)
-for(let i=0;i<1750;i++){let u=rand(i+k*5000)*TAU+t*.055,f=rand(i+685)*2-1,[x,y]=orbit(u,.8*f*f*f);dots(x,y,rand(i+35)*2.2,color,.16+rand(i+110)*.59)}
-for(let i=0;i<7;i++)jewel(...orbit(i*TAU/7+t*.15,.03),color,.42)
+const gold=ink[3],blue=ink[0]
+if(scene===0){
+let xx=[-275,-128,224,58],ranks=R(4).sort((i,j)=>rate(i)-rate(j)),peaks=xx.map((x,i)=>[x,55-rate(i)*6.4])
+for(let j=0;j<21;j++){
+let v=j/20,p=R(21-j).map(i=>{let u=i/20,b=portfolios[21*j-j*(j-1)/2+i][year],x=(v-u)*370;return [x,180-(u+v)*44-(b-100)*.5+Math.sin(x*.02+rot)*6]})
+trace(p,blue,.48);p.forEach(([x,y])=>dot(x,y,2,skyBlue,.65))
 }
-if(lit){
-let cy=bar*35
-for(let j=0;j<9;j++)ring(0,cy,53+j*9,53+j*9,0,skyGold,j===2?.55:.11)
-for(let j=0;j<84;j++){let u=j*TAU/84+t*.026;trace([112,j%7?115:125].map(r=>[r*Math.cos(u),cy+r*Math.sin(u)]),skyGold,.45)}
-jewel(0,cy,skyGold,2.35)
+for(let j=0;j<69;j++){
+let z=(j-34)/34
+let points=R(178).map(i=>{
+let x=(i-89)*4.5,p=150+z*46
+peaks.forEach(([u,v],k)=>{let dx=x-u-z*rot*90-z*25*Math.sin(x*.018),dist=Math.hypot(dx/117,z*.93)
+p=Math.min(p,150+z*46-(150-v)*Math.max(0,1-dist)**1.5)})
+let rough=Math.min(1,Math.abs(z)*4+Math.min(...xx.map(v=>Math.abs(v-x)))/42)
+p+=rough*(8*Math.sin(x*.15+z*6)+6*Math.cos(x*.22-z*13)+7*Math.sin(.06*x+z*3))
+return [x,p]})
+g.globalCompositeOperation='source-over';trace([...points,[399,220],[-401,220]],'#081421',.72,.2,'#081421');g.globalCompositeOperation='lighter'
+trace(points,skyBlue,j%6===0?.58:.25,.86)
+trace(points.slice(87,119),gold,.43,1)
 }
-label(-248,-161,inc?'我的紀錄':'趨勢',skyBlue);label(242,181,inc?(unsealed?'另一團隊的筆記':'未開啟'):'反彈',skyGold)
+peaks.forEach(([x,y],i)=>{let lift=i===3?42:26;trace([[x,y],[x,y-lift]],ink[i],.87);jewel(x,y,ink[i],i===3?1.4:.78);label(x,y-lift-24,rivals[i],ink[i]);label(x,y-lift-4,dec(rate(i))+'%',white,'center',16)})
+label(0,206,'年化報酬率  ·  2021 — '+(2020+year),skyBlue)
 }
-if(skyMode===1){
-let spin=-.35+rot,cs=Math.cos(spin),sn=Math.sin(spin)
-let project=(i,j,H)=>{let a=(i-6)*47,b=(j-3)*40;return [a*cs-b*sn,(a*sn+b*cs)*.52-H*.95+52]}
-let mesh=R(7).map(j=>R(13).map(i=>{let sums=R(6).map(k=>{let val=c=>sample(c,i,j,k,0,1,2).r;return lit?val(2)-Math.max(val(0),val(1)):val(0)});return Math.max(-70,Math.min(173,sums.reduce((l,r)=>l+r,0)*.69))}))
-function pt(i,j){let m=Math.floor(i),n=Math.floor(j),v=i-m,u=j-n,b=k=>mesh[k][m]*(1-v)+mesh[k][Math.min(12,m+1)]*v;return project(i,j,b(n)*(1-u)+b(Math.min(n+1,6))*u)}
-for(let j=0;j<=54;j++){let p=R(97).map(i=>pt(i/8,j/9));trace(p,skyBlue,j%9?.27:.78);if(j%9===0)p.forEach(([x,y],i)=>{if(i%4===0)dots(x,y,2.4,skyBlue)})}
-for(let i=0;i<=84;i++)trace(R(43).map(j=>pt(i/7,j/7)),skyBlue,.2)
-let chosen=pt(cycle,2);trace(R(49).map(j=>pt(cycle,j/8)),skyGold,1,2.3);trace(R(97).map(i=>pt(i/8,2)),skyGold,.6,1.4)
-jewel(...chosen,skyGold,1.3);trace([chosen,[chosen[0],-156]],skyGold,.75);label(chosen[0],-169,`週期 ${vals[0][cycle]}   ×   1.5 倍`)
-label(-245,164,'每日倍數',skyBlue);label(265,140,'引擎週期',skyBlue)
+if(scene===1){
+mist(0,0,340,135,'#678aa8',1000)
+let lo=Math.min(...portfolios.map(p=>p[year]),end(3)),hi=Math.max(...portfolios.map(p=>p[year]),end(3)),rad=v=>57+138*(v-lo)/(hi-lo||1)
+for(let i=0;i<8;i++)ring(0,0,57+i*20,57+i*20,0,blue,.24)
+for(let i=0;i<144;i++){let a=i*TAU/144;trace([205,i%6===0?216:209].map(r=>[r*Math.cos(a),r*Math.sin(a)]),blue,.4)}
+portfolios.forEach((p,j)=>{let r=rad(p[year]),u=weights[j],ang=Math.atan2((u[1]-u[2])*.866,u[0]-.5*(u[1]+u[2]))+rot-.96
+let x=r*Math.cos(ang),y=r*Math.sin(ang);dot(x,y,3.4,ink[u.indexOf(Math.max(...u))],.82);grad(x,y,7,blue,.33)})
+R(4).forEach(i=>{let r=rad(end(i)),a=(i<3?i*TAU/3-.96:3.47)+rot,x=r*Math.cos(a),y=r*Math.sin(a),l=i===0||i===1?1:-1,dy=[-101,102,77,-82][i]
+jewel(x,y,ink[i],1.15);trace([[x,y],[l*226,dy],[l*330,dy]],ink[i]);label(l*280,dy-12,rivals[i],ink[i]);label(l*280,dy+23,'$'+dec(end(i)))})
+sphere(0,0,23,skyGold)
 }
-if(skyMode===2){
-let phase=t*.045+rot
-for(let k=0;k<7;k++)ring(0,0,155+33*k,69+18*k,-.21,skyBlue,.17)
-for(let i=0;i<2400;i++){let r=rand(i)*330,angle=i*2.4+r*.009+phase,x=r*Math.cos(angle),y=r*.47*Math.sin(angle)-x*.21+Math.sin(i*127)*15;dots(x,y,rand(i+100)*2,skyBlue,.16+rand(i+4)*.5)}
-a.forEach((o,i)=>{
-let u=i*Math.PI/3+.23+rot,x=282*Math.cos(u),y=147*Math.sin(u)-.19*x,c=!lit?skyBlue:o.lead>0?skyGold:skyPink
-trace([[0,0],[x,y]],c,.49);ring(x,y,30,30,0,c,.36);jewel(x,y,c,1.24)
-for(let j=0;j<100;j++){let u=rand(900+j)*TAU+t*.1,r=rand(i*23+j)*47;dots(x+r*Math.cos(u),y+.68*r*Math.sin(u),2,c,.65)}
-label(x,y+(y>0?49:-36),o.name,c)
-})
-jewel(0,0,skyGold,2.6)
-}
-renderEnd({g,a,t,rot,lit,trace,ring,jewel,dots,label,grad})
+art2({g,t,rot,grad,dot,trace,ring,jewel,label,lightpath,flow,mist,sphere,gold,blue,mobile})
 g.globalCompositeOperation='source-over'
 }
 
 
-function renderEnd({g,a,t,rot,lit,trace,ring,jewel,dots,label,grad}){
-if(skyMode===3){
-let p=a[0].dual.lights,idx=Math.floor((t*.042+rot+40)%1*156),X=i=>i*4.2-328
-for(let i=0;i<156;i++){
-let trend=p[0][i],rev=p[1][i],c=trend?skyBlue:rev?skyGold:'#416184'
-for(let j=0;j<2;j++){
-let active=p[j][i],y=j?101:-101,col=j?skyGold:skyBlue
-trace([[X(i),y],[X(i),y+(j?1:-1)*(active?45+rand(i)*24:6)]],col,active?.68:.15,2.7)
+function art2({g,t,rot,grad,dot,trace,ring,jewel,label,lightpath,flow,mist,sphere,gold,blue,mobile}){
+const bend=(x,y,xx,yy,a=0)=>R(61).map(i=>{let u=i/60;return [x+(xx-x)*u,y+(yy-y)*u*u*(3-2*u)+a*Math.sin(Math.PI*u)]})
+function cluster(x,y,r,c,seed){
+grad(x,y,r*1.4,c,.25)
+let pts=R(56).map(i=>{let a=rand(i+seed)*TAU+t*.04+rot,b=r*rand(568+i)**.62;return [x+b*Math.cos(a),y+b*Math.sin(a)*.78]})
+pts.forEach((p,i)=>{if(i%3)trace([p,pts[(i+7)%pts.length]],c,.18);dot(...p,2.3,c,.82);if(i%12===0)jewel(...p,c,.42)})
+jewel(x,y,c,.92)
 }
-if(lit&&(trend||rev)){
-let y=trend?-98:98
-trace([[X(i),y],[X(i),0]],c,.13,2)
-if(rev&&!trend&&i>0&&p[0][i-1])jewel(X(i),0,skyGold,1)
-}
-}
-for(let j=0;j<24;j++)trace(R(313).map(i=>[X(i/2),Math.cos(j*4+i*.4+t)*3+Math.cos(i*.17+j*.035+rot*3)*9+(100-a[0].dual.bh[Math.floor(i/2)])*.49]),lit?skyGold:skyBlue,.13)
-trace([[X(idx),-171],[X(idx),171]],white,.55);jewel(X(idx),0,white,.7)
-label(-268,-180,'趨勢有效',skyBlue);label(268,192,'反彈有效',skyGold)
-}
-if(skyMode===4){
-for(let i=0;i<5;i++){
-let ar=finding(i+4),r=61+i*26
-ar.forEach((o,j)=>{
-let start=j*TAU/6-Math.PI*.5+.03+rot,c=lit?o.lead>0?skyGold:skyPink:skyBlue
-for(let k=0;k<28;k++){
-let u=start+k*.035,l=2+Math.min(18,Math.abs(lit?o.lead:o.trend.r)*.7)
-trace([r,r+l].map(b=>[b*Math.cos(u),b*Math.sin(u)]),c,i===cycle-4?.95:.35,2.7)
-}
-if(i===cycle-4)jewel((r+10)*Math.cos(start+.47),(r+10)*Math.sin(start+.47),c,.57)
+if(scene===2||scene===5){
+let merge=scene===5,xx=merge?-80:23
+let books=['相對動能','時間序列動能','月末均線']
+books.forEach((name,i)=>{
+let x=[-277,-321,-250][i],y=[-117,0,112][i],c=ink[i]
+cluster(x,y,58,c,i*150+217)
+label(x,y-52,name,c)
+let pts=bend(x,y,xx,0,rot*23)
+if(i===0){lightpath(pts,c,1.5);flow(pts,c,.62)}else trace(pts.slice(0,29),c,.36)
 })
+if(!merge){
+sphere(xx,0,69,gold)
+label(xx,-111,'延伸假說',gold)
+label(xx,114,'前一年領先者接棒',white)
+;['換一組標的？','扣除換手成本？','保留期仍成立？'].forEach((s,i)=>{
+let x=i===1?301:252,y=(i-1)*132
+let pts=bend(xx,0,x,y)
+g.setLineDash([3,6]);trace(pts,ink[i],.85,1.5);g.setLineDash([])
+ring(x,y,22,22,0,ink[i]);label(x,y+5,'?',ink[i]);label(x,y+47,s,ink[i])
+})
+return
 }
-for(let i=0;i<6;i++){let u=i*TAU/6-Math.PI*.5+.51+rot;label(225*Math.cos(u),211*Math.sin(u)+4,subjects[i])}
-ring(0,0,194,194,0,skyBlue,.5);grad(0,0,62,skyGold,.25);label(0,4,'N = '+vals[0][cycle])
 }
+if(scene===4){
+let low=Math.min(-8,...perf[3].map((v,i)=>v-perf[2][i])),hi=Math.max(8,...perf[3].map((v,i)=>v-perf[2][i]))
+let xx=i=>-315+i*151,yy=v=>-v*2.88
+for(let i=0;i<5;i++){
+let x=xx(i),a=leaders[i],c=i<year?ink[a]:'#476178',delta=perf[3][i]-perf[2][i],d=yy(delta)
+trace([[x,114],[x,-145]],blue,.22);ring(x,0,43,9,rot,blue,.26)
+label(x,-169,String(2021+i),i<year?white:'#708593')
+if(i>=year)continue
+if(i>0){let p=bend(xx(i-1),yy(perf[3][i-1]-perf[2][i-1]),x,d,rot*8);lightpath(p,gold,2);flow(p,gold,.6,.14,i*.33)}
+for(let k=0;k<80;k++)dot(x+60*(rand(k+41)-.5),d*rand(k+300),2.2,delta>=0?gold:skyPink,.65)
+grad(x,d,62,c,.26);jewel(x,d,c,1.24);ring(x,d,24,24,0,c);ring(x,d,35,10,-.6+rot,c,.65);label(x,d-36,signed(delta),i===0||!delta?white:delta>0?gold:skyPink,'center',17)
+label(x,135,rivals[a],c);label(x,163,signed(perf[3][i])+'%',white)
 }
+trace([[-380,0],[365,0]],blue,.54);label(0,204,'上方：相對續抱 FCNTX 的年度差距（百分點）',skyBlue)
+return
+}
+if(scene!==3&&scene!==5)return
+let merge=scene===5,X0=merge?-80:-356,X1=merge?220:215,X=i=>X0+(X1-X0)*i/year
+let Y=v=>merge?-(v-100)*1.14:127-(v-100)*1.78
+let path=p=>p.slice(0,year+1).map((v,i)=>[X(i),Y(v)])
+if(!merge){
+for(let v=50;v<=250;v+=50){trace([[X0,Y(v)],[X1,Y(v)]],blue,.21);label(X0-9,Y(v)+5,'$'+v,blue,'right',12)}
+for(let i=0;i<=year;i++){trace([[X(i),-153],[X(i),180]],blue,.17);label(X(i),205,i===0?'起點':String(2020+i),skyBlue)}
+portfolios.forEach((p,i)=>trace(path(p),blue,.05,.7))
+}else{
+let x=X0
+for(let i=0;i<14;i++)ring(x,0,95+i*3,31+i*2,rot+i*.2,gold,.11)
+for(let i=0;i<1250;i++){
+let angle=rand(i+500)*TAU+t*.07,rr=63+rand(i+43)**2*60
+dot(x+Math.cos(angle)*rr,Math.sin(angle)*rr*.77+Math.sin(angle*2+rot)*15,rand(i+330)*1.8,gold,.24+.42*rand(i+855))
+}
+sphere(x,0,59,gold)
+label(x,124,'年度輪動',gold)
+}
+let order=R(4).sort((a,b)=>end(b)-end(a)),pos=-186
+order.forEach((i,j)=>{
+let y=Y(end(i)),p=path(tracks[i])
+if(merge){
+p=R(year).flatMap(k=>bend(X(k),Y(tracks[i][k]),X(k+1),Y(tracks[i][k+1]),0))
+}
+lightpath(p,ink[i],i===3?2.5:1.4,.93)
+if(!merge)for(let k=1;k<=year;k++)jewel(X(k),Y(tracks[i][k]),ink[i],.47)
+flow(p,ink[i],.72,.12)
+jewel(X1,y,ink[i],.9)
+pos=Math.min(143-(3-j)*59,Math.max(y,pos+59))
+trace([[X1,y],[X1+25,pos],[X1+40,pos]],ink[i],.67)
+label(X1+48,pos-5,rivals[i],ink[i],'left')
+label(X1+48,pos+16,'$'+dec(end(i)),white,'left',16)
+})
+if(merge)label(128,172,'同額起步  ·  $100',skyBlue)
+}
+
 function skyTick(ms){
 if(!freeze&&!document.hidden&&!$('modal').open&&ms-lastFrame>50){
 let cv=$('cosmos')
@@ -388,11 +474,11 @@ window.addEventListener('resize',paintSky)
 requestAnimationFrame(skyTick)
 
 function draw(){
-$('head').innerHTML=div('<span class="a">▥</span>　量化研究','brand')+row(buttons(layouts.map((s,i)=>letters[i]+'　'+s),page,i=>`location.hash='${letters[i]}'`))+div('設計提案 · 虛構數據','tag')
+$('head').innerHTML=div('<span class="a">▥</span>　量化研究','brand')+row(buttons(layouts.map((s,i)=>letters[i]+'　'+s),page,i=>`location.hash='${letters[i]}'`))+div('上方為歷史試算 · 下方為虛構研究資料','tag')
 $('app').innerHTML=bt(div(buttons(types,t,i=>`drafts[source()]=d;changeType(${i});d=drafts[source()];draw()`),'tabs')+row(B('任務 '+tasks.length,'jobs()','flat')+B('成品庫 '+saved.length,'library()','flat'),'small'),'divider')+controls()+[dashboard,editor,coverage,optimize][view]()+'<footer></footer>'
-if(page===2)refreshSky();else{$('discovery').innerHTML='';document.body.style.overflow='';large=false}
+if(page===2)refreshSky();else{stopYears();$('discovery').innerHTML='';document.body.style.overflow='';large=false}
 }
-window.onhashchange=()=>{if(timer)play();page=location.hash.length===2?Math.max(0,letters.indexOf(location.hash.slice(1))):2;draw();scrollTo(0,0)}
+window.onhashchange=()=>{if(/^#C[1-6]$/.test(location.hash))scene=Number(location.hash[2])-1;if(timer)play();page=location.hash.length===2?Math.max(0,letters.indexOf(location.hash.slice(1))):2;draw();scrollTo(0,0)}
 draw()
 
 </script></html>
