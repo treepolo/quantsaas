@@ -23,6 +23,7 @@ import { KlineInversePage } from "../features/klineinverse/KlineInversePage";
 import { EventStudyPage } from "../features/eventstudy/EventStudyPage";
 import { ResonanceSwingPage } from "../features/resonance/ResonanceSwingPage";
 import { FuturesHubPage } from "../features/resonance/FuturesHubPage";
+import { Studio } from "../features/studio/Studio";
 import { FactorResearchPage } from "../features/resonance/FactorResearchPage";
 import { EngineResearchPage } from "../features/resonance/EngineResearchPage";
 import { BehaviorResearchPage } from "../features/resonance/BehaviorResearchPage";
@@ -76,6 +77,7 @@ export function AppRouter() {
                 <Route path="event-study" element={<EventStudyPage />} />
                 <Route path="resonance-swing" element={<ResonanceSwingPage />} />
                 <Route path="futures-leverage" element={<FuturesHubPage />} />
+                <Route path="studio" element={<Studio />} />
                 <Route path="factor-research" element={<FactorResearchPage />} />
                 <Route path="engine-research" element={<EngineResearchPage />} />
         <Route path="behavior-research" element={<BehaviorResearchPage />} />

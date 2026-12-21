@@ -164,9 +164,35 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 	if rsW.Code != http.StatusOK {
 		t.Fatalf("resonance status=%d body=%s", rsW.Code, rsW.Body.String())
 	}
-	var rsResp resonance.BacktestResult
-	if err := json.Unmarshal(rsW.Body.Bytes(), &rsResp); err != nil || len(rsResp.Bars) != 200 {
-		t.Fatalf("unexpected resonance response: %s", rsW.Body.String())
+	var rsResp struct {
+		resonance.BacktestResult
+		Prefix []resonance.ChartBar `json:"warmup_bars"`
+	}
+	if err := json.Unmarshal(rsW.Body.Bytes(), &rsResp); err != nil {
+		t.Fatal(err)
+	}
+	// The chart keeps all 200 input days. Only the post-warmup suffix owns
+	// performance points, signal offsets and rebased equity.
+	if len(rsResp.Prefix) != resParams.SlowMA+5 || len(rsResp.Prefix)+len(rsResp.Bars) != len(klines) || len(rsResp.Bars) != len(rsResp.Equity) {
+		t.Fatalf("input=%d warmup=%d scored=%d equity=%d", len(klines), len(rsResp.Prefix), len(rsResp.Bars), len(rsResp.Equity))
+	}
+	for i, bar := range append(rsResp.Prefix, rsResp.Bars...) {
+		if bar.TimeMs != klines[i].OpenTime {
+			t.Fatalf("chart discontinuity at %d", i)
+		}
+	}
+	for i, pt := range rsResp.Equity {
+		if pt.TimeMs != rsResp.Bars[i].TimeMs {
+			t.Fatalf("scored time mismatch at %d", i)
+		}
+	}
+	if rsResp.Equity[0].Equity != 1 || rsResp.Equity[0].BuyHoldEquity != 1 {
+		t.Fatal("not rebased at first scored close")
+	}
+	for _, signal := range rsResp.Signals {
+		if signal.Index < 0 || signal.Index >= len(rsResp.Bars) || signal.TimeMs != rsResp.Bars[signal.Index].TimeMs {
+			t.Fatal("signal no longer matches chart")
+		}
 	}
 
 	// 3) Taiwan disposition CSV import + seed stock klines + backtest
@@ -183,8 +209,8 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 
 	// Seed 2330.TW daily bars covering 2026-11-23..2026-12-03
 	twDays := []struct {
-		d     string
-		o, c  float64
+		d    string
+		o, c float64
 	}{
 		{"2026-11-23", 100, 102},
 		{"2026-11-24", 100, 103},

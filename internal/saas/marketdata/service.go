@@ -229,60 +229,15 @@ func (s *Service) runTAIFEXCombinedNightRepair() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	targets := []struct {
-		id      string
-		newName string
-		minBars int
-		start   time.Time
-	}{
+	targets := []nightRepair{
 		{id: "TX_NIGHT", newName: "台指期近月連續 (日夜盤)", minBars: 6000, start: time.Date(2017, 5, 15, 0, 0, 0, 0, time.UTC)},
 		{id: "NYF_NIGHT", newName: "0050期貨近月連續 (日夜盤)", minBars: 700, start: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)},
 		{id: "SRF_NIGHT", newName: "小0050期貨近月連續 (日夜盤)", minBars: 500, start: time.Date(2024, 7, 29, 0, 0, 0, 0, time.UTC)},
 	}
 	for _, tgt := range targets {
-		var disp string
-		_ = s.db.WithContext(ctx).
-			Table("research_instruments").
-			Select("display_name").
-			Where("id = ?", tgt.id).
-			Scan(&disp).Error
-		var barCount int
-		_ = s.db.WithContext(ctx).
-			Raw("SELECT COUNT(*) FROM k_lines WHERE instrument_id = ? AND interval = '1d'", tgt.id).
-			Scan(&barCount).Error
-		if !strings.Contains(disp, "獨立夜盤") && barCount >= tgt.minBars {
-			continue
+		if err := s.repairNight(ctx, tgt); err != nil {
+			fmt.Printf("[TAIFEX repair] %s 未更新，保留原行情: %v\n", tgt.id, err)
 		}
-		fmt.Printf("[TAIFEX repair] repairing %s (bars=%d)...\n", tgt.id, barCount)
-		_ = s.db.WithContext(ctx).
-			Table("research_instruments").
-			Where("id = ?", tgt.id).
-			Update("display_name", tgt.newName).Error
-		_ = s.db.WithContext(ctx).
-			Exec("DELETE FROM k_lines WHERE instrument_id = ? AND interval = '1d'", tgt.id).Error
-		if tgt.id == "TX_NIGHT" {
-			nightLaunchMs := time.Date(2017, 5, 15, 0, 0, 0, 0, time.UTC).UnixMilli()
-			_ = s.db.WithContext(ctx).Exec(`
-				INSERT OR IGNORE INTO k_lines (created_at, updated_at, instrument_id, source, symbol, interval, open_time, open, high, low, close, volume)
-				SELECT created_at, updated_at, 'TX_NIGHT', source, 'TX_NIGHT', interval, open_time, open, high, low, close, volume
-				FROM k_lines
-				WHERE instrument_id = 'TX_DAY' AND interval = '1d' AND open_time < ?
-			`, nightLaunchMs).Error
-		}
-		res, err := s.Import(ctx, ImportRequest{
-			InstrumentID: tgt.id,
-			Symbol:       tgt.id,
-			Interval:     "1d",
-			StartTimeMs:  tgt.start.UnixMilli(),
-			EndTimeMs:    s.now().UnixMilli(),
-		})
-		if err != nil {
-			fmt.Printf("[TAIFEX repair] %s import failed: %v\n", tgt.id, err)
-		} else {
-			fmt.Printf("[TAIFEX repair] %s imported fetched=%d stored=%d\n", tgt.id, res.FetchedBars, res.StoredBars)
-			_, _ = s.RefreshAvailableStarts(ctx, tgt.id)
-		}
-		_ = s.syncDatasetSummaryMetadata(ctx, tgt.id, DataSourceTAIFEX, tgt.id, "1d")
 	}
 }
 
@@ -1962,6 +1917,14 @@ func (s *Service) validateImportRequest(ctx context.Context, req ImportRequest) 
 }
 
 func (s *Service) storeKLines(ctx context.Context, instrumentID string, source string, symbol string, interval string, rows []BinanceKLine) (int64, error) {
+	n, err := s.upsertKLines(ctx, instrumentID, source, symbol, interval, rows)
+	if err == nil && len(rows) > 0 {
+		_ = s.syncDatasetSummaryMetadata(ctx, instrumentID, source, symbol, interval)
+	}
+	return n, err
+}
+
+func (s *Service) upsertKLines(ctx context.Context, instrumentID string, source string, symbol string, interval string, rows []BinanceKLine) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -1989,9 +1952,6 @@ func (s *Service) storeKLines(ctx context.Context, instrumentID string, source s
 			"instrument_id", "source", "open", "high", "low", "close", "volume", "updated_at",
 		}),
 	}).CreateInBatches(records, 200)
-	if tx.Error == nil {
-		_ = s.syncDatasetSummaryMetadata(ctx, instrumentID, source, symbol, interval)
-	}
 	return tx.RowsAffected, tx.Error
 }
 

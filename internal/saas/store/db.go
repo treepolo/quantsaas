@@ -99,6 +99,9 @@ func prepareSQLiteDSN(raw string) (string, error) {
 // service and maintenance tools.
 func AutoMigrate(gdb *gorm.DB) error {
 	models := []any{
+		&ResearchBatch{},
+		&ResearchJob{},
+		&ResearchProduct{},
 		&User{},
 		&StrategyTemplate{},
 		&StrategyInstance{},

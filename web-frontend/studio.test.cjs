@@ -1,0 +1,59 @@
+// node --test studio.test.cjs
+const {test}=require("node:test")
+const assert=require("node:assert/strict")
+const React=require("react")
+const {renderToStaticMarkup}=require("react-dom/server")
+const {buildSync}=require("esbuild")
+const {createElement:h}=React
+const M={}
+const source=buildSync({stdin:{contents:["types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
+const bundled={};new Function("module","require",source)(bundled,require);Object.assign(M,bundled.exports)
+const render=(view,props)=>renderToStaticMarkup(h(view,props))
+for(const kind of Object.keys(M.kinds)){
+ test(kind+" 呈現編輯器與操縱變因",()=>{
+  const job=M.create(kind)
+  const html=render(M.Editor,{job,set:()=>{}})
+  for(const text of ["邏輯","進場","出場","行為","每日倍數","操縱變因"])assert.ok(html.includes(text))
+  const paths=job.axes.flatMap(a=>[a.path,...a.links??[]])
+  assert.equal(paths.length,new Set(paths).size)
+  for(const p of paths)assert.notEqual(p.split(".").reduce((x,k)=>x[k],job.plan),undefined)
+ })
+}
+test("事件序列空因子可載入",()=>{
+ const job=M.create("model")
+ job.plan.models[0].engines[0]={factors:null,entryMode:"",exitMode:"",transitions:[{from:0,to:1,when:M.cond()}]}
+ assert.match(render(M.Editor,{job,set:()=>{}}),/事件 1/)
+})
+const date=(year)=>Date.UTC(year,11,31)/1000
+const data=[[100,110,110],[100,100,110],[100,100,100]].map((prices,i)=>({instrument:String(i),result:{points:prices.map((benchmark,t)=>({time:date(2020+t),benchmark,equity:100+10*t}))}}))
+test("星系顯示 231 組年度再平衡，單一標的只比較持有，無資料不排名",()=>{
+ const a=M.comparisons(data,"0")
+ assert.equal(a.mixes.length,231)
+ assert.equal(a.value,120)
+ assert.ok(Math.abs(a.mixes.find(m=>m.weights.join()==="50,50,0").wealth-110.25)<1e-8)
+ assert.equal(M.comparisons(data.slice(0,1),"0").mixes.length,1)
+ assert.equal(M.comparisons(data,"0","2021").value,110)
+ assert.equal(M.comparisons([],"0"),undefined)
+ assert.match(render(M.Galaxy,{data:{results:data},instrument:"0",name:x=>x}),/領先 231 \/ 231/)
+ assert.doesNotMatch(render(M.Galaxy,{instrument:"0",name:x=>x}),/領先/)
+})
+test("呈現負值與錯誤點",()=>{
+ const job={...M.create("factor"),instruments:["a","b"]}
+ const html=render(M.Matrix,{job,batch:{points:[{instrument:"a",index:0,excess:-.2,drawdown:.25,values:[20,1,1]},{instrument:"b",index:0,error:"暖機不足"}]},name:x=>x})
+ assert.match(html,/-20.00 \/ 25.00/)
+ assert.match(html,/暖機不足/)
+})
+test("貢獻差額、失敗原因與重疊分母",()=>{
+ const html=render(M.ContributionTables,{data:{
+  differences:[{name:"甲",excess:-.035,risk:.02,trades:3},{name:"乙",error:"條件衝突"}],
+  overlap:[{name:"甲乙",valid:8,both:2,left:3,right:1},{name:"乙丙",valid:0,both:0,left:0,right:0}]
+ }})
+ for(const s of ["-3.50","2.00","條件衝突","25.00%","—"])assert.ok(html.includes(s))
+ assert.ok(!html.includes("NaN"))
+})
+test("CSV 防止執行公式並保留負數",()=>{
+ const value=M.csv([['=A1',-.125,'a"b']])
+ assert.ok(value.includes("'=A1"))
+ assert.ok(value.includes('"-0.125"'))
+ assert.ok(value.includes('a""b'))
+})

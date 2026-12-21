@@ -50,6 +50,7 @@ export const navItems: NavItem[] = [
   { to: "/event-study", labelKey: "事件條件統計", icon: GitBranch, group: "independentResearch", feature: "backtesting" },
   { to: "/resonance-swing", labelKey: "多指標共鳴波段（股票／ETF）", icon: Radar, group: "independentResearch", feature: "backtesting" },
   { to: "/futures-leverage", labelKey: "多指標共鳴波段（期貨）", icon: Flame, group: "independentResearch", feature: "backtesting" },
+  { to: "/studio", labelKey: "操縱變因搜尋", icon: FlaskConical, group: "independentResearch", feature: "backtesting" },
   { to: "/factor-research", labelKey: "因子研究", icon: FlaskConical, group: "independentResearch", feature: "backtesting" },
   { to: "/engine-research", labelKey: "引擎研究", icon: Cpu, group: "independentResearch", feature: "backtesting" },
   { to: "/behavior-research", labelKey: "行為研究", icon: SlidersHorizontal, group: "independentResearch", feature: "backtesting" },

@@ -135,10 +135,16 @@ func (h *ResonanceHandler) Backtest(c *gin.Context) {
 			evalStartMs = minTradableMs
 		}
 	}
+	// Keep scored bars and trade indices aligned. Return the actual preceding
+	// observations separately so the chart can identify the warm-up interval.
+	all := res.Bars
 	if evalStartMs > 0 {
 		res = resonance.SliceBacktestResult(res, evalStartMs)
 	}
-	c.JSON(http.StatusOK, res)
+	c.JSON(http.StatusOK, struct {
+		resonance.BacktestResult
+		Prefix []resonance.ChartBar `json:"warmup_bars"`
+	}{res, all[:len(all)-len(res.Bars)]})
 }
 
 func (h *ResonanceHandler) StartSearchTask(c *gin.Context) {
