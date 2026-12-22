@@ -126,6 +126,9 @@ func Run(p Plan, bars []Bar) (Result, error) {
 	if p.Initial == 0 {
 		p.Initial = 100
 	}
+	if len(p.Sleeves) > 0 {
+		return runSleeves(p, bars, states)
+	}
 	a := book{cash: p.Initial}
 	r := Result{Events: []Event{}, Points: make([]Point, 0, len(bars))}
 	peak := p.Initial
@@ -320,14 +323,18 @@ func Run(p Plan, bars []Bar) (Result, error) {
 		r.MaxDrawdown = max(r.MaxDrawdown, 1-equity/peak)
 		r.Points = append(r.Points, Point{beforeLiquidation, goal, row.Time, equity, bench, actual})
 	}
+	return metrics(r, p.Initial)
+}
+func metrics(r Result, initial float64) (Result, error) {
+	var empty Result
 	if len(r.Points) < 2 {
 		return empty, fmt.Errorf("暖機後有效比較期間不足")
 	}
 	last := r.Points[len(r.Points)-1]
-	years := (float64(last.Time) - float64(bars[first].Time)) / yearSeconds
-	r.Total = last.Equity/p.Initial - 1
-	r.Annual = math.Pow(last.Equity/p.Initial, 1/years) - 1
-	r.Benchmark = math.Pow(last.Benchmark/p.Initial, 1/years) - 1
+	years := (float64(last.Time) - float64(r.Points[0].Time)) / yearSeconds
+	r.Total = last.Equity/initial - 1
+	r.Annual = math.Pow(last.Equity/initial, 1/years) - 1
+	r.Benchmark = math.Pow(last.Benchmark/initial, 1/years) - 1
 	r.Excess = r.Annual - r.Benchmark
 	if !finite(r.Excess) || !finite(r.Total) {
 		return empty, fmt.Errorf("無法計算年化")

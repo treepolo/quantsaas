@@ -6,7 +6,7 @@ type Factor={entry:Cond,exit:Cond}
 type Transition={from:number,to:number,when:Cond,minBars?:number,cooldown?:number,continue?:boolean,reset?:Cond}
 type Engine={scores?:Record<string,string|boolean|number>,transitions?:Transition[],factors:Factor[],entryMode:string,exitMode:string,weight?:number,blockedBy?:number[]}
 type Model={groups?:number[][],veto?:number[],exempt?:number[],engines:Engine[],mode:string,when?:Cond,weight?:number}
-export type Plan={full?:Record<string,number>,warmup?:number,product?:{base:number,floor:number,dividend:number,drag:number},balance?:{volWindow:number,volTarget:number,volGate:number,minCap:number,deadband:number},observers?:Cond[],sizing?:{allocation:number,cap?:number}[][],commonCap?:number,trace?:boolean,models:Model[],behavior:{direction?:string,leverage:number,allocation:number,stopLoss?:number,takeProfit?:number,trailing?:number,cooldown?:number,path?:string,resume?:string},execution?:string,feeRate?:number,slippage?:number,start?:number,initial?:number,gap?:string,overlap?:string,end?:string}
+export type Plan={sleeves?:{model:number,engine?:number,weight:number,behavior:Plan["behavior"]}[],inverse?:unknown,capitalMode?:string,reserve?:number,handoff?:string,handoffBars?:number,handoffPower?:number,conflict?:string,full?:Record<string,number>,warmup?:number,product?:{base:number,floor:number,dividend:number,drag:number},balance?:{volWindow:number,volTarget:number,volGate:number,minCap:number,deadband:number},observers?:Cond[],sizing?:{allocation:number,cap?:number}[][],commonCap?:number,trace?:boolean,models:Model[],behavior:{direction?:string,leverage:number,allocation:number,stopLoss?:number,takeProfit?:number,trailing?:number,cooldown?:number,path?:string,resume?:string},execution?:string,feeRate?:number,slippage?:number,start?:number,initial?:number,gap?:string,overlap?:string,end?:string}
 export type Axis={path:string,values:(string|number)[],links?:string[]}
 export type Job={kind:Kind,mode:"research"|"optimize"|"backtest",plan:Plan,axes:Axis[],instruments:string[],budget:number,start_time_ms?:number,end_time_ms?:number,max_drawdown?:number,window?:number,holdout?:number,independent?:boolean}
 export type Forward={start:number,cut:number,end:number,train:number,test:number,drawdown:number}
@@ -15,14 +15,14 @@ export type Sample={analysis?:Analysis,start_time_ms:number,end_time_ms:number,i
 export type Batch={total_exact?:string,axes:Axis[],id:string,total:number,done:number,points:Sample[]}
 export type Product={plan:Plan,id:number,name:string,request:Job,index:number,created_at:string}
 export type Series={time:number,equity:number,benchmark:number,exposure:number}
-export type Result={changes?:{time:number,model:number,engine:number,rule:number,from:number,to:number}[],annual:number,benchmark:number,excess:number,maxDrawdown:number,total:number,trades:number,points:Series[],events:{equityBefore:number,equityAfter:number,time:number,price:number,fee:number,from:number,to:number,reason:string}[]}
+export type Result={ledgers?:{time:number,sleeve:number,units:number,value:number,transfer:number,fee:number,cashFlow:number,cost:number,reference:number,peak:number,reason:string}[],changes?:{time:number,model:number,engine:number,rule:number,from:number,to:number}[],annual:number,benchmark:number,excess:number,maxDrawdown:number,total:number,trades:number,points:Series[],events:{equityBefore:number,equityAfter:number,time:number,price:number,fee:number,from:number,to:number,reason:string}[]}
 export type Detail={plan:Plan,results:{instrument:string,result:Result,analysis?:Analysis}[]}
 
 export const cond=(op=">"):Cond=>({left:{kind:"close"},op,right:{kind:"ema",period:20}})
 export const factor=()=>({entry:cond(),exit:cond("<")})
 export const engine=():Engine=>({entryMode:"and",exitMode:"or",factors:[factor()]})
 export const model=():Model=>({engines:[engine()],mode:"or"})
-export const labels:Record<string,string>={models:"模型",engines:"引擎",factors:"因子",entry:"進",exit:"退",left:"左",right:"右",period:"週期",value:"常數",behavior:"行為",direction:"方向",leverage:"倍數",allocation:"倉位",stopLoss:"停損",takeProfit:"停利",trailing:"移動停損",mode:"協作",when:"調度",gap:"缺口",overlap:"重疊",entryMode:"進場組合",exitMode:"出場組合",all:"且",any:"或",flat:"空手",hold:"維持",first:"優先",equal:"分配",majority:"多數",and:"且",or:"或",long:"做多",short:"做空"}
+export const labels:Record<string,string>={sleeves:"行為組",models:"模型",engines:"引擎",factors:"因子",entry:"進",exit:"退",left:"左",right:"右",period:"週期",value:"常數",behavior:"行為",direction:"方向",leverage:"倍數",allocation:"倉位",stopLoss:"停損",takeProfit:"停利",trailing:"移動停損",mode:"協作",when:"調度",gap:"缺口",overlap:"重疊",entryMode:"進場組合",exitMode:"出場組合",all:"且",any:"或",flat:"空手",hold:"維持",first:"優先",equal:"分配",majority:"多數",and:"且",or:"或",long:"做多",short:"做空"}
 export const label=(s:string)=>s.split(".").map(v=>labels[v]??(isNaN(+v)?v:String(+v+1))).join(" ")
 export const pct=(n:number,u="%")=>Number.isFinite(n)?(n*100).toFixed(2)+u:"—"
 export const date=(t:number)=>new Date(t<1e11?t*1000:t).toISOString().slice(0,10)
@@ -34,6 +34,7 @@ export function axesFor(plan:Plan){
   Object.entries(v).forEach(([k,value])=>{
    if(k==='observers')return
    const p=path?path+"."+k:k
+   if(plan.sleeves?.length&&p==="behavior.leverage")return
    if(["period","leverage","allocation","stopLoss","takeProfit","trailing"].includes(k)&&value>0 ||
      (k==="value"&&"kind" in v&&v.kind==="value")||
      (k==="mode"&&"engines" in v&&Array.isArray(v.engines)&&v.engines.length>1)||

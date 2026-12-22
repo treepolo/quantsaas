@@ -90,6 +90,9 @@ func (e Engine) rules() (Cond, Cond) {
 	return enter, exit
 }
 func Validate(p Plan) error {
+	if err := p.validateSleeves(); err != nil {
+		return err
+	}
 	if err := p.checkExecution(); err != nil {
 		return err
 	}
@@ -233,9 +236,10 @@ type signals struct {
 	active         bool
 }
 type modelState struct {
-	capVol  []float64
-	engines []signals
-	when    []truth
+	allocation, selectedWeight float64
+	capVol                     []float64
+	engines                    []signals
+	when                       []truth
 }
 
 func (s *series) prepare(p Plan) []modelState {
@@ -362,10 +366,7 @@ func decide(p Plan, states []modelState, i int, prev float64, t int64, r *Result
 				portion += a
 			}
 		}
-		if st.when != nil && st.when[i] != yes || selected > 0 && p.Overlap == "first" {
-			continue
-		}
-		selected++
+		enabled := !(st.when != nil && st.when[i] != yes || selected > 0 && p.Overlap == "first")
 		allocation := 0.
 		n := len(m.Engines)
 		switch m.Mode {
@@ -448,10 +449,17 @@ func decide(p Plan, states []modelState, i int, prev float64, t int64, r *Result
 		if veto {
 			allocation = 0
 		}
+		states[k].allocation = allocation
+		states[k].selectedWeight = 0
+		if !enabled {
+			continue
+		}
+		selected++
 		w := 1.
 		if p.Overlap == "weighted" {
 			w = m.Weight
 		}
+		states[k].selectedWeight = w
 		total += w * allocation
 		weights += w
 	}

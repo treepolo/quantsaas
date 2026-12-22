@@ -8,23 +8,28 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"math"
 	"net/http/httptest"
 	"quantsaas/internal/saas/marketdata"
 	"quantsaas/internal/saas/research"
 	"quantsaas/internal/saas/store"
+	"reflect"
 	"testing"
 	"time"
 )
 
-func TestStudioFlow(t *testing.T) {
+type studioCall func(method, path string, input any, status int, out any)
+
+func studioFixture(t *testing.T, owner *uint) (*gorm.DB, studioCall) {
+	t.Helper()
 	db, e := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if e != nil {
 		t.Fatal(e)
 	}
 	sql, _ := db.DB()
-	defer sql.Close()
+	t.Cleanup(func() { sql.Close() })
 	sql.SetMaxOpenConns(1)
-	if e = db.AutoMigrate(&store.ResearchBatch{}, &store.ResearchJob{}, &store.ResearchProduct{}, &store.ResearchInstrument{}, &store.KLine{}); e != nil {
+	if e = db.AutoMigrate(&store.ResearchBatch{}, &store.ResearchJob{}, &store.ResearchProduct{}, &store.ResearchInstrument{}, &store.DatasetMetadata{}, &store.KLine{}); e != nil {
 		t.Fatal(e)
 	}
 	if e = marketdata.SeedResearchInstruments(context.Background(), db); e != nil {
@@ -38,8 +43,8 @@ func TestStudioFlow(t *testing.T) {
 		}
 	}
 	r := gin.New()
-	var owner uint = 1
-	r.Use(func(c *gin.Context) { c.Set("user_id", owner); c.Next() })
+
+	r.Use(func(c *gin.Context) { c.Set("user_id", *owner); c.Next() })
 	registerResearch(r.Group("/lab/research"), db, marketdata.NewService(db, nil))
 	call := func(method, path string, input any, status int, out any) {
 		t.Helper()
@@ -60,6 +65,13 @@ func TestStudioFlow(t *testing.T) {
 			}
 		}
 	}
+	return db, call
+}
+
+func TestStudioFlow(t *testing.T) {
+	var owner uint = 1
+	db, call := studioFixture(t, &owner)
+	var e error
 	var q research.Request
 	if e = json.Unmarshal([]byte(`{"kind":"factor","mode":"research","instruments":["BTCUSDT"],"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":20}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":20}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","links":["models.0.engines.0.factors.0.exit.right.period"],"values":[]},{"path":"behavior.leverage","values":[]},{"path":"behavior.allocation","values":[]}],"budget":8}`), &q); e != nil {
 		t.Fatal(e)
@@ -138,5 +150,81 @@ func TestStudioFlow(t *testing.T) {
 	var hidden store.ResearchProduct
 	if e = db.First(&hidden, saved.ID).Error; e != nil || !hidden.Hidden || len(hidden.Snapshot) == 0 {
 		t.Fatal("removed snapshot", e)
+	}
+}
+
+func TestStudioLedgerRoundTrip(t *testing.T) {
+	owner := uint(1)
+	_, call := studioFixture(t, &owner)
+	var q research.Request
+	err := json.Unmarshal([]byte(`{
+ "kind":"model","mode":"research","instruments":["BTCUSDT"],
+ "plan":{"capitalMode":"dynamic","handoff":"reset","conflict":"net",
+ "behavior":{"leverage":1,"allocation":1},"feeRate":0.01,"slippage":0.002,
+ "models":[{"mode":"or","engines":[
+ {"factors":[{"entry":{"left":{"kind":"close"},"op":"<","right":{"kind":"value","value":105}},"exit":{"left":{"kind":"close"},"op":">=","right":{"kind":"value","value":105}}}]},
+ {"factors":[{"entry":{"left":{"kind":"close"},"op":">=","right":{"kind":"value","value":105}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"value","value":105}}}]}]}],
+ "sleeves":[
+ {"model":0,"engine":0,"weight":1,"behavior":{"allocation":1,"leverage":1}},
+ {"model":0,"engine":1,"weight":1,"behavior":{"allocation":1,"leverage":1}}]},
+ "axes":[{"path":"sleeves.1.weight","values":[0.5,1]}],"budget":2
+ }`), &q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run research.Report
+	call("POST", "run", q, 200, &run)
+	if len(run.Points) != 2 || run.Points[1].Error != "" {
+		t.Fatalf("ledger run %+v", run.Points)
+	}
+	chosen := run.Points[1]
+	v := studioInput{Request: q, Index: chosen.Index, Digest: run.ID}
+	var detail research.Detail
+	call("POST", "point", v, 200, &detail)
+	if len(detail.Results) != 1 || detail.ID != run.ID || detail.Results[0].Result.Excess != chosen.Excess || detail.Results[0].Result.MaxDrawdown != chosen.Drawdown {
+		t.Fatal("selected point differs from run")
+	}
+	plan := detail.Plan
+	if plan.CapitalMode != "dynamic" || plan.Handoff != "reset" || plan.Conflict != "net" || len(plan.Sleeves) != 2 || plan.Sleeves[1].Weight != chosen.Values[0] {
+		t.Fatal("lost selected sleeve configuration")
+	}
+	for i, s := range plan.Sleeves {
+		if s.Engine == nil || *s.Engine != i {
+			t.Fatalf("engine binding %d %+v", i, s)
+		}
+	}
+	r := detail.Results[0].Result
+	if len(r.Ledgers) != 360 || len(r.Points) != 180 || r.Trades != 1 {
+		t.Fatal("incomplete ledger", len(r.Ledgers), len(r.Points), r.Trades)
+	}
+	transferred := false
+	cash := 100.
+	for i, pt := range r.Points {
+		a, b := r.Ledgers[2*i], r.Ledgers[2*i+1]
+		cash += a.CashFlow + b.CashFlow
+		if a.Time != pt.Time || b.Time != pt.Time || a.Sleeve != 0 || b.Sleeve != 1 || math.Abs(a.Transfer+b.Transfer) > 1e-10 || math.Abs(cash+a.Value+b.Value-pt.Equity) > 1e-9 {
+			t.Fatalf("ledger mismatch at %d %+v %+v", i, a, b)
+		}
+		if a.Transfer < 0 {
+			if a.Fee+b.Fee != 0 || b.Cost <= 0 || b.Reference <= 0 || b.Since != r.Points[0].Time {
+				t.Fatalf("handoff lost at %d %+v", i, b)
+			}
+			transferred = true
+		}
+	}
+	if !transferred {
+		t.Fatal("no handoff")
+	}
+	var saved store.ResearchProduct
+	call("POST", "products", gin.H{"name": "雙引擎分帳", "request": q, "index": v.Index, "digest": v.Digest}, 201, &saved)
+	var list []productSnapshot
+	call("GET", "products", nil, 200, &list)
+	if saved.ID == 0 || len(list) != 1 || list[0].Index != chosen.Index || !reflect.DeepEqual(list[0].Plan, plan) || !reflect.DeepEqual(list[0].Request, q) {
+		t.Fatal("saved ledger configuration differs")
+	}
+	var replay research.Detail
+	call("POST", "point", studioInput{Request: list[0].Request, Index: list[0].Index, Digest: run.ID}, 200, &replay)
+	if !reflect.DeepEqual(detail, replay) {
+		t.Fatal("reloaded ledger, orders, analysis or account path differs")
 	}
 }

@@ -1,3 +1,4 @@
+import {Sleeves} from "./Sleeves"
 import {axesFor,cond,engine,factor,label,labels,model,type Cond,type Input,type Job,type Plan} from "./types"
 export function pick(title:string,value:string,options:Record<string,string>,on:(s:string)=>void){
  return <label>{title}<select value={value} onChange={e=>on(e.target.value)}>{Object.entries(options).map(([v,s])=><option key={v} value={v}>{s}</option>)}</select></label>
@@ -37,7 +38,7 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
   change()
   const legal=axesFor(p).map(a=>a.path)
   const axes:Job["axes"]=job.axes.filter(a=>legal.includes(a.path)).map(a=>({...a,links:a.links?.filter(l=>legal.includes(l))}))
-  for(const path of legal)if(!paths.includes(path))axes.push({path,values:[]})
+  for(const path of legal)if(!paths.includes(path)&&job.mode!=="backtest")axes.push({path,values:[]})
   set({...job,plan:p,axes})
  }
  const combo={and:"且",or:"或"}
@@ -47,7 +48,7 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
  <div className="st-row"><strong>模型 {i+1}</strong>
  {m.engines.length>1&&pick("協作",m.mode,{...combo,equal:"等權分配",majority:"多數決",fixed:"固定分配",dynamic:"動態分配"},s=>update(()=>m.mode=s))}
  {scope==="strategy"&&<button onClick={()=>update(()=>{m.when=m.when?undefined:cond();p.gap??="flat"})}>{m.when?"移除調度":"＋調度條件"}</button>}
- {p.models.length>1&&<button onClick={()=>update(()=>{p.models.splice(i,1);p.sizing?.splice(i,1)})}>移除模型</button>}</div>
+ {p.models.length>1&&<button disabled={!!p.sleeves?.length} onClick={()=>update(()=>{p.models.splice(i,1);p.sizing?.splice(i,1)})}>移除模型</button>}</div>
  {p.overlap==="weighted"&&num("模型權重",m.weight??0,v=>update(()=>m.weight=v))}{m.when&&rule(m.when,c=>update(()=>m.when=c))}
  {m.engines.length>1&&<details><summary>引擎分組與否決</summary>
  {(["veto","exempt"] as const).map(k=><div key={k} className="st-row">{k==="veto"?"否決":"豁免"}
@@ -68,7 +69,7 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
  {e.factors?.length>1&&<>{pick("進場",e.entryMode,combo,s=>update(()=>e.entryMode=s))}{pick("出場",e.exitMode,combo,s=>update(()=>e.exitMode=s))}</>}
  {m.engines.length>1&&<>{["fixed","dynamic"].includes(m.mode)&&num("權重",e.weight??0,n=>update(()=>e.weight=n))}
  {m.engines.slice(0,j).map((_,k)=><label key={k}><input type="checkbox" checked={!!e.blockedBy?.includes(k)} onChange={event=>update(()=>e.blockedBy=event.target.checked?[...e.blockedBy??[],k]:e.blockedBy?.filter(n=>n!==k))}/>引擎 {k+1} 啟用時停用</label>)}
- <button disabled={!!(m.groups?.length||m.veto?.length||m.exempt?.length)} onClick={()=>update(()=>{m.engines.splice(j,1);p.sizing?.[i].splice(j,1);m.engines.forEach(x=>x.blockedBy=x.blockedBy?.filter(n=>n!==j).map(n=>n>j?n-1:n))})}>移除引擎</button></>}</div>
+ <button disabled={!!(p.sleeves?.length||m.groups?.length||m.veto?.length||m.exempt?.length)} onClick={()=>update(()=>{m.engines.splice(j,1);p.sizing?.[i].splice(j,1);m.engines.forEach(x=>x.blockedBy=x.blockedBy?.filter(n=>n!==j).map(n=>n>j?n-1:n))})}>移除引擎</button></>}</div>
  {e.transitions?.map((tr,n)=><div key={n} className="st-factor">
  <div className="st-row">事件 {n+1}　{num("起始狀態",tr.from,x=>update(()=>tr.from=x),0,"1")}{num("目標狀態",tr.to,x=>update(()=>tr.to=x),0,"1")}
  {num("最少根數",tr.minBars??0,x=>update(()=>tr.minBars=x),0,"1")}{num("冷卻",tr.cooldown??0,x=>update(()=>tr.cooldown=x),0,"1")}
@@ -88,6 +89,8 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
  {(p.models.length>1||p.models[0].when)&&<>{pick("缺口",p.gap!,{flat:"空手",hold:"維持"},s=>update(()=>p.gap=s))}
  {pick("重疊",p.overlap!,{first:"順序優先",equal:"共同分配",weighted:"權重分配"},s=>update(()=>p.overlap=s))}</>}</div>
  <h3>行為</h3>
+ <Sleeves p={p} update={update}/>
+ {!p.sleeves?.length&&<>
  {p.full&&<div className="st-row"><strong>全額成交</strong>
  {Object.entries(p.full).map(([k,v])=><span key={k}>{num(scoreNames[k]??k,v,n=>update(()=>{p.full![k]=n}))}</span>)}</div>}<div className="st-row">
  {pick("方向",b.direction??"long",{long:"做多",short:"做空"},s=>update(()=>b.direction=s))}
@@ -99,6 +102,7 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
  {num("冷卻根數",b.cooldown??1,n=>update(()=>b.cooldown=n),1,"1")}
  {pick("恢復",b.resume!,{event:"下次訊號",state:"當前狀態"},s=>update(()=>b.resume=s))}
  {pick("同根觸發",b.path!,{conservative:"保守",optimistic:"樂觀"},s=>update(()=>b.path=s))}</>}</div>
+ </>}
  <details><summary>分組倉位與共同限制</summary>
  <div className="st-row"><button onClick={()=>update(()=>p.sizing=p.sizing?undefined:p.models.map(m=>m.engines.map(()=>({allocation:1}))))}>{p.sizing?"取消分組":"分組設定"}</button>
  <label><input type="checkbox" checked={p.commonCap!=null} onChange={ev=>update(()=>p.commonCap=ev.target.checked?1:undefined)}/>共同上限</label>

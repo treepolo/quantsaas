@@ -93,6 +93,13 @@ type Sizing struct {
 	Cap        *float64 `json:"cap,omitempty"`
 }
 type Plan struct {
+	Sleeves      []Sleeve `json:"sleeves,omitempty"`
+	CapitalMode  string   `json:"capitalMode,omitempty"`
+	Reserve      float64  `json:"reserve,omitempty"`
+	Conflict     string   `json:"conflict,omitempty"`
+	Handoff      string   `json:"handoff,omitempty"`
+	HandoffBars  int      `json:"handoffBars,omitempty"`
+	HandoffPower float64  `json:"handoffPower,omitempty"`
 	// NegativeSignalsOnUnderlying preserves the allocation to the unmodified
 	// underlying when an inverse vehicle has not been specified.
 	NegativeSignalsOnUnderlying bool        `json:"negativeSignalsOnUnderlying,omitempty"`
@@ -140,6 +147,7 @@ type Event struct {
 	Reason       string  `json:"reason"`
 }
 type Result struct {
+	Ledgers     []Ledger `json:"ledgers,omitempty"`
 	Changes     []Change `json:"changes,omitempty"`
 	Annual      float64  `json:"annual"`
 	Benchmark   float64  `json:"benchmark"`

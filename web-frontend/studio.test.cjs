@@ -57,3 +57,22 @@ test("CSV 防止執行公式並保留負數",()=>{
  assert.ok(value.includes('"-0.125"'))
  assert.ok(value.includes('a""b'))
 })
+
+test("載入舊計分組與全額成交",()=>{
+ const job=M.create("model")
+ job.plan.models[0].engines=[{factors:null,scores:{trend:true,slow:60,slope:"mid",exit:"fast_mid"}}]
+ job.plan.full={atrPeriod:14,atrMultiple:2}
+ const view=render(M.Editor,{job,set:()=>{}})
+ assert.match(view,/加權訊號與解除規則/)
+ assert.match(view,/ATR 週期/)
+ assert.doesNotMatch(view,/＋因子/)
+})
+test("多行為使用獨立倍數並保留共同限制",()=>{
+ const job=M.create("strategy")
+ job.plan.sleeves=[1,2].map((leverage,model)=>({model,weight:1,behavior:{leverage,allocation:1}}))
+ const view=render(M.Editor,{job,set:()=>{}})
+ assert.match(view,/共同倉位/)
+ assert.match(view,/行為 2/)
+ assert.equal((view.match(/每日倍數/g)||[]).length,2)
+ assert.ok(!M.axesFor(job.plan).find(a=>a.path==="behavior.leverage"))
+})

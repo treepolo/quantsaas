@@ -10,6 +10,7 @@ import {Contributions,type Breakdown} from "./Contributions"
 import {Assemble} from "./Assemble"
 import {States,Drift} from "./Analysis"
 import {Editor,num,pick} from "./Editor"
+import {Ledgers} from "./Sleeves"
 import {Matrix,Terrain,Track} from "./Results"
 import {Galaxy} from "./Galaxy"
 import "./studio.css"
@@ -115,6 +116,7 @@ export function Studio(){
  <h3>{name(instrument)}　#{selected.index+1} {request.holdout?" · 含保留期":""}</h3>
  <Terrain key={batch.id} job={request} batch={batch} point={selected} choose={inspect}/>
  <Track key={instrument+selected.index} r={r}/>
+ <Ledgers key={batch.id+instrument+selected.index} result={r}/>
  <Contributions digest={batch.id} index={selected.index} instrument={instrument} load={signal=>post<Breakdown>("contributions",{...request,index:selected.index,digest:batch.id,instrument},signal)}/>
  <Drift key={batch.id+instrument} point={selected} batch={batch} on={inspect}/>
  {evaluation?.analysis&&<States analysis={evaluation.analysis}/>}
