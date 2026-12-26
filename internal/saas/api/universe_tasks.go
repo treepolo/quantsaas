@@ -24,6 +24,7 @@ func (t universeInventory) Step(i int) (string, any, any, error) {
 }
 func universeBuilders(db *gorm.DB) map[string]universeBuilder {
 	return map[string]universeBuilder{
+		"fetch": buildUniverseFetch,
 		"inventory": func(owner uint, input json.RawMessage) (universeTask, error) {
 			var req struct {
 				Sources []universeSource `json:"sources"`
