@@ -122,10 +122,17 @@ test("每個研究層級都有獨立的回測位置",()=>{
 
 test("聯合比較保留並列、風險取捨與跨頁優勢",()=>{
  const joint={mean:.2,worst:.1,risk:.3,deviation:.08,wins:1,score:.2}
- const points=[joint,{...joint,worst:0},joint,{...joint,risk:.4,mean:.25},undefined].map((joint,index)=>({joint,index}))
+ const points=[joint,{...joint,worst:0},joint,{...joint,risk:.4,mean:.25},undefined].flatMap((joint,index)=>
+  ["NDX","TWII"].map((instrument,i)=>({
+   joint:i===0?joint:undefined,index,instrument,start_time_ms:Date.UTC(2014,0,2+i),
+   end_time_ms:Date.UTC(2015,11,31),excess:joint?i?joint.worst:2*joint.mean-joint.worst:0,
+   drawdown:joint?.risk??0,error:joint?undefined:"計算失敗"
+  })))
  const result=M.jointRows(points)
  assert.deepEqual(result.filter(r=>r.front).map(r=>r.point.index).sort(),[0,2,3])
- const html=render(M.Ranking,{points,joint:{period:"common",cutoff:1},choose:()=>{}})
+ const html=render(M.Ranking,{points,joint:{period:"common",cutoff:Date.UTC(2016,0,1)-1},choose:()=>{}})
+ assert.match(html,/NDX · 2014-01-02 ～ 2015-12-31/)
+ assert.match(html,/TWII · 2014-01-03 ～ 2015-12-31/)
  assert.match(html,/帕累托/)
  assert.match(html,/最低超額/)
  assert.match(html,/訓練期/)
