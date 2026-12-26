@@ -15,7 +15,9 @@
 
 ## 本機操作
 
-日常使用根目錄「啟動軟體.bat」「查看服務狀態.bat」「重啟軟體.bat」。啟動入口透過 scripts/dev/run-native.ps1。只在程式或建置內容改動時用「重新建置並啟動.bat」。未要求部署不動正式服務。
+日常使用根目錄「啟動軟體.bat」「查看服務狀態.bat」「重啟軟體.bat」。啟動入口透過 scripts/dev/run-native.ps1。
+
+正式軟體功能新增、修改或修復，完成必要驗證後預設更新本機正式版，無須使用者另行要求。依 [部署前檢查](Git與正式環境恢復.md#本機正式版部署) 確認安全，再執行「重新建置並啟動.bat」。確認服務正常且實際使用改動的功能驗證生效後才算交付。純文件修改不重建、不重啟。
 開發工具優先 scripts/dev/go-test.ps1 -Target ./internal/saas/research、go-fmt.ps1、frontend-build.ps1。Docker 環境才用 compose-*.ps1。原生隔離回歸可用專案 .tools 的 Go 與本機快取，暫存置於 .cache。
 前端在 web-frontend 執行 node --test studio.test.cjs、npm run build。完整 Go 回歸用 ./...。需要舊件對拍另按交付紀錄配置 S6ROOT 與 S6STRICT=1，若缺資料不得聲稱對拍成功。
 
