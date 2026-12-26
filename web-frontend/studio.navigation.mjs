@@ -13,6 +13,10 @@ import {Studio} from "./src/features/studio/Studio"
 import {create} from "./src/features/studio/types"
 import {AppShell} from "./src/app/AppShell"
 import {AuthProvider} from "./src/app/AuthProvider"
+import {I18nProvider} from "./src/i18n/I18nProvider"
+let failure=""
+window.addEventListener("error",event=>{failure=event.message})
+window.addEventListener("unhandledrejection",event=>{failure=String(event.reason)})
 const request={...create("factor"),instruments:["ABC"]}
 const jobs=Array.from({length:80},(_,i)=>({id:i+1,status:"completed",done:1,total:1,request,digest:"saved"}))
 const score={index:0,values:[1],instrument:"ABC",drawdown:0,annual:0,excess:0,trades:0,wealth:1}
@@ -32,15 +36,15 @@ window.fetch=async(path,options)=>{
  }
  return Response.json(data)
 }
-createRoot(document.querySelector("#app")).render(<QueryClientProvider client={new QueryClient()}><BrowserRouter><AuthProvider><Routes>
+createRoot(document.querySelector("#app")).render(<QueryClientProvider client={new QueryClient()}><I18nProvider><BrowserRouter><AuthProvider><Routes>
  <Route path="/" element={<AppShell/>}><Route path="studio" element={<Studio/>}/></Route>
-</Routes></AuthProvider></BrowserRouter></QueryClientProvider>)
+</Routes></AuthProvider></BrowserRouter></I18nProvider></QueryClientProvider>)
 const find=s=>document.querySelector(s)
 const action=name=>[...document.querySelectorAll(".studio button,.studio a")].find(el=>el.textContent===name&&!el.disabled)
 const pause=()=>new Promise(r=>setTimeout(r,40))
 async function check(label,fn){
- for(let i=0;i<50;i++){if(fn())return;await pause()}
- throw Error(label)
+ for(let i=0;i<50;i++){if(failure)throw Error(label+" "+failure);if(fn())return;await pause()}
+ throw Error(label+" "+location.search+" "+(find("main")?.innerText.slice(-180)??"missing shell"))
 }
 async function test(){
  const link='a[href*="job=58&"]'
