@@ -31,7 +31,7 @@ export function Matrix({batch,job,selected,choose,name,href}:{batch:Batch,job:Jo
  {order==="score"&&num("權重",weight,setWeight)}
  {job.mode==="optimize"&&<label><input type="checkbox" checked={front} onChange={e=>filter(e.target.checked)}/>含前緣點</label>}
  {ref!==undefined&&<button onClick={()=>setRef(undefined)}>取消對照 #{ref+1}</button>}
- <small>{job.holdout?"訓練期":"全期"} · {ref!==undefined?"相對對照組的超額年化差／最大回撤差（百分點）":"超額年化（百分點）／最大回撤（%）"}</small></div>
+ <small>{job.holdout||job.joint?.cutoff?"訓練期":"全期"} · {ref!==undefined?"相對對照組的超額年化差／最大回撤差（百分點）":"超額年化（百分點）／最大回撤（%）"}</small></div>
  <div className="st-scroll"><table><thead><tr><th>組合</th><th>操縱變因</th>{job.instruments.map(s=><th key={s}>{name(s)}</th>)}</tr></thead>
  <tbody>{rows.slice(offset,offset+40).map(([i,row])=>{
  const values=Array.from(row.values())[0].values
@@ -69,7 +69,7 @@ export function Terrain({job,batch,point,choose}:{job:Job,batch:Batch,point:Samp
  return <details><summary>參數地形 · 其他變因固定在選點</summary><div className="st-row">
  {pick("橫軸",String(x),options,k=>{if(+k===y)setY(x);setX(+k)})}
  {job.axes.length>1&&pick("縱軸",String(y),options,k=>{if(+k===x)setX(y);setY(+k)})}</div>
- {xs.length*ys.length>10000?<p>切面過大，請換軸</p>:<div className="st-scroll"><table><thead><tr><th>{job.holdout?"訓練期":"全期"}超額年化（百分點）／回撤</th>{xs.map(v=><th key={v}>{v}</th>)}</tr></thead>
+ {xs.length*ys.length>10000?<p>切面過大，請換軸</p>:<div className="st-scroll"><table><thead><tr><th>{job.holdout||job.joint?.cutoff?"訓練期":"全期"}超額年化（百分點）／回撤</th>{xs.map(v=><th key={v}>{v}</th>)}</tr></thead>
  <tbody>{ys.map((v,j)=><tr key={j}><th>{v}</th>{xs.map(u=>{
  const p=cells.get(JSON.stringify([u,v]))
  return <td key={u}>{p&&!p.error?<button style={{background:p.excess>0?"#164c50":"#592f3d"}} aria-pressed={p.index===point.index} onClick={()=>choose(p)}>{pct(p.excess,"")} / {pct(p.drawdown)}</button>:p?.error||"未算"}</td>
@@ -78,8 +78,8 @@ export function Terrain({job,batch,point,choose}:{job:Job,batch:Batch,point:Samp
 export function matchesScore(p:Sample,s:Sample){
  return (["index","instrument","error","start_time_ms","end_time_ms","annual","excess","drawdown","wealth","trades"] as const).every(k=>p[k]===s[k])
 }
-export function fixedJob(q:Job,plan:Job["plan"],market_hash?:string):Job{
- return {...q,plan,mode:"backtest",axes:[],market_hash,max_drawdown:undefined}
+export function fixedJob(q:Job,plan:Job["plan"],market_hash?:string,warm?:number):Job{
+ return {...q,...(q.joint?{joint:{...q.joint,warm:warm??q.joint.warm}}:{}),plan,mode:"backtest",axes:[],market_hash,max_drawdown:undefined}
 }
 export function Performance({point:p,result:r,fold,split}:{point:Sample,result:Result,fold?:Forward,split:boolean}){
  const first=r.points[0],last=r.points.at(-1)!

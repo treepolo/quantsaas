@@ -39,7 +39,7 @@ var directions = func() [][64]uint64 {
 }()
 
 func (d Design) sobol(ordinal int) int {
-	if d.jump != nil || len(d.Axes) > len(directions) {
+	if d.tree != nil || d.jump != nil || len(d.Axes) > len(directions) {
 		return -1
 	}
 	index, scale := 0, 1

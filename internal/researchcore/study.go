@@ -56,3 +56,20 @@ func RunStudy(p Plan, bars []Bar) (Result, error) {
 	}
 	return metrics(r, p.Initial)
 }
+
+// LeveragedHold buys the synthetic product at the first scoring close.
+func LeveragedHold(p Plan, b []Bar) (float64, bool) {
+	if len(b) < 2 || b[0].Time >= b[len(b)-1].Time {
+		return 0, false
+	}
+	v := Product{Base: 100, Floor: .000001}
+	if p.Product != nil {
+		v = *p.Product
+	}
+	nav := v.Base
+	for i := 1; i < len(b); i++ {
+		_, _, _, nav = v.prices(nav, b[i], b[i-1].Close, p.Behavior.Leverage)
+	}
+	annual := math.Pow(nav/v.Base, 365.25*86400/float64(b[len(b)-1].Time-b[0].Time)) - 1
+	return annual, finite(annual)
+}

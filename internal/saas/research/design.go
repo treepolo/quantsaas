@@ -18,6 +18,7 @@ type Axis struct {
 	Links  []string `json:"links,omitempty"`
 }
 type Request struct {
+	Joint       *Joint         `json:"joint,omitempty"`
 	MarketHash  string         `json:"market_hash,omitempty"`
 	Kind        string         `json:"kind"`
 	Mode        string         `json:"mode"`
@@ -33,6 +34,7 @@ type Request struct {
 	MaxDrawdown *float64       `json:"max_drawdown,omitempty"`
 }
 type Design struct {
+	tree *component
 	Request
 	Total  int
 	stride int
@@ -126,7 +128,7 @@ func locate(plan map[string]any, path string) (map[string]any, string, error) {
 }
 func NewDesign(q Request, n int) (Design, error) {
 	d := Design{Request: q, Total: 1, stride: 1}
-	if n < 3 || len(q.Axes) > 64 || q.Holdout < 0 || q.Window < 0 || q.Window == 1 || q.Budget < 0 || q.Start < 0 || q.End < 0 || q.End > 0 && q.End < q.Start || q.MaxDrawdown != nil && (*q.MaxDrawdown < 0 || *q.MaxDrawdown > 1) {
+	if n < 3 || (q.Joint == nil && len(q.Axes) > 64) || q.Holdout < 0 || q.Window < 0 || q.Window == 1 || q.Budget < 0 || q.Start < 0 || q.End < 0 || q.End > 0 && q.End < q.Start || q.MaxDrawdown != nil && (*q.MaxDrawdown < 0 || *q.MaxDrawdown > 1) {
 		return d, errors.New("區間、資料量或限制無效")
 	}
 	switch q.Kind {
@@ -183,6 +185,13 @@ func NewDesign(q Request, n int) (Design, error) {
 		}
 		d.space.Mul(d.space, big.NewInt(int64(len(vals))))
 	}
+	d.tree, err = structure(d.Axes)
+	if err != nil {
+		return d, err
+	}
+	if d.tree != nil {
+		d.space = d.tree.count
+	}
 	const safe = 9007199254740991
 	if d.space.BitLen() > 53 {
 		d.Total = safe
@@ -229,16 +238,31 @@ func (d Design) Candidate(index int) (core.Plan, []any, error) {
 		position.Mul(position, d.jump).Mod(position, d.space)
 	}
 	var digit big.Int
-	for _, a := range d.Axes {
-		position.QuoRem(position, big.NewInt(int64(len(a.Values))), &digit)
-		v := a.Values[digit.Int64()]
-		values = append(values, v)
+	values = make([]any, len(d.Axes))
+	if d.tree != nil {
+		d.tree.decode(position, d.Axes, values)
+	}
+	for i, a := range d.Axes {
+		if d.tree == nil {
+			position.QuoRem(position, big.NewInt(int64(len(a.Values))), &digit)
+			values[i] = a.Values[digit.Int64()]
+		}
+		v := values[i]
+		if v == nil {
+			values[i] = "—"
+			continue
+		}
 		for _, path := range append([]string{a.Path}, a.Links...) {
 			obj, k, e := locate(raw, path)
 			if e != nil {
 				return plan, nil, e
 			}
 			obj[k] = v
+		}
+	}
+	if d.tree != nil {
+		if e := prune(raw); e != nil {
+			return plan, values, e
 		}
 	}
 	b, e := json.Marshal(raw)

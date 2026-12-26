@@ -22,6 +22,9 @@ type Window struct {
 	Drawdown float64 `json:"drawdown"`
 }
 type Point struct {
+	Leveraged  *float64  `json:"leveraged,omitempty"`
+	Joint      *Metrics  `json:"joint,omitempty"`
+	Other      *Point    `json:"other,omitempty"`
 	Index      int       `json:"index"`
 	Values     []any     `json:"values"`
 	Instrument string    `json:"instrument"`
@@ -49,12 +52,14 @@ type Report struct {
 	Axes       []Axis  `json:"axes"`
 }
 type Evaluation struct {
+	Effective  *core.Plan  `json:"effective,omitempty"`
 	Score      Point       `json:"score"`
 	Instrument string      `json:"instrument"`
 	Analysis   *Analysis   `json:"analysis,omitempty"`
 	Result     core.Result `json:"result"`
 }
 type Detail struct {
+	Warm       int          `json:"warm,omitempty"`
 	MarketHash string       `json:"market_hash"`
 	Historical bool         `json:"historical,omitempty"`
 	Plan       core.Plan    `json:"plan"`
@@ -62,8 +67,12 @@ type Detail struct {
 	ID         string       `json:"id"`
 }
 type Study struct {
-	Historical bool
-	MarketHash string
+	Train        map[string][]core.Bar
+	Spans        map[string]Span
+	ResolvedWarm int
+	Alternate    *Study
+	Historical   bool
+	MarketHash   string
 	Design
 	ID   string
 	Bars map[string][]core.Bar
@@ -91,7 +100,17 @@ func OpenStudy(q Request, bars map[string][]core.Bar, digest string) (*Study, er
 		}
 		n = min(n, len(rows)-q.Holdout)
 	}
-	q, e := thresholds(q, bars)
+	train, e := selection(q, bars)
+	if e != nil {
+		return nil, e
+	}
+	for _, b := range train {
+		n = min(n, len(b))
+	}
+	tq := q
+	tq.Holdout = 0
+	tq, e = thresholds(tq, train)
+	q.Axes = tq.Axes
 	if e != nil {
 		return nil, e
 	}
@@ -101,8 +120,8 @@ func OpenStudy(q Request, bars map[string][]core.Bar, digest string) (*Study, er
 	}
 	d.Start = max(q.Start, 0)
 	// Use a common warm-up boundary across candidates, independent of the sampled order.
-	if d.Start == 0 {
-		warm := 0
+	warm := 0
+	if d.Start == 0 || q.Joint != nil {
 		for _, a := range d.Axes {
 			if strings.HasSuffix(a.Path, ".period") || strings.HasSuffix(a.Path, ".lag") {
 				for _, v := range a.Values {
@@ -115,7 +134,7 @@ func OpenStudy(q Request, bars map[string][]core.Bar, digest string) (*Study, er
 				}
 			}
 		}
-		if warm > 0 {
+		if warm > 0 && q.Joint == nil {
 			if warm > n-2 {
 				return nil, errors.New("暖機後不足兩根，請調整期間")
 			}
@@ -143,7 +162,28 @@ func OpenStudy(q Request, bars map[string][]core.Bar, digest string) (*Study, er
 		}
 		id := fmt.Sprintf("%x", h.Sum(nil))
 		if digest == "" || digest == id {
-			return &Study{Design: d, ID: id, Bars: bars, Historical: version == "daily-v6", MarketHash: market}, nil
+			s := &Study{Design: d, ID: id, Bars: bars, Historical: version == "daily-v6", MarketHash: market, Train: train}
+			if q.Joint != nil {
+				s.Train = map[string][]core.Bar{}
+				if e := s.split(train, warm); e != nil {
+					return nil, e
+				}
+				alt := *s
+				j := *q.Joint
+				if j.Period == "full" {
+					j.Period = "common"
+				} else {
+					j.Period = "full"
+				}
+				alt.Joint = &j
+				alt.Train = map[string][]core.Bar{}
+				if err := alt.split(train, warm); err == nil {
+					s.Alternate = &alt
+				} else if j.Period == "full" {
+					return nil, err
+				}
+			}
+			return s, nil
 		}
 	}
 	return nil, errors.New("行情或設定已改變，請重新研究後再選點")
@@ -158,7 +198,7 @@ func (s *Study) plan(index int) (core.Plan, []any, error) {
 }
 func (s *Study) training(p core.Plan) core.Plan {
 	// A training boundary is a valuation, never the end of a continuous position.
-	if !s.Historical && s.Holdout > 0 {
+	if !s.Historical && (s.Holdout > 0 || s.Joint != nil && s.Joint.Cutoff > 0) {
 		p.End = "mark"
 	}
 	return p
@@ -174,24 +214,30 @@ func (s *Study) Detail(index int) (Detail, error) {
 	if e != nil {
 		return Detail{}, e
 	}
-	out := Detail{MarketHash: s.MarketHash, Historical: s.Historical, Plan: p, ID: s.ID}
+	out := Detail{Warm: s.ResolvedWarm, MarketHash: s.MarketHash, Historical: s.Historical, Plan: p, ID: s.ID}
 	for _, inst := range s.Instruments {
-		r, e := s.simulate(p, s.Bars[inst])
+		p := s.market(p, inst)
+		hold := s.hold(inst)
+		bars := s.Bars[inst]
+		if hold == 0 {
+			bars = s.trainingBars(inst)
+		}
+		r, e := s.simulate(p, bars)
 		if e != nil {
 			return Detail{}, fmt.Errorf("%s %w", inst, e)
 		}
-		a, err := analyzeVersion(p, s.Bars[inst], r, s.Window, s.Holdout, s.Historical)
+		a, err := analyzeVersion(p, bars, r, s.Window, hold, s.Historical)
 		if err != nil {
 			return Detail{}, err
 		}
 		scoreResult := r
-		if s.Holdout > 0 {
-			scoreResult, e = s.simulate(s.training(p), s.Bars[inst][:len(s.Bars[inst])-s.Holdout])
+		if hold > 0 {
+			scoreResult, e = s.simulate(s.training(p), s.trainingBars(inst))
 			if e != nil {
 				return Detail{}, fmt.Errorf("%s %w", inst, e)
 			}
 			if !s.Historical {
-				n := len(r.Points) - s.Holdout
+				n := len(scoreResult.Points)
 				cut := r.Points[n-1].Time
 				events := sort.Search(len(r.Events), func(i int) bool { return r.Events[i].Time > cut })
 				ledgers := sort.Search(len(r.Ledgers), func(i int) bool { return r.Ledgers[i].Time > cut })
@@ -207,7 +253,14 @@ func (s *Study) Detail(index int) (Detail, error) {
 		}
 		score := Point{Index: index, Instrument: inst, Values: values}
 		score.measure(scoreResult)
-		out.Results = append(out.Results, Evaluation{Score: score, Instrument: inst, Result: r, Analysis: a})
+		if s.Joint != nil {
+			score.benchmark(p, s.trainingBars(inst))
+		}
+		ev := Evaluation{Score: score, Instrument: inst, Result: r, Analysis: a}
+		if s.Joint != nil {
+			ev.Effective = &p
+		}
+		out.Results = append(out.Results, ev)
 	}
 	return out, nil
 }
@@ -268,7 +321,8 @@ func (s *Study) evaluate(index int) []Point {
 	out := make([]Point, 0, len(s.Instruments))
 	for _, key := range s.Instruments {
 		x := Point{Index: index, Instrument: key, Values: values, Windows: []Window{}}
-		b := s.Bars[key][:len(s.Bars[key])-s.Holdout]
+		b := s.trainingBars(key)
+		plan := s.market(plan, key)
 		err := planErr
 		if err == nil {
 			err = core.Validate(s.training(plan))
@@ -281,6 +335,9 @@ func (s *Study) evaluate(index int) []Point {
 			r, err = s.simulate(s.training(plan), b)
 			if err == nil {
 				x.measure(r)
+				if s.Joint != nil {
+					x.benchmark(plan, b)
+				}
 				x.Windows, err = s.windows(plan, b, r)
 				if err == nil {
 					x.Analysis, err = analyzeVersion(plan, b, r, s.Window, 0, s.Historical)
@@ -302,6 +359,16 @@ func (s *Study) evaluate(index int) []Point {
 		}
 		classify(&x)
 		out = append(out, x)
+	}
+	if s.Joint != nil {
+		out[0].Joint = jointMetrics(out, s.Joint.Weights)
+		if s.Alternate != nil {
+			other := s.Alternate.evaluate(index)
+			for i := range out {
+				other[i].Analysis = nil
+				out[i].Other = &other[i]
+			}
+		}
 	}
 	return out
 }

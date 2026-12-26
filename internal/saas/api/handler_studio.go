@@ -26,6 +26,7 @@ type productSnapshot struct {
 	Request research.Request `json:"request"`
 	Index   int              `json:"index"`
 	Plan    core.Plan        `json:"plan"`
+	Warm    int              `json:"warm,omitempty"`
 }
 type studioInput struct {
 	research.Request
@@ -38,6 +39,22 @@ type studioInput struct {
 func registerResearch(g *gin.RouterGroup, db *gorm.DB, md *marketdata.Service) {
 	h := studioHandler{db, md}
 	q := h.registerJobs(g)
+	g.POST("/preview", func(c *gin.Context) {
+		var spec research.Request
+		if !studioBind(c, &spec) {
+			return
+		}
+		s, e := h.load(c, spec, "")
+		if e != nil {
+			studioError(c, e)
+			return
+		}
+		var alt map[string]research.Span
+		if s.Alternate != nil {
+			alt = s.Alternate.Spans
+		}
+		c.JSON(200, gin.H{"total": s.Total, "exact": s.ExactTotal(), "spans": s.Spans, "other": alt, "market_hash": s.MarketHash, "axes": s.Axes})
+	})
 	g.POST("/run", q.execute(false))
 	g.POST("/point", q.execute(true))
 	g.POST("/contributions", func(c *gin.Context) {
@@ -178,7 +195,7 @@ func (h studioHandler) save(c *gin.Context) {
 		studioError(c, errors.New("歷史計分僅供查閱，請先另算"))
 		return
 	}
-	raw, e := json.Marshal(productSnapshot{in.Request, in.Index, d.Plan})
+	raw, e := json.Marshal(productSnapshot{Request: in.Request, Index: in.Index, Plan: d.Plan, Warm: d.Warm})
 	if e != nil {
 		studioError(c, e)
 		return
@@ -203,7 +220,7 @@ func (h studioHandler) list(c *gin.Context) {
 			c.JSON(500, gin.H{"error": "成品快照損毀"})
 			return
 		}
-		out = append(out, gin.H{"id": p.ID, "name": p.Name, "created_at": p.CreatedAt, "digest": p.Digest, "plan": snapshot.Plan, "request": snapshot.Request, "index": snapshot.Index})
+		out = append(out, gin.H{"id": p.ID, "name": p.Name, "created_at": p.CreatedAt, "digest": p.Digest, "plan": snapshot.Plan, "request": snapshot.Request, "warm": snapshot.Warm, "index": snapshot.Index})
 	}
 	c.JSON(200, out)
 }

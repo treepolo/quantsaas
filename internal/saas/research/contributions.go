@@ -39,7 +39,8 @@ func (s *Study) Contributions(ctx context.Context, index int, key string) (Break
 	if e != nil {
 		return out, e
 	}
-	b := s.Bars[key][:len(s.Bars[key])-s.Holdout]
+	p = s.market(p, key)
+	b := s.trainingBars(key)
 	p = s.training(p)
 	base, e := s.simulate(p, b)
 	if e != nil {

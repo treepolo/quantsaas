@@ -6,7 +6,7 @@ const {renderToStaticMarkup}=require("react-dom/server")
 const {buildSync}=require("esbuild")
 const {createElement:h}=React
 const M={}
-const source=buildSync({stdin:{contents:["navigation","jobResults","types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
+const source=buildSync({stdin:{contents:["navigation","jobResults","types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export","Joint"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
 const bundled={};new Function("module","require",source)(bundled,require);Object.assign(M,bundled.exports)
 const render=(view,props)=>renderToStaticMarkup(h(view,props))
 for(const kind of Object.keys(M.kinds)){
@@ -118,4 +118,30 @@ test("每個研究層級都有獨立的回測位置",()=>{
   }
  }
  assert.equal(keys.size,Object.keys(M.kinds).length*2)
+})
+
+test("聯合比較保留並列、風險取捨與跨頁優勢",()=>{
+ const joint={mean:.2,worst:.1,risk:.3,deviation:.08,wins:1,score:.2}
+ const points=[joint,{...joint,worst:0},joint,{...joint,risk:.4,mean:.25},undefined].map((joint,index)=>({joint,index}))
+ const result=M.jointRows(points)
+ assert.deepEqual(result.filter(r=>r.front).map(r=>r.point.index).sort(),[0,2,3])
+ const html=render(M.Ranking,{points,joint:{period:"common",cutoff:1},choose:()=>{}})
+ assert.match(html,/帕累托/)
+ assert.match(html,/最低超額/)
+ assert.match(html,/訓練期/)
+})
+test("聯合設定、跨層開放及固定回測保留分界與暖機",()=>{
+ const job={...M.create("strategy"),instruments:["a","b"],joint:{period:"full",cutoff:1650000000000,markets:{a:{fee:0},b:{dividend:.042}}}}
+ job.plan.models[0].engines.push(M.engine())
+ job.plan.models[0].engines[0].factors.push(M.factor())
+ const linked=M.paired(job)
+ assert.ok(linked.axes.some(a=>a.links?.includes("models.0.engines.0.factors.0.exit.right.kind")))
+ const open=M.expand(job)
+ assert.deepEqual(M.expand(open),open)
+ for(const path of ["models.0.include","models.0.engines.0.include","models.0.engines.0.factors.0.include","models.0.when.op","models.0.engines.0.factors.0.entry.right.kind","behavior.leverage","overlap"])assert.ok(open.axes.some(a=>a.path===path),path)
+ const fixed=M.fixedJob(open,job.plan,"locked",60)
+ assert.deepEqual(fixed.joint,{...job.joint,warm:60})
+ assert.deepEqual(fixed.axes,[])
+ assert.match(render(M.Environments,{job,set:()=>{},name:k=>k}),/4.2/)
+ assert.match(render(M.Estimate,{job,limit:"100",data:{total:1000,other:{}}}),/400 次/)
 })

@@ -17,9 +17,10 @@ import {Ledgers} from "./Sleeves"
 import {Matrix,Terrain,Track,Performance,fixedJob,matchesScore} from "./Results"
 import {Galaxy} from "./Galaxy"
 import {loadResults,type JobPage} from "./jobResults"
+import {Environments,Estimate,Ranking,type Preview} from "./Joint"
 import "./studio.css"
 
-type Work={source?:RecordRef,origin?:string,resultOrigin?:string,limit?:string,draft:Job,request?:Job,batch?:Batch,selected?:Sample,detail?:Detail}
+type Work={preview?:Preview,source?:RecordRef,origin?:string,resultOrigin?:string,limit?:string,draft:Job,request?:Job,batch?:Batch,selected?:Sample,detail?:Detail}
 const api="/lab/research/"
 const post=<T,>(path:string,payload:unknown,signal?:AbortSignal)=>apiFetch<T>(api+path,{method:"POST",body:JSON.stringify(payload),signal})
 const tabs=["操作","成果","覆蓋度","成品庫","研究紀錄"]
@@ -50,11 +51,14 @@ export function Studio(){
  const markets=new Map(sources.data?.items?.filter(s=>s.interval==="1d"&&s.can_backtest&&!s.version_id).map(s=>[s.instrument.id,s]))
  const name=(id:string)=>markets.get(id)?.display_name??id
  const set=(partial:Partial<Work>)=>save(prev=>({...prev,[key]:{...work,...partial}}))
- const edit=(draft:Job)=>set({draft:draft.start_time_ms===j.start_time_ms?draft:{...draft,plan:{...draft.plan,start:undefined}}})
+ function edit(draft:Job){
+ if(draft.joint&&draft.instruments!==j.instruments)draft={...draft,joint:{...draft.joint,markets:Object.fromEntries(Object.entries(draft.joint.markets??{}).filter(([k])=>draft.instruments.includes(k)))}}
+ set({preview:undefined,draft:draft.start_time_ms===j.start_time_ms?draft:{...draft,plan:{...draft.plan,start:undefined}}})
+ }
  function transfer(target:Kind,source?:Job,origin?:string){
   const draft=source?{...source,axes:source.axes??[],kind:target,window:target==="dynamic"?source.window||252:undefined,independent:target==="dynamic"?source.independent:undefined}:{...create(target),instruments:j.instruments}
   const test=draft.mode==="backtest",dest=slot(target,test)
-  save(prev=>({...prev,[dest]:{...prev[dest],draft,origin}}))
+  save(prev=>({...prev,[dest]:{...prev[dest],draft,origin,preview:undefined}}))
   go(0,target,test);notify("")
  }
  async function perform(fn:(s:AbortSignal)=>Promise<void>){
@@ -74,6 +78,10 @@ export function Studio(){
  function queue(q:Job){
   return perform(async signal=>{
    const target=q.mode==="backtest"?"":limit
+   if(work.preview){
+    if(!target&&work.preview.total>1&&!confirm("未設上限，將持續計算 "+(work.preview.exact||work.preview.total)+" 組。確定執行？"))return
+    q={...q,market_hash:work.preview.market_hash}
+   }
    if(target&&(!Number.isSafeInteger(+target)||+target<1))throw Error("累計預算請填正整數")
    await post<Task>("jobs?policy=continuous"+(target?"&target="+Number(target):""),q.mode==="backtest"?{...q,axes:[]}:q,signal)
    await tasks.refetch();go(4)
@@ -124,7 +132,7 @@ export function Studio(){
  const pointUrl=work.source?(p:Sample)=>studioUrl(kind,1,testing,work.source,p):undefined
  const sourceName=work.source?"研究紀錄 #"+work.source.id+" · "+work.source.until+" 組":testing?"前景回測"+(work.resultOrigin?" · 來自 "+work.resultOrigin:""):"前景單批"
  const backtest=()=>selected&&detail&&batch&&request&&(tab===1||tab===2)
-  ?transfer(kind,fixedJob(request,detail.plan,batch.market_hash),sourceName+" · "+name(selected.instrument)+" #"+(selected.index+1))
+  ?transfer(kind,fixedJob(request,detail.plan,batch.market_hash,detail.warm),sourceName+" · "+name(selected.instrument)+" #"+(selected.index+1))
   :request&&batch&&(tab===1||tab===2)
    ?transfer(kind,fixedJob(request,request.plan,batch.market_hash),sourceName)
    :transfer(kind,fixedJob(j,j.plan,j.market_hash),work.origin)
@@ -166,13 +174,16 @@ export function Studio(){
  {pick("窗口",j.independent?"independent":"chain",{chain:"連續切片",independent:"獨立啟動"},s=>edit({...j,independent:s==="independent"}))}</>}
  {j.mode==="optimize"&&<>
  {num("回撤上限 %",(j.max_drawdown??1)*100,x=>edit({...j,max_drawdown:x/100}))}</>}
- {num("保留根數",j.holdout??0,holdout=>edit({...j,holdout}),0,"1")}{j.market_hash&&<button onClick={()=>edit({...j,market_hash:undefined})}>解除行情鎖定 · {j.market_hash.slice(0,10)}</button>}</div>
+ {!j.joint&&num("保留根數",j.holdout??0,holdout=>edit({...j,holdout}),0,"1")}{j.market_hash&&<button onClick={()=>edit({...j,market_hash:undefined})}>解除行情鎖定 · {j.market_hash.slice(0,10)}</button>}</div>
+ <Environments job={j} set={edit} name={name}/>
  <Assemble job={j} products={products.data??[]} set={edit}/>
  <Editor job={j} set={edit}/>
+ {work.preview&&<Estimate job={j} limit={limit} data={work.preview}/>}
  <div className="st-row st-run">{j.mode!=="backtest"&&num("每批組合",j.budget,budget=>edit({...j,budget}),1,"1")}
  <small>{j.instruments.length} 個標的 · {j.mode==="backtest"?0:j.axes.length} 個變因</small>
  {j.mode!=="backtest"&&<label>背景累計上限 <input type="number" min="1" step="1" placeholder="全部" value={limit} onChange={e=>set({limit:e.target.value})}/></label>}
- <button disabled={!j.instruments.length} onClick={()=>queue(j)}>背景持續執行</button><button className="st-primary" disabled={!j.instruments.length} onClick={()=>run(j)}>{j.mode==="backtest"?"執行回測":"前景單批（最多 1024 組）"}</button></div><Export job={j}/></>}
+ <button disabled={!j.instruments.length} onClick={()=>perform(async signal=>{const preview=await post<Preview>("preview",j,signal);if(!signal.aborted)set({preview})})}>預估搜尋</button>
+ <button disabled={!j.instruments.length||!!(j.joint||j.axes.some(a=>a.path.endsWith(".include")))&&!work.preview} onClick={()=>queue(j)}>背景持續執行</button><button className="st-primary" disabled={!j.instruments.length} onClick={()=>run(j)}>{j.mode==="backtest"?"執行回測":"前景單批（最多 1024 組）"}</button></div><Export job={j}/></>}
  {(tab===1||tab===2)&&(!batch||!request?<button onClick={()=>go(0)}>尚無成果　建立研究</button>:<>
  <div className="st-row"><strong>{batch.done} / {batch.total_exact??batch.total} 組合</strong>{!batch.total_exact&&<progress value={batch.done} max={batch.total}/>}
  {batch.historical&&<strong className="st-warning">歷史計分 · 可能含暖機或分界平倉，固定回測將依現行規則另算</strong>}
@@ -188,14 +199,18 @@ export function Studio(){
  {request.instruments.map(s=><p key={s}>{name(s)}　有效 {valid.filter(p=>p.instrument===s).length}　異常 {batch.points.filter(p=>p.instrument===s&&p.error).length}</p>)}
  {Array.from(new Set(batch.points.map(p=>p.error).filter(Boolean))).map(e=><p key={e}>{e}</p>)}
  <details><summary>工作識別與輸入</summary><pre>{batch.id}{"\n"}{JSON.stringify(request,null,2)}</pre></details></>:<>
+ {request.joint&&<Ranking key={batch.id} points={batch.points} joint={request.joint} choose={inspect}/>}
  <Matrix key={batch.id} job={request} batch={batch} selected={selected} choose={inspect} href={pointUrl} name={name}/>
  {selected&&detail&&r&&<>
  <div className="st-row"><h3>{name(instrument)}　#{selected.index+1} · 日線 {batch.market_hash.slice(0,10)}</h3><button className="st-primary" onClick={backtest}>回測選點</button></div>
+ {request.joint&&<div className="st-scroll"><table><thead><tr><th>市場</th><th>計分起迄</th><th>計分超額</th><th>相對同倍數持有</th><th>最大回撤</th><th>測驗超額</th><th>測驗回撤</th></tr></thead><tbody>
+ {detail.results.map(v=><tr key={v.instrument}><td><button aria-pressed={v.instrument===instrument} onClick={()=>{const sample=batch.points.find(x=>x.index===selected.index&&x.instrument===v.instrument);if(sample)inspect(sample)}}>{name(v.instrument)}</button></td><td>{date(v.score.start_time_ms)} ～ {date(v.score.end_time_ms)}</td><td>{pct(v.score.excess,"")}</td><td>{v.score.leveraged==null?"—":pct(v.score.leveraged,"")}</td><td>{pct(v.score.drawdown)}</td><td>{v.analysis?.holdout?pct(v.analysis.holdout.test,""):"—"}</td><td>{v.analysis?.holdout?pct(v.analysis.holdout.drawdown):"—"}</td></tr>)}
+ </tbody></table></div>}
  <Terrain key={batch.id} job={request} batch={batch} point={selected} choose={inspect}/>
- <Performance point={selected} result={r} fold={evaluation?.analysis?.holdout} split={!!request.holdout}/>
+ <Performance point={selected} result={r} fold={evaluation?.analysis?.holdout} split={!!(request.holdout||request.joint?.cutoff)}/>
  <Track key={batch.id+instrument+selected.index} r={r} initial={detail.plan.initial||100}/>
  <Ledgers key={batch.id+instrument+selected.index} result={r}/>
- <h3>{request.holdout?"訓練期":"全期"}歸因與切窗</h3>
+ <h3>{request.holdout||request.joint?.cutoff?"訓練期":"全期"}歸因與切窗</h3>
  <Contributions digest={batch.id} index={selected.index} instrument={instrument} load={signal=>post<Breakdown>("contributions",{...request,index:selected.index,digest:batch.id,instrument},signal)}/>
  <Drift key={batch.id+instrument} point={selected} batch={batch} on={inspect}/>
  {evaluation?.analysis&&<States analysis={evaluation.analysis}/>}
@@ -204,7 +219,7 @@ export function Studio(){
  <div className="st-row">
  <input placeholder="成品名稱" value={title} onChange={e=>setTitle(e.target.value)}/>
  <button disabled={batch.historical||!title.trim()} onClick={()=>perform(async signal=>{await post("products",{request,index:selected.index,name:title.trim(),digest:batch.id},signal);await products.refetch();setTitle("");go(3)})}>另存成品</button></div>
- <details><summary>有效設定</summary><pre>{JSON.stringify(detail.plan,null,2)}</pre></details></>}
+ <details><summary>有效設定</summary><pre>{JSON.stringify(evaluation?.effective??detail.plan,null,2)}</pre></details></>}
  </>}</>)}
  {tab===4&&<>
  <div className="st-row"><button onClick={()=>tasks.refetch()}>更新</button></div>
@@ -238,10 +253,10 @@ export function Studio(){
  <button onClick={()=>perform(async signal=>{
  const origin=await post<Detail>("point",{...item.request,index:item.index,digest:item.digest},signal)
  if(JSON.stringify(origin.plan)!==JSON.stringify(item.plan))throw Error("成品快照與原始選點不符")
- transfer(item.request.kind,fixedJob(item.request,item.plan,origin.market_hash),item.name)
+ transfer(item.request.kind,fixedJob(item.request,item.plan,origin.market_hash,origin.warm),item.name)
  if(origin.historical)notify("原件採歷史計分，本次依現行規則另算，保留原分期。")
  })}>設定回測</button>
- <button onClick={()=>transfer(item.request.kind,fixedJob(item.request,item.plan),item.name)}>用目前行情另算</button>
+ <button onClick={()=>transfer(item.request.kind,fixedJob(item.request,item.plan,undefined,item.warm),item.name)}>用目前行情另算</button>
  <button onClick={()=>{if(confirm("從清單移出「"+item.name+"」？"))perform(async signal=>{await apiFetch(api+"products/"+item.id,{method:"DELETE",signal});await products.refetch()})}}>移出</button></div>)}</>}
  </fieldset>}</div>
 }

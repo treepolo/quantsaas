@@ -1,14 +1,14 @@
 import {Sleeves} from "./Sleeves"
-import {axesFor,cond,engine,factor,label,labels,model,type Cond,type Input,type Job,type Plan} from "./types"
+import {choices,expand,paired,axesFor,cond,engine,factor,label,labels,model,type Cond,type Input,type Job,type Plan} from "./types"
 export function pick(title:string,value:string,options:Record<string,string>,on:(s:string)=>void){
  return <label>{title}<select value={value} onChange={e=>on(e.target.value)}>{Object.entries(options).map(([v,s])=><option key={v} value={v}>{s}</option>)}</select></label>
 }
 export function num(title:string,n:number,on:(n:number)=>void,min=0,step="any"){
  return <label>{title}<input type="number" step={step} min={min} value={n} onChange={e=>on(+e.target.value)}/></label>
 }
-const series={close:"收盤",open:"開盤",high:"最高",low:"最低",volume:"成交量",ibs:"IBS",value:"常數",ema:"EMA",sma:"SMA",rsi:"RSI",roc:"ROC",atr:"ATR",volatility:"波動率",downside:"下行波動",highest:"區間高",lowest:"區間低"}
+const series={box:"箱體",efficiency:"效率",close:"收盤",open:"開盤",high:"最高",low:"最低",volume:"成交量",ibs:"IBS",value:"常數",ema:"EMA",sma:"SMA",rsi:"RSI",roc:"ROC",atr:"ATR",volatility:"波動率",downside:"下行波動",highest:"區間高",lowest:"區間低"}
 function field(x:Input,set:(i:Input)=>void){
- return <span className="st-inline">{pick("指標",x.kind,series,kind=>set({kind,...(kind==="value"?{value:0}:Object.keys(series).indexOf(kind)>6?{period:20}:{})}))}
+ return <span className="st-inline">{pick("指標",x.kind,series,kind=>set({kind,...(kind==="value"?{value:0}:!["open","high","low","close","volume","ibs"].includes(kind)?{period:20}:{})}))}
  {x.kind==="value"?num("值",x.value??0,value=>set({...x,value}),-1e12):<>
  {x.period!==undefined&&num("週期",x.period,period=>set({...x,period}),1,"1")}
  {num("倍率",x.scale??1,scale=>set({...x,scale}),-1e12)}
@@ -36,9 +36,9 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
  const paths=axesFor(p).map(a=>a.path)
  const update=(change:()=>void)=>{
   change()
-  const legal=axesFor(p).map(a=>a.path)
+  const legal=[...axesFor(p),...choices(p)].map(a=>a.path)
   const axes:Job["axes"]=job.axes.filter(a=>legal.includes(a.path)).map(a=>({...a,links:a.links?.filter(l=>legal.includes(l))}))
-  for(const path of legal)if(!paths.includes(path)&&job.mode!=="backtest")axes.push({path,values:[]})
+  for(const path of legal)if(!paths.includes(path)&&axesFor(p).some(a=>a.path===path)&&job.mode!=="backtest")axes.push({path,values:[]})
   set({...job,plan:p,axes})
  }
  const combo={and:"且",or:"或"}
@@ -129,6 +129,19 @@ export function Editor({job,set}:{job:Job,set:(value:Job)=>void}){
  <button onClick={()=>update(()=>p.observers!.splice(i,1))}>移除狀態</button></fieldset>)}
  <button onClick={()=>update(()=>p.observers=[...p.observers??[],cond()])}>＋觀察條件</button></>}
  {job.mode!=="backtest"&&<><h3>操縱變因</h3>
+ <details><summary>跨層共同搜尋</summary>
+ <div className="st-row"><button onClick={()=>set(expand(job))}>開放全部適用變因</button>
+ <button onClick={()=>set(paired(job))}>重設為進出指標與週期連動</button>
+ <button onClick={()=>set({...job,axes:[]})}>全部固定</button></div>
+ {choices(p).map(a=>{
+ const current=job.axes.find(x=>x.path===a.path)
+ const linked=job.axes.find(x=>x.links?.includes(a.path))
+ if(linked)return <div key={a.path}>{label(a.path)} · 連動 {label(linked.path)} <button onClick={()=>set({...job,axes:job.axes.map(x=>x===linked?{...x,links:x.links?.filter(p=>p!==a.path)}:x)})}>解除</button></div>
+ const change=(values:typeof a.values)=>set({...job,axes:[...job.axes.filter(x=>x.path!==a.path),...values.length?[{...current??a,values}]:[]]})
+ return <div key={a.path} className="st-row"><label><input type="checkbox" checked={!!current} onChange={()=>change(current?[]:a.values)}/>{label(a.path)}</label>
+ {current&&!a.path.endsWith(".include")&&a.values.map(v=><label key={v}><input type="checkbox" checked={current.values.includes(v)} onChange={e=>change(e.target.checked?[...current.values,v]:current.values.filter(x=>x!==v))}/>{labels[v]??v}</label>)}</div>
+ })}
+ </details>
  {paths.map(path=>{
  const axis=job.axes.find(a=>a.path===path),linked=job.axes.find(a=>a.links?.includes(path))
  const options:Record<string,string>={auto:"自動搜尋",fixed:"固定",custom:"自訂搜尋"}

@@ -31,7 +31,7 @@ type observation struct {
 
 func newSampler(s *Study) *sampler {
 	v := &sampler{study: s, used: map[int]bool{}, focus: -1, best: math.Inf(-1), safest: -1, risk: math.Inf(1), edge: -1, prior: map[int]observation{}}
-	if s.jump != nil {
+	if s.jump != nil || s.tree != nil {
 		return v
 	}
 	center := 0
@@ -63,12 +63,16 @@ func (v *sampler) observe(rows []Point) {
 		risk += p.Drawdown
 		trades += p.Trades
 	}
+	if m := rows[0].Joint; m != nil {
+		score = m.Score
+		risk = m.Risk
+	}
 	index := rows[0].Index
 	if risk < v.risk {
 		v.safest = index
 		v.risk = risk
 	}
-	if v.study.jump == nil {
+	if v.study.jump == nil && v.study.tree == nil {
 		stride := 1
 		for _, a := range v.study.Axes {
 			n := len(a.Values)
@@ -97,6 +101,14 @@ func (v *sampler) observe(rows []Point) {
 	}
 }
 func (v *sampler) local(focus int) int {
+	if v.study.tree != nil && focus >= 0 && v.study.jump == nil {
+		for _, i := range []int{focus - 1, focus + 1} {
+			if i >= 0 && i < v.study.Total && !v.used[i] {
+				return i
+			}
+		}
+		return -1
+	}
 	if focus < 0 || v.study.jump != nil {
 		return -1
 	}
