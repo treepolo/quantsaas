@@ -162,7 +162,7 @@ func OpenStudy(q Request, bars map[string][]core.Bar, digest string) (*Study, er
 		}
 		id := fmt.Sprintf("%x", h.Sum(nil))
 		if digest == "" || digest == id {
-			s := &Study{Design: d, ID: id, Bars: bars, Historical: version == "daily-v6", MarketHash: market, Train: train}
+			s := &Study{Design: d, ID: id, Bars: bars, Historical: version == "daily-v6", MarketHash: market}
 			if q.Joint != nil {
 				s.Train = map[string][]core.Bar{}
 				if e := s.split(train, warm); e != nil {
