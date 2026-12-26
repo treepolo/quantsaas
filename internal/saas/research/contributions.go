@@ -40,14 +40,15 @@ func (s *Study) Contributions(ctx context.Context, index int, key string) (Break
 		return out, e
 	}
 	b := s.Bars[key][:len(s.Bars[key])-s.Holdout]
-	base, e := core.Run(p, b)
+	p = s.training(p)
+	base, e := s.simulate(p, b)
 	if e != nil {
 		return out, e
 	}
 	p.Start = base.Points[0].Time
 	compare := func(name string, q core.Plan) {
 		d := Difference{Name: name}
-		r, err := core.Run(q, b)
+		r, err := s.simulate(q, b)
 		if err != nil {
 			d.Error = err.Error()
 		} else {

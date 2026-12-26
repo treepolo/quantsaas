@@ -91,6 +91,10 @@ func (q *studioQueue) start(resume bool) gin.HandlerFunc {
 			studioError(c, e)
 			return
 		}
+		if s.Historical {
+			studioError(c, errors.New("歷史工作僅供查閱，請還原設定另算"))
+			return
+		}
 		owner := currentUserID(c)
 		db := q.db.WithContext(c.Request.Context())
 		q.mu.Lock()

@@ -18,6 +18,7 @@ type Axis struct {
 	Links  []string `json:"links,omitempty"`
 }
 type Request struct {
+	MarketHash  string         `json:"market_hash,omitempty"`
 	Kind        string         `json:"kind"`
 	Mode        string         `json:"mode"`
 	Instruments []string       `json:"instruments"`
@@ -58,7 +59,10 @@ func domain(path string, n int, plan map[string]any) ([]any, error) {
 		return steps(1, 100, 100), nil
 	case "leverage":
 		// A finite first exploration around the configured exposure. Explicit axes can go beyond this range.
-		b,_,err:=locate(plan,path);if err!=nil{return nil,err}
+		b, _, err := locate(plan, path)
+		if err != nil {
+			return nil, err
+		}
 		x, _ := b["leverage"].(float64)
 		if x <= 0 || x > 5000 {
 			return nil, errors.New("請指定有效的倍數探索範圍")

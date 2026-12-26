@@ -13,7 +13,7 @@ export function comparisons(data:Detail["results"],instrument:string,through?:st
  const dates=common.filter((t,i)=>t<=end&&(t===start||t===end||t.slice(0,4)!==common[i+1]?.slice(0,4)))
  const base=maps.map(m=>dates.map(d=>m.get(d)!.benchmark))
  if(base.some(v=>v.some(x=>!(x>0))))return
- const value=100*maps[0].get(end)!.equity/maps[0].get(start)!.equity
+ const value=100*maps[0].get(end)!.equity/(start===date(selected.result.points[0].time)?base[0][0]:maps[0].get(start)!.equity)
  if(!Number.isFinite(value))return
  const mixes:{weights:number[],wealth:number}[]=[]
  function generate(weights:number[],remaining:number){
@@ -49,7 +49,7 @@ export function Galaxy({data,instrument,name}:{data?:Detail,instrument:string,na
  {open&&<button onClick={()=>expand(!full)}>{full?"縮小":"放大"}</button>}
  <button onClick={()=>{toggle(!open);expand(false)}}>{open?"收合":"展開"}</button></div>
  {open&&<div className="st-orbit"><div>
- {a?<><small>{a.start}　—　{a.end}　·　回測</small>
+ {a?<><small>{a.start}　—　{a.end}　·　共同期間累積資產</small>
  <h2>{name(instrument)}<br/><em>領先 {a.mixes.filter(m=>m.wealth<a.value-1e-8).length} / {a.mixes.length} 組配置</em></h2>
  <strong>每 100 元 → {a.value.toFixed(2)}</strong>
  <p>{a.names.map((n,i)=><span key={n}>{name(n)}　{a.benchmarks[i].toFixed(2)}　</span>)}</p>

@@ -95,14 +95,7 @@ func (h studioHandler) load(c *gin.Context, q research.Request, digest string) (
 		}
 		data[inst] = bars
 	}
-	s, e := research.NewStudy(q, data)
-	if e != nil {
-		return nil, e
-	}
-	if digest != "" && digest != s.ID {
-		return nil, errors.New("行情或設定已改變，請重新研究後再選點")
-	}
-	return s, nil
+	return research.OpenStudy(q, data, digest)
 }
 func (h studioHandler) execute(detail bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -158,6 +151,10 @@ func (h studioHandler) save(c *gin.Context) {
 	d, e := s.Detail(in.Index)
 	if e != nil {
 		studioError(c, e)
+		return
+	}
+	if s.Historical {
+		studioError(c, errors.New("歷史計分僅供查閱，請先另算"))
 		return
 	}
 	raw, e := json.Marshal(productSnapshot{in.Request, in.Index, d.Plan})

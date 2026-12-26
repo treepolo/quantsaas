@@ -117,6 +117,9 @@ type aggregate struct {
 }
 
 func analyze(p core.Plan, bars []core.Bar, r core.Result, window, holdout int) (*Analysis, error) {
+	return analyzeVersion(p, bars, r, window, holdout, false)
+}
+func analyzeVersion(p core.Plan, bars []core.Bar, r core.Result, window, holdout int, historical bool) (*Analysis, error) {
 	pts := r.Points
 	n := len(pts)
 	if n < 2 || n > len(bars) || holdout < 0 {
@@ -219,7 +222,7 @@ func analyze(p core.Plan, bars []core.Bar, r core.Result, window, holdout int) (
 					state = observedAt(vals, offset-1)
 				}
 			}
-			if open == nil && e.To > 0 && e.EquityBefore > 0 {
+			if open == nil && (e.To > 0 || (!historical && e.To < 0)) && e.EquityBefore > 0 {
 				open = e
 				entry = state
 				mae, mfe = 0, 0

@@ -8,15 +8,15 @@ type Engine={scores?:Record<string,string|boolean|number>,transitions?:Transitio
 type Model={groups?:number[][],veto?:number[],exempt?:number[],engines:Engine[],mode:string,when?:Cond,weight?:number}
 export type Plan={sleeves?:{model:number,engine?:number,weight:number,behavior:Plan["behavior"]}[],inverse?:unknown,capitalMode?:string,reserve?:number,handoff?:string,handoffBars?:number,handoffPower?:number,conflict?:string,full?:Record<string,number>,warmup?:number,product?:{base:number,floor:number,dividend:number,drag:number},balance?:{volWindow:number,volTarget:number,volGate:number,minCap:number,deadband:number},observers?:Cond[],sizing?:{allocation:number,cap?:number}[][],commonCap?:number,trace?:boolean,models:Model[],behavior:{direction?:string,leverage:number,allocation:number,stopLoss?:number,takeProfit?:number,trailing?:number,cooldown?:number,path?:string,resume?:string},execution?:string,feeRate?:number,slippage?:number,start?:number,initial?:number,gap?:string,overlap?:string,end?:string}
 export type Axis={path:string,values:(string|number)[],links?:string[]}
-export type Job={kind:Kind,mode:"research"|"optimize"|"backtest",plan:Plan,axes:Axis[],instruments:string[],budget:number,start_time_ms?:number,end_time_ms?:number,max_drawdown?:number,window?:number,holdout?:number,independent?:boolean}
+export type Job={market_hash?:string,kind:Kind,mode:"research"|"optimize"|"backtest",plan:Plan,axes:Axis[],instruments:string[],budget:number,start_time_ms?:number,end_time_ms?:number,max_drawdown?:number,window?:number,holdout?:number,independent?:boolean}
 export type Forward={start:number,cut:number,end:number,train:number,test:number,drawdown:number}
 export type Analysis={unavailable:number,groups:{exclusive:boolean,state:string,view:"segment"|"entry"|"exit",count:number,days:number,returns:number,benchmark:number,excess:number,annual:number|null,fullAnnual:number|null,logExcess:number|null,winRate:number,mae:number,mfe:number,contribution:number,distribution?:number[]}[],forward:Forward[],holdout?:Forward}
-export type Sample={analysis?:Analysis,start_time_ms:number,end_time_ms:number,index:number,instrument:string,values:Axis["values"],excess:number,drawdown:number,annual:number,wealth:number,error?:string,pareto?:boolean,windows?:{time:number,excess:number,drawdown:number}[]}
-export type Batch={total_exact?:string,axes:Axis[],id:string,total:number,done:number,points:Sample[]}
-export type Product={plan:Plan,id:number,name:string,request:Job,index:number,created_at:string}
+export type Sample={analysis?:Analysis,start_time_ms:number,end_time_ms:number,index:number,instrument:string,values:Axis["values"],excess:number,drawdown:number,annual:number,trades:number,wealth:number,error?:string,pareto?:boolean,windows?:{time:number,excess:number,drawdown:number}[]}
+export type Batch={market_hash:string,historical?:boolean,total_exact?:string,axes:Axis[],id:string,total:number,done:number,points:Sample[]}
+export type Product={digest:string,plan:Plan,id:number,name:string,request:Job,index:number,created_at:string}
 export type Series={time:number,equity:number,benchmark:number,exposure:number}
 export type Result={ledgers?:{time:number,sleeve:number,units:number,value:number,transfer:number,fee:number,cashFlow:number,cost:number,reference:number,peak:number,reason:string}[],changes?:{time:number,model:number,engine:number,rule:number,from:number,to:number}[],annual:number,benchmark:number,excess:number,maxDrawdown:number,total:number,trades:number,points:Series[],events:{equityBefore:number,equityAfter:number,time:number,price:number,fee:number,from:number,to:number,reason:string}[]}
-export type Detail={plan:Plan,results:{instrument:string,result:Result,analysis?:Analysis}[]}
+export type Detail={id:string,market_hash:string,historical?:boolean,plan:Plan,results:{instrument:string,score:Sample,result:Result,analysis?:Analysis}[]}
 
 export const cond=(op=">"):Cond=>({left:{kind:"close"},op,right:{kind:"ema",period:20}})
 export const factor=()=>({entry:cond(),exit:cond("<")})

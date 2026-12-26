@@ -11,6 +11,7 @@ import (
 	"math"
 	core "quantsaas/internal/researchcore"
 	"quantsaas/internal/saas/store"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -37,30 +38,42 @@ type Point struct {
 	End        int64     `json:"end_time_ms"`
 }
 type Report struct {
-	ID     string  `json:"id"`
-	Total  int     `json:"total"`
-	Done   int     `json:"done"`
-	Points []Point `json:"points"`
-	Exact  string  `json:"total_exact,omitempty"`
-	Axes   []Axis  `json:"axes"`
+	Historical bool    `json:"historical,omitempty"`
+	MarketHash string  `json:"market_hash"`
+	ID         string  `json:"id"`
+	Total      int     `json:"total"`
+	Done       int     `json:"done"`
+	Points     []Point `json:"points"`
+	Exact      string  `json:"total_exact,omitempty"`
+	Axes       []Axis  `json:"axes"`
 }
 type Evaluation struct {
+	Score      Point       `json:"score"`
 	Instrument string      `json:"instrument"`
 	Analysis   *Analysis   `json:"analysis,omitempty"`
 	Result     core.Result `json:"result"`
 }
 type Detail struct {
-	Plan    core.Plan    `json:"plan"`
-	Results []Evaluation `json:"results"`
-	ID      string       `json:"id"`
+	MarketHash string       `json:"market_hash"`
+	Historical bool         `json:"historical,omitempty"`
+	Plan       core.Plan    `json:"plan"`
+	Results    []Evaluation `json:"results"`
+	ID         string       `json:"id"`
 }
 type Study struct {
+	Historical bool
+	MarketHash string
 	Design
 	ID   string
 	Bars map[string][]core.Bar
 }
 
 func NewStudy(q Request, bars map[string][]core.Bar) (*Study, error) {
+	return OpenStudy(q, bars, "")
+}
+
+// Only an exact match of the original request and every bar permits historical replay.
+func OpenStudy(q Request, bars map[string][]core.Bar, digest string) (*Study, error) {
 	n := math.MaxInt
 	seen := map[string]bool{}
 	if len(q.Instruments) == 0 || len(q.Instruments) > 32 {
@@ -114,10 +127,25 @@ func NewStudy(q Request, bars map[string][]core.Bar) (*Study, error) {
 	enc := json.NewEncoder(h)
 	spec := d.Request
 	spec.Budget = 0
-	if e = enc.Encode([]any{"daily-v6", spec, bars}); e != nil {
+	spec.MarketHash = ""
+	if e = enc.Encode(bars); e != nil {
 		return nil, e
 	}
-	return &Study{d, fmt.Sprintf("%x", h.Sum(nil)), bars}, nil
+	market := fmt.Sprintf("%x", h.Sum(nil))
+	if q.MarketHash != "" && market != q.MarketHash {
+		return nil, errors.New("行情內容已變更，請解除行情鎖定後另算")
+	}
+	for _, version := range []string{"daily-v7", "daily-v6"} {
+		h.Reset()
+		if e = enc.Encode([]any{version, spec, bars}); e != nil {
+			return nil, e
+		}
+		id := fmt.Sprintf("%x", h.Sum(nil))
+		if digest == "" || digest == id {
+			return &Study{Design: d, ID: id, Bars: bars, Historical: version == "daily-v6", MarketHash: market}, nil
+		}
+	}
+	return nil, errors.New("行情或設定已改變，請重新研究後再選點")
 }
 
 func (s *Study) plan(index int) (core.Plan, []any, error) {
@@ -127,22 +155,58 @@ func (s *Study) plan(index int) (core.Plan, []any, error) {
 	}
 	return p, v, e
 }
+func (s *Study) training(p core.Plan) core.Plan {
+	// A training boundary is a valuation, never the end of a continuous position.
+	if !s.Historical && s.Holdout > 0 {
+		p.End = "mark"
+	}
+	return p
+}
+func (s *Study) simulate(p core.Plan, bars []core.Bar) (core.Result, error) {
+	if s.Historical {
+		return core.Run(p, bars)
+	}
+	return core.RunStudy(p, bars)
+}
 func (s *Study) Detail(index int) (Detail, error) {
-	p, _, e := s.plan(index)
+	p, values, e := s.plan(index)
 	if e != nil {
 		return Detail{}, e
 	}
-	out := Detail{Plan: p, ID: s.ID}
+	out := Detail{MarketHash: s.MarketHash, Historical: s.Historical, Plan: p, ID: s.ID}
 	for _, inst := range s.Instruments {
-		r, e := core.Run(p, s.Bars[inst])
+		r, e := s.simulate(p, s.Bars[inst])
 		if e != nil {
 			return Detail{}, fmt.Errorf("%s %w", inst, e)
 		}
-		a, err := analyze(p, s.Bars[inst], r, s.Window, s.Holdout)
+		a, err := analyzeVersion(p, s.Bars[inst], r, s.Window, s.Holdout, s.Historical)
 		if err != nil {
 			return Detail{}, err
 		}
-		out.Results = append(out.Results, Evaluation{Instrument: inst, Result: r, Analysis: a})
+		scoreResult := r
+		if s.Holdout > 0 {
+			scoreResult, e = s.simulate(s.training(p), s.Bars[inst][:len(s.Bars[inst])-s.Holdout])
+			if e != nil {
+				return Detail{}, fmt.Errorf("%s %w", inst, e)
+			}
+			if !s.Historical {
+				n := len(r.Points) - s.Holdout
+				cut := r.Points[n-1].Time
+				events := sort.Search(len(r.Events), func(i int) bool { return r.Events[i].Time > cut })
+				ledgers := sort.Search(len(r.Ledgers), func(i int) bool { return r.Ledgers[i].Time > cut })
+				changes := sort.Search(len(r.Changes), func(i int) bool { return r.Changes[i].Time > cut })
+				if !slices.Equal(r.Points[:n], scoreResult.Points) || !slices.Equal(r.Events[:events], scoreResult.Events) ||
+					!slices.Equal(r.Ledgers[:ledgers], scoreResult.Ledgers) || !slices.Equal(r.Changes[:changes], scoreResult.Changes) {
+					return Detail{}, fmt.Errorf("%s 訓練與全期逐筆路徑不一致", inst)
+				}
+				if a.Holdout != nil {
+					a.Holdout.Train = scoreResult.Excess
+				}
+			}
+		}
+		score := Point{Index: index, Instrument: inst, Values: values}
+		score.measure(scoreResult)
+		out.Results = append(out.Results, Evaluation{Score: score, Instrument: inst, Result: r, Analysis: a})
 	}
 	return out, nil
 }
@@ -155,9 +219,15 @@ func (s *Study) windows(p core.Plan, b []core.Bar, r core.Result) ([]Window, err
 		end := min(start+s.Window-1, len(r.Points)-1)
 		a, z := r.Points[start], r.Points[end]
 		w := Window{Time: z.Time * 1000}
+		if start == 0 && !s.Historical {
+			a.Equity = p.Initial
+			if a.Equity == 0 {
+				a.Equity = 100
+			}
+		}
 		if s.Independent {
 			p.Start = a.Time
-			part, e := core.Run(p, b[:len(b)-len(r.Points)+end+1])
+			part, e := s.simulate(p, b[:len(b)-len(r.Points)+end+1])
 			if e != nil {
 				return nil, e
 			}
@@ -183,6 +253,15 @@ func (s *Study) windows(p core.Plan, b []core.Bar, r core.Result) ([]Window, err
 	}
 	return out, nil
 }
+func (x *Point) measure(r core.Result) {
+	x.Trades = r.Trades
+	x.Annual = r.Annual
+	x.Excess = r.Excess
+	x.Drawdown = r.MaxDrawdown
+	x.Start = r.Points[0].Time * 1000
+	x.End = r.Points[len(r.Points)-1].Time * 1000
+	x.Wealth = r.Points[len(r.Points)-1].Equity
+}
 func (s *Study) evaluate(index int) []Point {
 	plan, values, planErr := s.plan(index)
 	out := make([]Point, 0, len(s.Instruments))
@@ -192,18 +271,12 @@ func (s *Study) evaluate(index int) []Point {
 		err := planErr
 		if err == nil {
 			var r core.Result
-			r, err = core.Run(plan, b)
+			r, err = s.simulate(s.training(plan), b)
 			if err == nil {
-				x.Trades = r.Trades
-				x.Annual = r.Annual
-				x.Excess = r.Excess
-				x.Drawdown = r.MaxDrawdown
-				x.Start = r.Points[0].Time * 1000
-				x.End = r.Points[len(r.Points)-1].Time * 1000
-				x.Wealth = r.Points[len(r.Points)-1].Equity
+				x.measure(r)
 				x.Windows, err = s.windows(plan, b, r)
 				if err == nil {
-					x.Analysis, err = analyze(plan, b, r, s.Window, 0)
+					x.Analysis, err = analyzeVersion(plan, b, r, s.Window, 0, s.Historical)
 				}
 				if err == nil && s.MaxDrawdown != nil && x.Drawdown > *s.MaxDrawdown {
 					err = errors.New("超過最大回撤限制")
@@ -255,7 +328,10 @@ func frontier(points []Point) {
 	}
 }
 func (s *Study) Run(ctx context.Context, db *gorm.DB, owner uint) (Report, error) {
-	out := Report{ID: s.ID, Total: s.Total, Axes: s.Axes, Points: []Point{}}
+	if s.Historical && s.Budget >= 0 {
+		return Report{}, errors.New("歷史計分僅供查閱，請還原設定另算")
+	}
+	out := Report{Historical: s.Historical, MarketHash: s.MarketHash, ID: s.ID, Total: s.Total, Axes: s.Axes, Points: []Point{}}
 	if s.jump != nil {
 		out.Exact = s.space.String()
 	}

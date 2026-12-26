@@ -24,6 +24,20 @@ test("事件序列空因子可載入",()=>{
  job.plan.models[0].engines[0]={factors:null,entryMode:"",exitMode:"",transitions:[{from:0,to:1,when:M.cond()}]}
  assert.match(render(M.Editor,{job,set:()=>{}}),/事件 1/)
 })
+test("固定成品延續分期與行情，績效核對不容許微差",()=>{
+ const q={...M.create("strategy"),holdout:2744,max_drawdown:.4}
+ const fixed=M.fixedJob(q,q.plan,"bars")
+ assert.equal(fixed.holdout,2744)
+ assert.equal(fixed.market_hash,"bars")
+ assert.deepEqual(fixed.axes,[])
+ assert.equal(fixed.max_drawdown,undefined)
+ const point={start_time_ms:Date.UTC(1988,0,4),end_time_ms:Date.UTC(2015,11,31),excess:.2325,drawdown:.2}
+ assert.equal(M.matchesScore(point,{...point,excess:point.excess+Number.EPSILON}),false)
+ const result={points:[{time:point.start_time_ms/1000},{time:Date.UTC(2026,11,1)/1000}],excess:.1606,maxDrawdown:.8}
+ const html=render(M.Performance,{point,result,split:true,fold:{test:-.0124,drawdown:.76}})
+ assert.match(html,/訓練期.*2015-12-31.*23.25.*測驗期.*-1.24.*全期.*16.06/)
+ assert.match(render(M.Performance,{point,result,split:true}),/無法計分/)
+})
 const date=(year)=>Date.UTC(year,11,31)/1000
 const data=[[100,110,110],[100,100,110],[100,100,100]].map((prices,i)=>({instrument:String(i),result:{points:prices.map((benchmark,t)=>({time:date(2020+t),benchmark,equity:100+10*t}))}}))
 test("星系顯示 231 組年度再平衡，單一標的只比較持有，無資料不排名",()=>{
