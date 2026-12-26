@@ -29,6 +29,7 @@ type Allocation struct {
 	Limit                          int
 }
 type Plan struct {
+	TotalReturn             bool
 	Nodes                   []Expr
 	Trade                   []string
 	Routes                  []Route

@@ -30,9 +30,14 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 		}
 	})
 	g.POST("/estimate", q.estimate)
+	g.GET("/sources", q.sources)
+	g.POST("/dataset", q.dataset)
 	g.GET("/runs", func(c *gin.Context) {
 		var rows []store.UniverseRun
 		query := q.db.Omit("input").Where("owner = ?", currentUserID(c))
+		if k := c.Query("kind"); k != "" {
+			query = query.Where("kind = ?", k)
+		}
 		if cursor := c.Query("before"); cursor != "" {
 			query = query.Where("id < ?", cursor)
 		}
@@ -72,6 +77,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	runs.POST("/resume", q.transition("queued", "paused", "failed"))
 	runs.POST("/pause", q.transition("paused", "running", "queued"))
 	runs.GET("/results", q.results)
+	runs.GET("/summary", q.summary)
 	runs.GET("/notes", func(c *gin.Context) {
 		var notes []store.UniverseNote
 		query := q.db.Where("run_id = ?", getUniverse(c).ID)

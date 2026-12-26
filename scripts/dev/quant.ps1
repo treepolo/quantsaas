@@ -1,25 +1,37 @@
 param(
- [ValidateSet('help','estimate','run','list','inspect','result','trace','pause','resume','notes','note')]
+ [ValidateSet('help','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
  [int]$Offset=0,
  [int]$Limit=25,
- [switch]$InputSpec
+ [switch]$InputSpec,
+ [uint32]$Other
 )
 $ErrorActionPreference='Stop'
 if ($Action -eq 'help') {
  'estimate -Json {kind,input,parent?} | run -Id N | list [-Offset beforeId]'
  'inspect -Id N [-InputSpec] | result -Id N [-Offset N -Limit 1..200] | trace -Id N -Offset candidate'
  'pause/resume/notes -Id N | note -Id N -Json {author:AI,kind,body,evidence?,candidate?,symbol?,date?}'
+ 'data | dataset -Json {Runs,Symbols,Benchmark} | summary -Id N | compare -Id N -Other N'
+ 'replay/product -Id N -Offset candidate creates estimate only. run -Id estimateId to submit.'
  return
 }
-if ($Action -notin 'list','estimate' -and !$Id) { throw 'Missing -Id' }
+if ($Action -notin 'list','estimate','data','dataset' -and !$Id) { throw 'Missing -Id' }
+if ($Action -eq 'compare' -and !$Other) {throw 'Missing -Other'}
+if ($Action -in 'replay','product') {
+ $Json=@{Kind=$Action;Input=@{Run=$Id;Candidate=$Offset}}|ConvertTo-Json -Compress
+ $Action='estimate'
+}
 $base='http://127.0.0.1:8080/api/v1/lab/universe'
 $route="/runs/$Id"
 $method='GET'
 switch($Action) {
  'estimate' { $route='/estimate'; $method='POST' }
+ 'data' { $route='/sources' }
+ 'dataset' { $route='/dataset'; $method='POST' }
+ 'summary' { $route+='/summary' }
+ 'compare' { $route+='/summary' }
  'list' { $route='/runs'; if($Offset){$route+="?before=$Offset"} }
  'run' { $route+='/start'; $method='POST' }
  'inspect' { if($InputSpec){ $route+='?input=1' } }
@@ -30,7 +42,7 @@ switch($Action) {
  default { $route+="/$Action"; $method='POST' }
 }
 $params=@{ Uri=$base+$route; Method=$method; MaximumRedirection=0; UseBasicParsing=$true }
-if($Action -in 'note','estimate') {
+if($Action -in 'note','estimate','dataset') {
  if(!$Json){throw 'Missing -Json'}
  $params.Body=[Text.Encoding]::UTF8.GetBytes($Json)
  $params.ContentType='application/json; charset=utf-8'
@@ -39,3 +51,7 @@ if($Action -in 'note','estimate') {
 if(!$env:QUANTSAAS_API_TOKEN){ throw 'Missing local authorization' }
 $params.Headers=@{Authorization="Bearer $env:QUANTSAAS_API_TOKEN"}
 (Invoke-WebRequest @params).Content
+if($Action -eq 'compare') {
+ $params.Uri="$base/runs/$Other/summary"
+ (Invoke-WebRequest @params).Content
+}

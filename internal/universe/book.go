@@ -13,6 +13,8 @@ type Fill struct {
 	Change, Price, Fee, Remaining float64
 }
 type Ledger struct {
+	Marks, Income          vector
+	Benchmark              float64
 	Day                    string
 	Cash, Equity, Drawdown float64
 	Goal, Held             vector
@@ -27,12 +29,12 @@ type Report struct {
 	Ledger                                                      []Ledger `json:",omitempty"`
 }
 type Book struct {
-	d                         *decision
-	cash, high                float64
-	positions, marks, pending vector
-	firstBenchmark            float64
-	report                    Report
-	detail                    bool
+	d                                *decision
+	cash, high                       float64
+	positions, marks, pending, scale vector
+	firstBenchmark                   float64
+	report                           Report
+	detail                           bool
 }
 
 func NewBook(p Plan, detail bool) (*Book, error) {
@@ -40,7 +42,7 @@ func NewBook(p Plan, detail bool) (*Book, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Book{d: d, cash: p.Capital, high: p.Capital, positions: vector{}, marks: vector{}, detail: detail, report: Report{Benchmark: p.Benchmark}}, nil
+	return &Book{d: d, scale: vector{}, cash: p.Capital, high: p.Capital, positions: vector{}, marks: vector{}, detail: detail, report: Report{Benchmark: p.Benchmark}}, nil
 }
 func (b *Book) value() float64 {
 	ids := make([]string, 0, len(b.positions))
@@ -70,7 +72,110 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	p := b.d.plan
 	rows := append([]Price(nil), f.Bars...)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Symbol < rows[j].Symbol })
-	line := Ledger{Day: f.Day}
+	line := Ledger{Day: f.Day, Benchmark: benchmark}
+	if b.detail {
+		line.Income = vector{}
+	}
+	// Openings are separate cash events. An American sale cannot fund
+	// an earlier Taiwan buy, nor can the US open mark a Taiwan order.
+	sessions := map[string][]Price{}
+	for _, x := range rows {
+		if x.Market != "TW" && x.Market != "US" {
+			return errors.New("未知交易市場")
+		}
+		sessions[x.Market] = append(sessions[x.Market], x)
+	}
+	for _, market := range []string{"TW", "US"} {
+		if len(sessions[market]) > 0 {
+			if err := b.execute(sessions[market], &line); err != nil {
+				return err
+			}
+		}
+	}
+	for _, x := range rows {
+		b.marks[x.Symbol] = x.Close * x.FX
+	}
+	signals := Frame{Day: f.Day, Bars: append([]Price(nil), f.Bars...)}
+	for i, x := range signals.Bars {
+		scale := b.scale[x.Symbol]
+		if scale == 0 {
+			scale = 1
+		}
+		if x.Split > 0 {
+			scale *= x.Split
+		}
+		if p.TotalReturn && x.Dividend > 0 {
+			scale *= 1 + x.Dividend/x.Close
+		}
+		b.scale[x.Symbol] = scale
+		x.Open *= scale
+		x.Close *= scale
+		x.Low *= scale
+		x.High *= scale
+		signals.Bars[i] = x
+	}
+	t, _ := time.Parse(time.DateOnly, f.Day)
+	year, week := t.ISOWeek()
+	target, adjust, e := b.d.targets(signals, fmt.Sprintf("%d/%d", year, week))
+	if e != nil {
+		return e
+	}
+	if adjust {
+		b.pending = cloneVector(target)
+		for id, n := range b.positions {
+			if n > 0 {
+				if _, ok := b.pending[id]; !ok {
+					b.pending[id] = 0
+				}
+			}
+		}
+	}
+	eq := b.value()
+	b.high = math.Max(b.high, eq)
+	if b.report.Days == 0 {
+		b.report.First = f.Day
+		b.firstBenchmark = benchmark
+	}
+	b.report.Days++
+	b.report.Last = f.Day
+	b.report.Equity = eq
+	dd := eq/b.high - 1
+	b.report.Drawdown = math.Min(b.report.Drawdown, dd)
+	start, _ := time.Parse(time.DateOnly, b.report.First)
+	if days := t.Sub(start).Hours() / 24; days > 0 {
+		b.report.Annual = math.Pow(eq/p.Capital, 365.25/days) - 1
+		b.report.Reference = math.Pow(benchmark/b.firstBenchmark, 365.25/days) - 1
+		b.report.Excess = b.report.Annual - b.report.Reference
+	}
+	if b.detail {
+		line.Cash = b.cash
+		line.Equity = eq
+		line.Drawdown = dd
+		line.Adjust = adjust
+		line.Goal = target
+		line.Held = cloneVector(b.positions)
+		line.Marks = cloneVector(b.marks)
+		for id, ok := range b.d.eligible {
+			if ok {
+				line.Eligible = append(line.Eligible, id)
+			}
+		}
+		sort.Strings(line.Eligible)
+		b.report.Ledger = append(b.report.Ledger, line)
+	}
+	return nil
+}
+func cloneVector(v vector) vector {
+	out := vector{}
+	for k, x := range v {
+		out[k] = x
+	}
+	return out
+}
+func (b *Book) Result() Report { return b.report }
+
+func (b *Book) execute(rows []Price, line *Ledger) error {
+	p := b.d.plan
 	for _, x := range rows {
 		if x.FX <= 0 || x.Split < 0 || x.Dividend < 0 {
 			return errors.New("匯率或公司行動無效")
@@ -79,6 +184,9 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 			b.positions[x.Symbol] *= x.Split
 		}
 		b.cash += b.positions[x.Symbol] * x.Dividend * x.FX
+		if b.detail && x.Dividend != 0 {
+			line.Income[x.Symbol] = b.positions[x.Symbol] * x.Dividend * x.FX
+		}
 		b.marks[x.Symbol] = x.Open * x.FX
 	}
 	// Only yesterday's target is available at today's open. Never spend
@@ -146,61 +254,5 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	for _, x := range rows {
 		b.marks[x.Symbol] = x.Close * x.FX
 	}
-	t, _ := time.Parse(time.DateOnly, f.Day)
-	year, week := t.ISOWeek()
-	target, adjust, e := b.d.targets(f, fmt.Sprintf("%d/%d", year, week))
-	if e != nil {
-		return e
-	}
-	if adjust {
-		b.pending = cloneVector(target)
-		for id, n := range b.positions {
-			if n > 0 {
-				if _, ok := b.pending[id]; !ok {
-					b.pending[id] = 0
-				}
-			}
-		}
-	}
-	eq := b.value()
-	b.high = math.Max(b.high, eq)
-	if b.report.Days == 0 {
-		b.report.First = f.Day
-		b.firstBenchmark = benchmark
-	}
-	b.report.Days++
-	b.report.Last = f.Day
-	b.report.Equity = eq
-	dd := eq/b.high - 1
-	b.report.Drawdown = math.Min(b.report.Drawdown, dd)
-	start, _ := time.Parse(time.DateOnly, b.report.First)
-	if days := t.Sub(start).Hours() / 24; days > 0 {
-		b.report.Annual = math.Pow(eq/p.Capital, 365.25/days) - 1
-		b.report.Reference = math.Pow(benchmark/b.firstBenchmark, 365.25/days) - 1
-		b.report.Excess = b.report.Annual - b.report.Reference
-	}
-	if b.detail {
-		line.Cash = b.cash
-		line.Equity = eq
-		line.Drawdown = dd
-		line.Adjust = adjust
-		line.Goal = target
-		line.Held = cloneVector(b.positions)
-		for id, ok := range b.d.eligible {
-			if ok {
-				line.Eligible = append(line.Eligible, id)
-			}
-		}
-		sort.Strings(line.Eligible)
-		b.report.Ledger = append(b.report.Ledger, line)
-	}
 	return nil
 }
-func cloneVector(v vector) vector {
-	out := vector{}
-	for k, x := range v {
-		out[k] = x
-	}
-	return out
-}
-func (b *Book) Result() Report { return b.report }

@@ -1,0 +1,152 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/gin-gonic/gin"
+	"quantsaas/internal/saas/store"
+)
+
+func (q *universeQueue) sources(c *gin.Context) {
+	rows := []gin.H{}
+	var jobs []store.UniverseRun
+	tx := q.db.Where("owner = ? AND kind = ? AND done > 0", currentUserID(c), "fetch")
+	if before := c.Query("before"); before != "" {
+		tx = tx.Where("id < ?", before)
+	}
+	if tx.Omit("input").Order("id DESC").Limit(40).Find(&jobs).Error != nil {
+		c.Status(500)
+		return
+	}
+	for _, r := range jobs {
+		rows = append(rows, gin.H{"id": r.ID, "count": r.Done, "updated": r.UpdatedAt, "status": r.Status})
+	}
+	c.JSON(200, rows)
+}
+
+func (q *universeQueue) dataset(c *gin.Context) {
+	var spec struct {
+		Runs      []uint
+		Symbols   []string
+		Benchmark string
+	}
+	if c.ShouldBindJSON(&spec) != nil || len(spec.Runs) == 0 || len(spec.Symbols) == 0 {
+		c.JSON(400, gin.H{"error": "請選擇來源與股票代號"})
+		return
+	}
+	owner := currentUserID(c)
+	archive := universeArchive(owner)
+	members := map[string]string{}
+	expected := map[string]bool{}
+	for _, s := range spec.Symbols {
+		expected[s] = true
+	}
+	bmk := map[string]float64{}
+	first, last := "", ""
+	var hashes []string
+	for _, id := range spec.Runs {
+		var run store.UniverseRun
+		if id == 0 || q.db.Where("id = ? AND owner = ? AND kind = ?", id, owner, "fetch").First(&run).Error != nil {
+			c.Status(404)
+			return
+		}
+		var rows []store.UniverseResult
+		if q.db.Select("summary").Where("run_id = ?", id).Order("step").Find(&rows).Error != nil {
+			c.Status(500)
+			return
+		}
+		for _, row := range rows {
+			var rec struct{ Manifest string }
+			if json.Unmarshal(row.Summary, &rec) != nil {
+				c.Status(409)
+				return
+			}
+			m, e := archive.Open(rec.Manifest)
+			if e != nil {
+				c.Status(409)
+				return
+			}
+			hashes = append(hashes, rec.Manifest)
+			for _, part := range m.Parts {
+				bars, e := archive.Read(part)
+				if e != nil {
+					c.Status(409)
+					return
+				}
+				for _, p := range bars {
+					k := p.Market + "/" + p.Symbol
+					if k == spec.Benchmark {
+						if _, found := bmk[p.Date]; found {
+							c.JSON(409, gin.H{"error": "基準日期重複"})
+							return
+						}
+						bmk[p.Date] = p.Close
+					}
+					if !expected[k] {
+						continue
+					}
+					members[k] = k
+					if first == "" || first > p.Date {
+						first = p.Date
+					}
+					if last < p.Date {
+						last = p.Date
+					}
+				}
+			}
+		}
+	}
+	if len(members) != len(expected) || spec.Benchmark != "" && len(bmk) == 0 {
+		c.JSON(422, gin.H{"error": "有指定標的或基準未包含在資料內"})
+		return
+	}
+	c.JSON(200, gin.H{"Manifests": hashes, "Members": members, "Benchmark": bmk, "Start": first, "End": last})
+}
+
+func (q *universeQueue) summary(c *gin.Context) {
+	r := getUniverse(c)
+	rows, e := q.db.Model(&store.UniverseResult{}).Select("state,step,summary").Where("run_id = ?", r.ID).Order("step").Rows()
+	if e != nil {
+		c.Status(500)
+		return
+	}
+	defer rows.Close()
+	states := map[string]int{}
+	n := 0
+	sum := 0.
+	best := 0.
+	winner := -1
+	var top json.RawMessage
+	for rows.Next() {
+		var step int
+		var state string
+		var b []byte
+		if rows.Scan(&state, &step, &b) != nil {
+			c.Status(500)
+			return
+		}
+		states[state]++
+		var m studySummary
+		if state == "valid" && json.Unmarshal(b, &m) == nil && m.Score != nil {
+			if n == 0 || *m.Score > best {
+				best = *m.Score
+				winner = step
+				top = append(json.RawMessage{}, b...)
+			}
+			sum += *m.Score
+			n++
+		}
+	}
+	if rows.Err() != nil {
+		c.Status(500)
+		return
+	}
+	info := gin.H{"run": r, "states": states, "remaining": r.Total - r.Done, "url": fmt.Sprintf("/universe?tab=records&run=%d", r.ID)}
+	if n > 0 {
+		info["mean_score"] = sum / float64(n)
+		info["scored"] = n
+		info["candidate"] = winner
+		info["best"] = top
+	}
+	c.JSON(200, info)
+}

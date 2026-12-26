@@ -1,6 +1,6 @@
 # AI 操作與資訊取得
 
-2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，尚未實作驗收。其他模組仍依各自規劃。
+2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，尚未正式驗收。其他模組仍依各自規劃。
 
 ## 已確認
 
@@ -17,3 +17,12 @@ AI 大量參與構思、觀察與判斷。正式 API 與 CLI 須能查詢證據�
 - 一次提交完整批次，本機負責計算、彙整、保存及完成或異常通知。重送同一請求應可辨識既有工作，失敗提供原因、位置與可接續方式。
 - 預設傳回精簡結構化摘要。支援指定欄位、分頁、比較、按編號追查細節。保留期間、基準、單位、資料角色、實際覆蓋、異常與未計算數量。限制單次回傳量不得改變研究範圍或丟棄結果。
 - 驗收以新聊天室完成真實任務為準，記錄所需呼叫次數、傳輸文字量、人工介入及是否需讀取長日誌。驗證能直接取得摘要並追到原始證據，與人類工作台指向同一份結果。
+
+## 全市場命令入口（開發中，尚未部署）
+
+PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登入。正式路由 /api/v1/lab/universe，研究連結 /universe?tab=records&run=17&step=0 對應 R17/C0。候選自零開始，研究編號與舊工作台分開。
+
+- data 查來源，dataset 按 Runs、Symbols、Benchmark 組合既有行情。代號以 TW/2330 或 US/AAPL 表示。estimate 接受 JSON，Kind 可用 fetch、inventory、portfolio、events、method、replay、product。Parent 可引用同類型原工作並覆寫 Input 頂層欄位。
+- run -Id 預估編號才提交。summary -Id 研究編號取狀態、範圍及首選，compare 加 -Other 第二個編號。result 分頁、trace -Offset 候選編號取已存明細。replay 和 product 建立重播與成品預估，另用 run 執行。查詢不重算。
+- notes、note 讀寫研究脈絡，保留 Author（AI 或 human）、Kind、Body、Evidence、Candidate、Symbol、Date。跨對話先讀摘要及必要筆記。
+- CLI 不提供行情授權。缺金鑰不得改抓不同市場冒充原工作。尚無正式版驗收，禁止憑此文件宣稱已可用。

@@ -48,7 +48,7 @@ export function LoginPage() {
   const [error, setError] = useState("");
   const submitting = loading;
   const target = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
-  const from = target?.pathname === "/studio" ? "/studio" + (target.search ?? "") : target?.pathname ?? "/";
+  const from = target?.pathname === "/studio" || target?.pathname === "/universe" ? target.pathname + (target.search ?? "") : target?.pathname ?? "/";
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

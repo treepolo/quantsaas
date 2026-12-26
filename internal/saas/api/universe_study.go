@@ -70,8 +70,8 @@ func studyBuilder(kind string) universeBuilder {
 		if e != nil {
 			return nil, e
 		}
-		if spec.Role != "train" && s.explorer.Count != 1 {
-			return nil, errors.New("驗證或測驗僅執行凍結方案，不重新尋優")
+		if spec.Role != "train" && spec.Search.Method == "adaptive" && s.explorer.Count > 1 {
+			return nil, errors.New("驗證或測驗不能以當期績效改動候選，請使用已凍結的候選集合")
 		}
 		for _, id := range spec.Manifests {
 			m, e := s.archive.Open(id)
@@ -236,7 +236,7 @@ func (s *studyTask) evaluate(idx int, detail bool) (string, any, any, error) {
 		m.Performance = &report
 	}
 	score := m.Metrics.Score()
-	if !math.IsInf(score, 0) && !math.IsNaN(score) {
+	if s.spec.Role == "train" && !math.IsInf(score, 0) && !math.IsNaN(score) {
 		m.Score = &score
 		s.explorer.Observe(idx, score)
 	}

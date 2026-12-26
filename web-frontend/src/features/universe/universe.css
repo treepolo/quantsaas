@@ -1,0 +1,186 @@
+.universe {
+  --cyan: #65e1c4;
+  --sub: #9dacc2;
+  --line: #2a3a50;
+  background: #0b1320;
+  color: #eff5fc;
+  padding: clamp(12px, 2vw, 32px);
+  border-radius: 18px;
+  max-width: 1440px;
+  margin: auto;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.universe :is(header, footer, nav, .uActions, .uMetrics, .uFields, .uTree) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.universe header {
+  margin-bottom: 14px;
+}
+.universe header > :first-child {
+  margin-right: auto;
+}
+.universe h2 {
+  font-size: 24px;
+  font-weight: 650;
+}
+.universe h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.universe :is(p, small, label) {
+  color: var(--sub);
+}
+.universe p {
+  margin: 12px 0;
+}
+.universe [role="alert"] {
+  color: #ffb298;
+}
+.universe nav {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0 14px;
+  gap: 5px;
+}
+.universe :is(button, nav a) {
+  background: #1c2a3d;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 8px 13px;
+  cursor: pointer;
+  color: #e0eaf3;
+}
+.universe :is(button:hover, nav a:hover, .chosen) {
+  color: var(--cyan);
+  background: #16383e;
+  border-color: #36746f;
+}
+.universe button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.universe a,
+.uMetrics strong {
+  color: var(--cyan);
+}
+.universe section,
+.universe footer {
+  padding: 18px;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: #101c2d;
+}
+.universe article {
+  margin: 12px 0;
+  padding: 14px;
+  border-left: 2px solid #355574;
+  background: #ffffff04;
+}
+.universe footer {
+  position: sticky;
+  bottom: 5px;
+  justify-content: flex-end;
+  box-shadow: 0 4px 24px #03091699;
+  z-index: 2;
+}
+.universe label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  flex: 1;
+  min-width: 120px;
+}
+.universe :is(input, select) {
+  min-width: 0;
+  background: #0b1320;
+  border: 1px solid #354760;
+  color: #eff5fc;
+  border-radius: 7px;
+  padding: 8px;
+  width: 100%;
+  color-scheme: dark;
+}
+.universe .uFields {
+  align-items: end;
+  margin: 12px 0;
+}
+.universe .uRow {
+  display: grid;
+  grid-template-columns: 60px 2fr 1fr 1fr 2fr;
+  color: #ccdaef;
+  gap: 6px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+}
+.universe .uRow:hover {
+  color: var(--cyan);
+}
+.universe .uSky {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  flex-wrap: wrap;
+  padding: 20px;
+  background: radial-gradient(ellipse at 67% 54%, #184458, #0b1628 62%);
+  border-radius: 16px;
+  margin-top: 16px;
+}
+.universe .uSky svg {
+  width: min(64%, 660px);
+}
+.universe .uSky h2 {
+  font-size: clamp(20px, 3vw, 40px);
+}
+.universe .uMetrics {
+  margin: 15px 0;
+  gap: 24px;
+}
+.universe .uMetrics strong {
+  display: block;
+  font-size: 20px;
+}
+.universe .uScroll,
+.universe article {
+  overflow: auto;
+}
+.universe .uGraph {
+  position: relative;
+  background: radial-gradient(#304158 1px, transparent 1px) 0 0/18px 18px;
+}
+.universe .uGraph button {
+  position: absolute;
+  width: 148px;
+  cursor: grab;
+}
+.universe .uGraph small {
+  display: block;
+}
+.universe table {
+  width: 100%;
+  white-space: nowrap;
+}
+.universe :is(td, th) {
+  padding: 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.universe th {
+  color: var(--sub);
+}
+@media (max-width: 680px) {
+  .universe .uRow {
+    grid-template-columns: 1fr 2fr 1fr;
+  }
+  .universe article,
+  .universe section {
+    padding: 8px;
+  }
+  .universe .uSky svg {
+    width: 100%;
+  }
+}
