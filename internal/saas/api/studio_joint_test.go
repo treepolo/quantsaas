@@ -28,9 +28,23 @@ func TestStudioJointSnapshot(t *testing.T) {
 	if err := db.Model(&store.ResearchBatch{}).Count(&count).Error; err != nil || count != 0 || preview.Total != 2 || preview.Spans["BTCUSDT"].Test == 0 {
 		t.Fatal(err, preview, count)
 	}
+	// Independent entry and exit averages can overlap. Keep these rows
+	// visible as conflicts and never give them a joint rank.
+	var conflicts research.Report
+	call("POST", "run", q, 200, &conflicts)
+	if len(conflicts.Points) != 2 {
+		t.Fatal(conflicts.Points)
+	}
+	for _, x := range conflicts.Points {
+		if x.Outcome != "invalid" || x.Joint != nil {
+			t.Fatal(x)
+		}
+	}
+	// Save the short period while retaining the warm-up of the longer one.
+	q.Axes[0].Links = []string{"models.0.engines.0.factors.0.exit.right.period"}
 	var a research.Report
 	call("POST", "run", q, 200, &a)
-	if len(a.Points) != 2 || a.Points[0].Joint == nil {
+	if len(a.Points) != 2 || a.Points[0].Joint == nil || a.Points[1].Joint == nil {
 		t.Fatal(a.Points)
 	}
 	call("POST", "products", map[string]any{"name": "聯合測試", "request": q, "index": 0, "digest": a.ID}, 201, nil)
@@ -51,11 +65,20 @@ func TestStudioJointSnapshot(t *testing.T) {
 	}
 	var b research.Report
 	call("POST", "run", fixed, 200, &b)
-	for _, x := range a.Points {
-		if x.Index == 0 && (b.Points[0].Excess != x.Excess || b.Points[0].Start != x.Start || b.Points[0].Drawdown != x.Drawdown) {
-			t.Fatal(x, b.Points)
-		}
+	if len(b.Points) != 1 || b.Points[0].Joint == nil {
+		t.Fatal(b.Points)
 	}
+	for _, x := range a.Points {
+		if x.Index != 0 {
+			continue
+		}
+		y := b.Points[0]
+		if y.Excess != x.Excess || y.Start != x.Start || y.End != x.End || y.Drawdown != x.Drawdown || *y.Joint != *x.Joint {
+			t.Fatal(x, y)
+		}
+		return
+	}
+	t.Fatal("missing saved candidate")
 }
 
 // Opt-in verification of the preview path on the native database. No
