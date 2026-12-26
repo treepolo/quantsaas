@@ -352,6 +352,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 	resonanceService := resonancesvc.NewService(deps.DB, marketDataSvc)
 	resonanceHandler := NewResonanceHandler(marketDataSvc, resonanceService)
 	registerResearch(lab.Group("/lab/research"), deps.DB, marketDataSvc)
+	registerUniverse(lab.Group("/lab/universe"), deps.DB)
 	resonanceAPI := lab.Group("/lab/resonance")
 	resonanceAPI.GET("/default-params", resonanceHandler.DefaultParams)
 	resonanceAPI.GET("/default-search-config", resonanceHandler.DefaultSearchConfig)

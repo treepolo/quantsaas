@@ -101,6 +101,7 @@ func AutoMigrate(gdb *gorm.DB) error {
 	models := []any{
 		&ResearchBatch{},
 		&ResearchJob{},
+		&UniverseRun{}, &UniverseResult{}, &UniverseNote{},
 		&ResearchProduct{},
 		&User{},
 		&StrategyTemplate{},
