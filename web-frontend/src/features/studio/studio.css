@@ -24,6 +24,9 @@
 .st-point span{display:block;position:relative;height:4px;background:linear-gradient(to right,transparent 49.5%,#687688 49.5% 50.5%,transparent 50.5%),#0b1522;margin-top:3px}
 .st-point span i{position:absolute;top:0;height:100%;border-radius:1px}
 .st-point{width:100%}
+.studio a{display:inline-block;text-align:center;color:var(--cyan);background:#101e30;border:1px solid #344760;border-radius:7px;min-height:34px;padding:5px 10px}
+.studio a:hover{border-color:var(--cyan)}
+.studio a[aria-current]{color:var(--gold);border-color:var(--gold);background:#342a1e}
 .st-timeline{justify-content:flex-end}
 .st-sky svg text{paint-order:stroke;stroke:#040e19;stroke-width:3px;font-weight:600}
 .st-spin{animation:studio-orbits 72s linear infinite}

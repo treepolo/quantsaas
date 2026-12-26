@@ -1,4 +1,7 @@
-import {useState,useRef} from "react"
+import {Link,useLocation,useNavigate} from "react-router-dom"
+import {useRouteTabScroll} from "../../shared/lib/keepAlive"
+import {studioUrl,readStudioUrl,slot,type RecordRef} from "./navigation"
+import {useEffect,useState,useRef} from "react"
 import {useQuery} from "@tanstack/react-query"
 import {apiFetch} from "../../shared/services/client"
 import {resonanceApi} from "../../shared/services/resonance"
@@ -16,18 +19,27 @@ import {Galaxy} from "./Galaxy"
 import {loadResults,type JobPage} from "./jobResults"
 import "./studio.css"
 
-type Work={limit?:string,draft:Job,request?:Job,batch?:Batch,selected?:Sample,detail?:Detail}
+type Work={source?:RecordRef,origin?:string,resultOrigin?:string,limit?:string,draft:Job,request?:Job,batch?:Batch,selected?:Sample,detail?:Detail}
 const api="/lab/research/"
 const post=<T,>(path:string,payload:unknown,signal?:AbortSignal)=>apiFetch<T>(api+path,{method:"POST",body:JSON.stringify(payload),signal})
-const tabs=["操作","成果","覆蓋度","成品庫","背景工作"]
+const tabs=["操作","成果","覆蓋度","成品庫","研究紀錄"]
 const statuses={queued:"排隊中",running:"執行中",paused:"已暫停",completed:"範圍完成",failed:"失敗",batch_done:"單批結束",budget:"已達預算",interrupted:"中斷",sample_limit:"已達取樣上限"}
 const active=(t:Task)=>t.status==="running"||t.status==="queued"
 type Task={target:number,policy:string,restarts:number,failures:number,updated_at:string,total_exact?:string,id:number,digest:string,request:Job,status:keyof typeof statuses,done:number,total:number,error?:string}
 export function Studio(){
- const [kind,chooseKind]=useState<Kind>("factor"),[works,save]=useState<Partial<Record<Kind,Work>>>({})
- const work=works[kind]??{draft:create(kind)}
+ const location=useLocation(),navigate=useNavigate()
+ const {kind,tab,testing,source,point}=readStudioUrl(location.search)
+ const key=slot(kind,testing)
+ const [works,save]=useState<Partial<Record<string,Work>>>({})
+ const initial=create(kind)
+ const work:Work=works[key]??{draft:testing?fixedJob(initial,initial.plan):initial}
+ function go(next:number,target=kind,test=testing){
+  const saved=works[slot(target,test)]
+  navigate(studioUrl(target,next,test,next===1||next===2?saved?.source:undefined,saved?.selected))
+ }
+ useRouteTabScroll("/studio",tab===4?"records":key+"-"+tab)
  const {draft:j,request,batch,selected,detail}=work
- const [tab,go]=useState(0),[busy,wait]=useState(false),[msg,notify]=useState(""),[group,selectGroup]=useState(0),[title,setTitle]=useState("")
+ const [busy,wait]=useState(false),[msg,notify]=useState(""),[group,selectGroup]=useState(0),[title,setTitle]=useState("")
  const limit=work.limit??""
  const stop=useRef<AbortController>()
  const sources=useQuery({queryKey:["market-chart-sources"],queryFn:marketDataApi.chartSources})
@@ -37,25 +49,27 @@ export function Studio(){
  const products=useQuery({queryKey:["research-products"],queryFn:()=>apiFetch<Product[]>(api+"products")})
  const markets=new Map(sources.data?.items?.filter(s=>s.interval==="1d"&&s.can_backtest&&!s.version_id).map(s=>[s.instrument.id,s]))
  const name=(id:string)=>markets.get(id)?.display_name??id
- const set=(partial:Partial<Work>)=>save(prev=>({...prev,[kind]:{...work,...partial}}))
+ const set=(partial:Partial<Work>)=>save(prev=>({...prev,[key]:{...work,...partial}}))
  const edit=(draft:Job)=>set({draft:draft.start_time_ms===j.start_time_ms?draft:{...draft,plan:{...draft.plan,start:undefined}}})
- function transfer(target:Kind,source?:Job){
+ function transfer(target:Kind,source?:Job,origin?:string){
   const draft=source?{...source,axes:source.axes??[],kind:target,window:target==="dynamic"?source.window||252:undefined,independent:target==="dynamic"?source.independent:undefined}:{...create(target),instruments:j.instruments}
-  save(prev=>({...prev,[target]:{...prev[target],draft}}))
-  chooseKind(target);go(0);notify("")
+  const test=draft.mode==="backtest",dest=slot(target,test)
+  save(prev=>({...prev,[dest]:{...prev[dest],draft,origin}}))
+  go(0,target,test);notify("")
  }
  async function perform(fn:(s:AbortSignal)=>Promise<void>){
   if(busy)return
   const ac=new AbortController()
   stop.current=ac;wait(true);notify("")
-  try{await fn(ac.signal)}catch(e){notify(ac.signal.aborted?"已停止等待，背景工作請至清單確認。":e instanceof TypeError&&e.message==="Failed to fetch"?"資料傳輸中斷，請確認服務狀態後重新載入。":String(e))}
-  finally{wait(false);stop.current=undefined}
+  try{await fn(ac.signal)}catch(e){if(stop.current===ac)notify(ac.signal.aborted?"已停止等待，背景工作請至清單確認。":e instanceof TypeError&&e.message==="Failed to fetch"?"資料傳輸中斷，請確認服務狀態後重新載入。":String(e))}
+  finally{if(stop.current===ac){wait(false);stop.current=undefined}}
  }
  const run=(q:Job)=>perform(async signal=>{
   const req=q.mode==="backtest"?{...q,axes:[]}:q
   const result=await post<Batch>("run",{...req,compact:true},signal)
+  if(signal.aborted)return
   result.points??=[]
-  set({batch:result,selected:undefined,detail:undefined,request:req});go(1)
+  set({source:undefined,resultOrigin:work.origin,batch:result,selected:undefined,detail:undefined,request:req});navigate(studioUrl(kind,1,testing))
  })
  function queue(q:Job){
   return perform(async signal=>{
@@ -68,29 +82,80 @@ export function Studio(){
  function control(t:Task,path:string){
   return perform(async signal=>{await post("jobs/"+t.id+"/"+path,{},signal);await tasks.refetch()})
  }
- const inspect=(p:Sample)=>perform(async signal=>{
+ async function loadPoint(request:Job,batch:Batch,p:Sample,signal:AbortSignal){
   const result=await post<Detail>("point",{...request,index:p.index,digest:batch?.id},signal)
   const score=result.results.find(v=>v.instrument===p.instrument)?.score
   if(result.id!==batch?.id||!score||!matchesScore(p,score))throw Error("保存的績效與重算不符，請核對原始批次")
-  set({detail:result,selected:p})
+  return result
+ }
+ const inspect=(p:Sample)=>perform(async signal=>{
+  if(!request||!batch)return
+  const detail=await loadPoint(request,batch,p,signal)
+  if(signal.aborted)return
+  set({detail,selected:p})
+  if(work.source)navigate(studioUrl(kind,1,testing,work.source,p),{replace:true})
  })
+ const sameRecord=source&&work.source&&source.id===work.source.id&&source.until===work.source.until
+ const needsLoad=source&&(!sameRecord||point&&(point.index!==selected?.index||point.instrument!==selected?.instrument))
+ const [issue,fail]=useState("")
+ useEffect(()=>{
+  if(location.pathname!=="/studio")return
+  fail("")
+  if(!source||!needsLoad)return
+  const ac=new AbortController(),signal=ac.signal
+  stop.current=ac;wait(true);notify("")
+  async function openRecord(ref:RecordRef){
+   const path=api+"jobs/"+ref.id
+   const t=await apiFetch<Task>(path,{signal})
+   if(t.id!==ref.id||t.request.kind!==kind||(t.request.mode==="backtest")!==testing||t.done<ref.until)throw Error("研究紀錄與連結不符")
+   const req={...t.request,axes:t.request.axes??[]}
+   const result=sameRecord&&batch?batch:await loadResults(t.digest,ref.until,req.instruments.length,
+    cursor=>apiFetch<JobPage>(path+"/results?cursor="+cursor+"&until="+ref.until,{signal}),
+    cursor=>{if(!signal.aborted)notify("載入成果 "+cursor+" / "+ref.until)})
+   const sample=point&&result.points.find(p=>p.index===point.index&&p.instrument===point.instrument&&!p.error)
+   if(point&&!sample)throw Error("查無此選點")
+   const detail=sample?await loadPoint(req,result,sample,signal):undefined
+   if(!signal.aborted)save(prev=>({...prev,[key]:{...prev[key],draft:prev[key]?.draft??req,source:ref,batch:result,request:req,selected:sample,detail}}))
+  }
+  openRecord(source).catch(e=>{if(stop.current===ac)fail(signal.aborted?"已停止載入":String(e))})
+   .finally(()=>{if(stop.current===ac){stop.current=undefined;wait(false);notify("")}})
+  return ()=>{if(stop.current===ac){stop.current=undefined;ac.abort();wait(false)}}
+ },[location.key,location.pathname])
+ const pointUrl=work.source?(p:Sample)=>studioUrl(kind,1,testing,work.source,p):undefined
+ const sourceName=work.source?"研究紀錄 #"+work.source.id+" · "+work.source.until+" 組":testing?"前景回測"+(work.resultOrigin?" · 來自 "+work.resultOrigin:""):"前景單批"
+ const backtest=()=>selected&&detail&&batch&&request&&(tab===1||tab===2)
+  ?transfer(kind,fixedJob(request,detail.plan,batch.market_hash),sourceName+" · "+name(selected.instrument)+" #"+(selected.index+1))
+  :request&&batch&&(tab===1||tab===2)
+   ?transfer(kind,fixedJob(request,request.plan,batch.market_hash),sourceName)
+   :transfer(kind,fixedJob(j,j.plan,j.market_hash),work.origin)
+
  const instrument=selected?.instrument??""
  const evaluation=detail?.results?.find(v=>v.instrument===instrument)
  const r=evaluation?.result
  const valid=batch?.points.filter(p=>!p.error)??[]
  const activeGroup=groups.data?.items?.find(g=>g.id===group)??groups.data?.items?.find(g=>g.is_default)??groups.data?.items?.[0]
  return <div className="studio">
- <Galaxy data={detail} name={name} instrument={instrument}/>
+ <Galaxy data={tab===1&&!needsLoad?detail:undefined} name={name} instrument={instrument}/>
  <div className="st-row"><h1>操縱變因搜尋系統</h1>
- {(Object.keys(kinds) as Kind[]).map(k=><button key={k} disabled={busy} aria-pressed={kind===k} onClick={()=>{if(!works[k])transfer(k);else {chooseKind(k);go(works[k]?.batch?1:0);notify("")}}}>{kinds[k]}研究</button>)}</div>
- <div className="st-row">{tabs.map((s,i)=><button disabled={busy} key={s} aria-pressed={tab===i} onClick={()=>go(i)}>{s}</button>)}
+ {(Object.keys(kinds) as Kind[]).map(k=><button key={k} disabled={busy} aria-pressed={!testing&&kind===k} onClick={()=>{if(!works[k])transfer(k);else go(works[k]?.batch?1:0,k,false)}}>{kinds[k]}研究</button>)}</div>
+ <div className="st-row">{tabs.map((s,i)=>i===4&&!busy?<Link key={s} to={studioUrl(kind,4,testing)} aria-current={tab===4?"page":undefined}>{s}</Link>:<button disabled={busy} key={s} aria-pressed={tab===i} onClick={()=>go(i)}>{s}</button>)}
+ {!testing?<button className="st-primary" disabled={busy||!!needsLoad} onClick={backtest}>{(tab===1||tab===2)&&selected?"回測選點":"固定回測"}</button>:
+ <button disabled={busy} onClick={()=>go(works[kind]?.batch?1:0,kind,false)}>返回{kinds[kind]}研究</button>}
  {busy&&<button onClick={()=>stop.current?.abort()}>處理中　停止等待</button>}</div>
  <div role="status" className="st-warning">{msg||String(sources.error??groups.error??products.error??"")}</div>
- <fieldset disabled={busy} className="st-panel">
+ {needsLoad?<div role="status">{issue||"正在載入研究紀錄…"}{issue&&<button onClick={()=>navigate(location.search,{replace:true})}>重試</button>}</div>:<fieldset disabled={busy} className="st-panel">
+ {tab<3&&<div className="st-row">
+ {testing&&<strong>{kinds[kind]}固定回測</strong>}
+ {tab===0?work.origin&&<span>來自 {work.origin}</span>:batch&&<strong>{sourceName} · {request?.instruments.map(name).join("、")}</strong>}
+ </div>}
  {tab===0&&<>
- <div className="st-row">{pick("用途",j.mode,{research:"研究",optimize:"尋優",backtest:"固定回測"},s=>edit({...j,mode:s as Job["mode"],max_drawdown:undefined}))}
+ <div className="st-row">{pick("用途",j.mode,{research:"研究",optimize:"尋優",backtest:"固定回測"},s=>{
+  if(s==="backtest")return backtest()
+  const base=testing?works[kind]?.draft??{...create(kind),instruments:j.instruments}:j
+  transfer(kind,{...base,mode:s as Job["mode"],max_drawdown:undefined})
+ })}
  {kind==="dynamic"&&pick("帶入來源","",{"":"選取草稿",...Object.fromEntries(Object.entries(kinds).slice(0,5))},s=>{if(s)transfer(kind,works[s as Kind]?.draft??{...create(s as Kind),instruments:j.instruments})})}
- <button onClick={()=>transfer(kind)}>重設此草稿</button></div>
+ <button onClick={()=>{const fresh=create(kind);transfer(kind,testing?{...fixedJob(fresh,fresh.plan),instruments:j.instruments}:undefined)}}>重設此草稿</button></div>
  <ResearchGroupBar sources={Array.from(markets.values())} activeGroupId={group} onSelectGroup={selectGroup}/>
  <div className="st-row">
  {activeGroup&&<button onClick={()=>edit({...j,instruments:activeGroup.items?.map(v=>v.instrument_id)??[]})}>套用 {activeGroup.name}</button>}
@@ -112,7 +177,7 @@ export function Studio(){
  <div className="st-row"><strong>{batch.done} / {batch.total_exact??batch.total} 組合</strong>{!batch.total_exact&&<progress value={batch.done} max={batch.total}/>}
  {batch.historical&&<strong className="st-warning">歷史計分 · 可能含暖機或分界平倉，固定回測將依現行規則另算</strong>}
  {!batch.historical&&batch.done<batch.total&&<button onClick={()=>run({...request,market_hash:batch.market_hash})}>前景補一批</button>}
- <button onClick={()=>transfer(kind,request)}>還原本次設定</button>
+ <button onClick={()=>transfer(kind,request,sourceName)}>還原本次設定</button>
  <button onClick={()=>transfer(kind,{...request,mode:request.mode==="optimize"?"research":"optimize",max_drawdown:undefined})}>{request.mode==="optimize"?"帶入研究":"帶入尋優"}</button>
  {kind!=="dynamic"&&<button onClick={()=>transfer("dynamic",request)}>帶入動態</button>}</div>
  <Export job={request} batch={batch} selected={selected} detail={detail}/>
@@ -123,9 +188,9 @@ export function Studio(){
  {request.instruments.map(s=><p key={s}>{name(s)}　有效 {valid.filter(p=>p.instrument===s).length}　異常 {batch.points.filter(p=>p.instrument===s&&p.error).length}</p>)}
  {Array.from(new Set(batch.points.map(p=>p.error).filter(Boolean))).map(e=><p key={e}>{e}</p>)}
  <details><summary>工作識別與輸入</summary><pre>{batch.id}{"\n"}{JSON.stringify(request,null,2)}</pre></details></>:<>
- <Matrix key={batch.id} job={request} batch={batch} selected={selected} choose={inspect} name={name}/>
+ <Matrix key={batch.id} job={request} batch={batch} selected={selected} choose={inspect} href={pointUrl} name={name}/>
  {selected&&detail&&r&&<>
- <h3>{name(instrument)}　#{selected.index+1} · 日線 {batch.market_hash.slice(0,10)}</h3>
+ <div className="st-row"><h3>{name(instrument)}　#{selected.index+1} · 日線 {batch.market_hash.slice(0,10)}</h3><button className="st-primary" onClick={backtest}>回測選點</button></div>
  <Terrain key={batch.id} job={request} batch={batch} point={selected} choose={inspect}/>
  <Performance point={selected} result={r} fold={evaluation?.analysis?.holdout} split={!!request.holdout}/>
  <Track key={batch.id+instrument+selected.index} r={r} initial={detail.plan.initial||100}/>
@@ -136,7 +201,7 @@ export function Studio(){
  {evaluation?.analysis&&<States analysis={evaluation.analysis}/>}
  {!!selected.windows?.length&&<div className="st-scroll"><table><thead><tr><th>{request.independent?"獨立啟動":"連續切片"} · 窗末</th><th>超額年化（百分點）</th><th>最大回撤</th></tr></thead>
  <tbody>{selected.windows.map(v=><tr key={v.time}><td>{date(v.time)}</td><td>{pct(v.excess,"")}</td><td>{pct(v.drawdown)}</td></tr>)}</tbody></table></div>}
- <div className="st-row"><button onClick={()=>transfer(kind,fixedJob(request,detail.plan,batch.market_hash))}>固定選點回測</button>
+ <div className="st-row">
  <input placeholder="成品名稱" value={title} onChange={e=>setTitle(e.target.value)}/>
  <button disabled={batch.historical||!title.trim()} onClick={()=>perform(async signal=>{await post("products",{request,index:selected.index,name:title.trim(),digest:batch.id},signal);await products.refetch();setTitle("");go(3)})}>另存成品</button></div>
  <details><summary>有效設定</summary><pre>{JSON.stringify(detail.plan,null,2)}</pre></details></>}
@@ -146,7 +211,7 @@ export function Studio(){
  {tasks.error&&<p className="st-warning">{String(tasks.error)}</p>}
  {!tasks.isPending&&!tasks.data?.length&&<p>尚無背景工作</p>}
  {tasks.data?.map(t=><fieldset key={t.id}><div className="st-row">
- <strong>#{t.id} · {kinds[t.request.kind]}研究</strong>{t.status==="paused"&&!t.policy?"舊版暫停（原因未記錄）":statuses[t.status]}　{t.done} / {t.total_exact||t.total}　剩餘 {(BigInt(t.total_exact||t.total)-BigInt(t.done)).toLocaleString()} 組
+ <strong>#{t.id} · {kinds[t.request.kind]}{t.request.mode==="backtest"?"回測":"研究"}</strong>{t.status==="paused"&&!t.policy?"舊版暫停（原因未記錄）":statuses[t.status]}　{t.done} / {t.total_exact||t.total}　剩餘 {(BigInt(t.total_exact||t.total)-BigInt(t.done)).toLocaleString()} 組
  {t.target>0&&<>　目標 {t.target}　<progress value={t.done} max={Math.max(t.done,t.target)}/></>}
  {t.restarts>0&&<>　重啟接續 {t.restarts} 次</>}
  {t.failures>0&&<strong className="st-warning">計算失敗 {t.failures} 筆</strong>}
@@ -156,15 +221,8 @@ export function Studio(){
  {t.target>t.done&&<button onClick={()=>control(t,"resume")}>繼續至 {t.target}</button>}
  <button onClick={()=>control(t,"resume?policy=continuous")}>跑完剩餘範圍</button>
  <button onClick={()=>control(t,"resume?policy=batch")}>補一批</button></>}
- <button onClick={()=>transfer(t.request.kind,{...t.request,axes:t.request.axes??[]})}>還原設定</button>
- <button disabled={!t.done} onClick={()=>perform(async signal=>{
- const result=await loadResults(t.digest,t.done,t.request.instruments.length,
- cursor=>apiFetch<JobPage>(api+"jobs/"+t.id+"/results?cursor="+cursor+"&until="+t.done,{signal}),
- cursor=>notify("載入成果 "+cursor+" / "+t.done))
- notify("")
- save(prev=>({...prev,[t.request.kind]:{draft:prev[t.request.kind]?.draft??{...t.request,axes:t.request.axes??[]},batch:result,request:{...t.request,axes:t.request.axes??[]}}}))
- chooseKind(t.request.kind);go(1)
- })}>載入成果</button>
+ <button onClick={()=>transfer(t.request.kind,{...t.request,axes:t.request.axes??[]},"研究紀錄 #"+t.id)}>還原設定</button>
+ {t.done>0?<Link to={studioUrl(t.request.kind,1,t.request.mode==="backtest",{id:t.id,until:t.done})}>載入成果</Link>:<button disabled>載入成果</button>}
  </div>{t.error&&<p className="st-warning">{t.error}</p>}</fieldset>)}</>}
  {tab===3&&<>
  <details><summary>舊成品 · 載入當前設定</summary>
@@ -180,10 +238,10 @@ export function Studio(){
  <button onClick={()=>perform(async signal=>{
  const origin=await post<Detail>("point",{...item.request,index:item.index,digest:item.digest},signal)
  if(JSON.stringify(origin.plan)!==JSON.stringify(item.plan))throw Error("成品快照與原始選點不符")
- transfer(item.request.kind,fixedJob(item.request,item.plan,origin.market_hash))
+ transfer(item.request.kind,fixedJob(item.request,item.plan,origin.market_hash),item.name)
  if(origin.historical)notify("原件採歷史計分，本次依現行規則另算，保留原分期。")
- })}>帶入固定成品</button>
- <button onClick={()=>transfer(item.request.kind,fixedJob(item.request,item.plan))}>用目前行情另算</button>
+ })}>設定回測</button>
+ <button onClick={()=>transfer(item.request.kind,fixedJob(item.request,item.plan),item.name)}>用目前行情另算</button>
  <button onClick={()=>{if(confirm("從清單移出「"+item.name+"」？"))perform(async signal=>{await apiFetch(api+"products/"+item.id,{method:"DELETE",signal});await products.refetch()})}}>移出</button></div>)}</>}
- </fieldset></div>
+ </fieldset>}</div>
 }

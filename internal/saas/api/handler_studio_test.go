@@ -42,6 +42,10 @@ func studioFixture(t *testing.T, owner *uint) (*gorm.DB, studioCall) {
 			t.Fatal(e)
 		}
 	}
+	return db, studioClient(t, db, owner)
+}
+
+func studioClient(t *testing.T, db *gorm.DB, owner *uint) studioCall {
 	r := gin.New()
 
 	r.Use(func(c *gin.Context) { c.Set("user_id", *owner); c.Next() })
@@ -65,7 +69,7 @@ func studioFixture(t *testing.T, owner *uint) (*gorm.DB, studioCall) {
 			}
 		}
 	}
-	return db, call
+	return call
 }
 
 func TestStudioFlow(t *testing.T) {
@@ -282,12 +286,12 @@ func TestStudioLifecycle(t *testing.T) {
 	if err := db.Model(&store.ResearchJob{}).Where("id=?", id).Updates(map[string]any{"status": "running", "target": 29}).Error; err != nil {
 		t.Fatal(err)
 	}
-	recovered := &studioQueue{studioHandler: studioHandler{db, marketdata.NewService(db, nil)}}
 	bad := store.ResearchJob{Owner: owner, Digest: "invalid", Input: []byte("{}"), Status: "queued", Policy: "continuous", Total: 1, Target: 1}
 	if e = db.Create(&bad).Error; e != nil {
 		t.Fatal(e)
 	}
-	recovered.recoverJobs()
+	// Read status through the restarted service and its new queue.
+	call = studioClient(t, db, &owner)
 	wait("budget", 29)
 	if e = db.First(&bad, bad.ID).Error; e != nil || bad.Status != "failed" {
 		t.Fatal("queue failed to isolate job", e, bad.Status)

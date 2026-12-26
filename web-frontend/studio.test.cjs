@@ -6,7 +6,7 @@ const {renderToStaticMarkup}=require("react-dom/server")
 const {buildSync}=require("esbuild")
 const {createElement:h}=React
 const M={}
-const source=buildSync({stdin:{contents:["jobResults","types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
+const source=buildSync({stdin:{contents:["navigation","jobResults","types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
 const bundled={};new Function("module","require",source)(bundled,require);Object.assign(M,bundled.exports)
 const render=(view,props)=>renderToStaticMarkup(h(view,props))
 for(const kind of Object.keys(M.kinds)){
@@ -97,4 +97,25 @@ test("跨頁保留同分前緣，拒絕游標缺口",async()=>{
  const r=await M.loadResults("d",3,1,read,()=>{})
  assert.deepEqual(r.points.map(x=>x.pareto),[false,true,true])
  await assert.rejects(M.loadResults("d",3,1,async()=>read(1),()=>{}),/不連續/)
+})
+test("保存成果的原生連結固定工作、範圍及選點",()=>{
+ const {StaticRouter}=require("react-router-dom/server")
+ const source={id:58,until:33},point={index:0,instrument:"A+B / 台"}
+ const href=p=>M.studioUrl("factor",1,false,source,p)
+ const job={...M.create("factor"),instruments:[point.instrument]}
+ const html=renderToStaticMarkup(h(StaticRouter,{location:"/studio"},h(M.Matrix,{job,batch:{points:[{...point,excess:0,drawdown:0}]},name:x=>x,href})))
+ assert.ok(html.includes('href="'+href(point).replaceAll("&","&amp;")+'"'))
+ assert.deepEqual(M.readStudioUrl(new URL(href(point),"http://localhost").search),{kind:"factor",tab:1,testing:false,source,point})
+ assert.equal(M.readStudioUrl("?tab=1&job=-3&until=5").source,undefined)
+})
+test("每個研究層級都有獨立的回測位置",()=>{
+ const keys=new Set()
+ for(const kind of Object.keys(M.kinds)){
+  for(const testing of [true,false]){
+   const page=M.readStudioUrl(new URL(M.studioUrl(kind,4,testing),"http://localhost").search)
+   assert.equal(page.tab,4)
+   keys.add(M.slot(page.kind,page.testing))
+  }
+ }
+ assert.equal(keys.size,Object.keys(M.kinds).length*2)
 })

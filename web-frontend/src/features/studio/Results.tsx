@@ -1,9 +1,10 @@
 import {useState} from "react"
+import {Link} from "react-router-dom"
 import {Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from "recharts"
 import {date,label,labels,pct,type Batch,type Forward,type Job,type Result,type Sample} from "./types"
 import {pick,num} from "./Editor"
 
-export function Matrix({batch,job,selected,choose,name}:{batch:Batch,job:Job,selected?:Sample,choose:(s:Sample)=>void,name:(s:string)=>string}){
+export function Matrix({batch,job,selected,choose,name,href}:{batch:Batch,job:Job,selected?:Sample,choose:(s:Sample)=>void,name:(s:string)=>string,href?:(s:Sample)=>string}){
  const [ref,setRef]=useState<number>(),[front,filter]=useState(false),[page,go]=useState(0),[order,sort]=useState("index"),[weight,setWeight]=useState(1)
  const data=new Map<number,Map<string,Sample>>()
  for(const p of batch.points??[]){
@@ -41,10 +42,17 @@ export function Matrix({batch,job,selected,choose,name}:{batch:Batch,job:Job,sel
   if(!p||p.error||ref!==undefined&&(!b||b.error))return <td key={s} className="st-warning">{p?.error||(!p?"未算":"缺對照")}</td>
   if(b&&(b.start_time_ms!==p.start_time_ms||b.end_time_ms!==p.end_time_ms))return <td key={s}>期間不同</td>
   const excess=p.excess-(b?.excess??0),risk=p.drawdown-(b?.drawdown??0)
-  return <td key={s}><button className="st-point" onClick={()=>choose(p)} aria-pressed={selected?.index===i&&selected.instrument===s}>
+  const active=selected?.index===i&&selected.instrument===s
+  const content=<>
   {p.pareto&&"◆ "}{pct(excess,"")} / {pct(risk,"")}
   {[excess,-risk].map((n,j)=><span key={j}><i style={{width:Math.min(50,Math.abs(n)*100)+"%",background:j?"#ff9786":"#56e3d9",left:n<0?"auto":"50%",right:n<0?"50%":"auto"}}/></span>)}
-  </button></td>
+  </>
+  return <td key={s}>{href?<Link className="st-point" to={href(p)} aria-current={active?"true":undefined}
+   onClick={event=>{
+    if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+     event.preventDefault();choose(p)
+    }
+   }}>{content}</Link>:<button className="st-point" onClick={()=>choose(p)} aria-pressed={active}>{content}</button>}</td>
  })}</tr>})}</tbody></table></div>
  {!rows.length&&<p>沒有符合目前條件的點</p>}
  <div className="st-row"><button disabled={!offset} onClick={()=>go(offset/40-1)}>上頁</button>{offset+1}–{Math.min(offset+40,rows.length)} / {rows.length}<button disabled={offset+40>=rows.length} onClick={()=>go(offset/40+1)}>下頁</button></div>
