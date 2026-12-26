@@ -13,23 +13,26 @@ import {Editor,num,pick} from "./Editor"
 import {Ledgers} from "./Sleeves"
 import {Matrix,Terrain,Track,Performance,fixedJob,matchesScore} from "./Results"
 import {Galaxy} from "./Galaxy"
+import {loadResults,type JobPage} from "./jobResults"
 import "./studio.css"
 
-type Work={draft:Job,request?:Job,batch?:Batch,selected?:Sample,detail?:Detail}
+type Work={limit?:string,draft:Job,request?:Job,batch?:Batch,selected?:Sample,detail?:Detail}
 const api="/lab/research/"
 const post=<T,>(path:string,payload:unknown,signal?:AbortSignal)=>apiFetch<T>(api+path,{method:"POST",body:JSON.stringify(payload),signal})
 const tabs=["操作","成果","覆蓋度","成品庫","背景工作"]
-const statuses={running:"執行中",paused:"已暫停",completed:"完成",failed:"失敗"}
-type Task={id:number,digest:string,request:Job,status:keyof typeof statuses,done:number,total:number,error?:string}
+const statuses={queued:"排隊中",running:"執行中",paused:"已暫停",completed:"範圍完成",failed:"失敗",batch_done:"單批結束",budget:"已達預算",interrupted:"中斷",sample_limit:"已達取樣上限"}
+const active=(t:Task)=>t.status==="running"||t.status==="queued"
+type Task={target:number,policy:string,restarts:number,failures:number,updated_at:string,total_exact?:string,id:number,digest:string,request:Job,status:keyof typeof statuses,done:number,total:number,error?:string}
 export function Studio(){
  const [kind,chooseKind]=useState<Kind>("factor"),[works,save]=useState<Partial<Record<Kind,Work>>>({})
  const work=works[kind]??{draft:create(kind)}
  const {draft:j,request,batch,selected,detail}=work
  const [tab,go]=useState(0),[busy,wait]=useState(false),[msg,notify]=useState(""),[group,selectGroup]=useState(0),[title,setTitle]=useState("")
+ const limit=work.limit??""
  const stop=useRef<AbortController>()
  const sources=useQuery({queryKey:["market-chart-sources"],queryFn:marketDataApi.chartSources})
  const groups=useQuery({queryKey:["research-groups"],queryFn:resonanceApi.listResearchGroups})
- const tasks=useQuery({queryKey:["studio-tasks"],enabled:tab===4,queryFn:()=>apiFetch<Task[]>(api+"jobs"),refetchInterval:q=>q.state.data?.some(t=>t.status==="running")?2500:false})
+ const tasks=useQuery({queryKey:["studio-tasks"],enabled:tab===4,queryFn:()=>apiFetch<Task[]>(api+"jobs"),refetchInterval:q=>q.state.data?.some(active)?2500:false})
  const legacy=useQuery({queryKey:["research-legacy"],enabled:tab===3,queryFn:()=>apiFetch<{id:number,name:string,instrument:string,asset:string,plan?:Job["plan"],error?:string}[]>(api+"legacy")})
  const products=useQuery({queryKey:["research-products"],queryFn:()=>apiFetch<Product[]>(api+"products")})
  const markets=new Map(sources.data?.items?.filter(s=>s.interval==="1d"&&s.can_backtest&&!s.version_id).map(s=>[s.instrument.id,s]))
@@ -45,20 +48,25 @@ export function Studio(){
   if(busy)return
   const ac=new AbortController()
   stop.current=ac;wait(true);notify("")
-  try{await fn(ac.signal)}catch(e){notify(ac.signal.aborted?"已停止等待。重新執行以核對已完成的批次。":String(e))}
+  try{await fn(ac.signal)}catch(e){notify(ac.signal.aborted?"已停止等待，背景工作請至清單確認。":e instanceof TypeError&&e.message==="Failed to fetch"?"資料傳輸中斷，請確認服務狀態後重新載入。":String(e))}
   finally{wait(false);stop.current=undefined}
  }
  const run=(q:Job)=>perform(async signal=>{
   const req=q.mode==="backtest"?{...q,axes:[]}:q
-  const result=await post<Batch>("run",req,signal)
+  const result=await post<Batch>("run",{...req,compact:true},signal)
   result.points??=[]
   set({batch:result,selected:undefined,detail:undefined,request:req});go(1)
  })
  function queue(q:Job){
   return perform(async signal=>{
-   await post<Task>("jobs",q.mode==="backtest"?{...q,axes:[]}:q,signal)
+   const target=q.mode==="backtest"?"":limit
+   if(target&&(!Number.isSafeInteger(+target)||+target<1))throw Error("累計預算請填正整數")
+   await post<Task>("jobs?policy=continuous"+(target?"&target="+Number(target):""),q.mode==="backtest"?{...q,axes:[]}:q,signal)
    await tasks.refetch();go(4)
   })
+ }
+ function control(t:Task,path:string){
+  return perform(async signal=>{await post("jobs/"+t.id+"/"+path,{},signal);await tasks.refetch()})
  }
  const inspect=(p:Sample)=>perform(async signal=>{
   const result=await post<Detail>("point",{...request,index:p.index,digest:batch?.id},signal)
@@ -98,16 +106,17 @@ export function Studio(){
  <Editor job={j} set={edit}/>
  <div className="st-row st-run">{j.mode!=="backtest"&&num("每批組合",j.budget,budget=>edit({...j,budget}),1,"1")}
  <small>{j.instruments.length} 個標的 · {j.mode==="backtest"?0:j.axes.length} 個變因</small>
- <button disabled={!j.instruments.length} onClick={()=>queue(j)}>背景執行</button><button className="st-primary" disabled={!j.instruments.length} onClick={()=>run(j)}>執行{j.mode==="research"?"研究":j.mode==="backtest"?"回測":"尋優"}</button></div><Export job={j}/></>}
+ {j.mode!=="backtest"&&<label>背景累計上限 <input type="number" min="1" step="1" placeholder="全部" value={limit} onChange={e=>set({limit:e.target.value})}/></label>}
+ <button disabled={!j.instruments.length} onClick={()=>queue(j)}>背景持續執行</button><button className="st-primary" disabled={!j.instruments.length} onClick={()=>run(j)}>{j.mode==="backtest"?"執行回測":"前景單批（最多 1024 組）"}</button></div><Export job={j}/></>}
  {(tab===1||tab===2)&&(!batch||!request?<button onClick={()=>go(0)}>尚無成果　建立研究</button>:<>
  <div className="st-row"><strong>{batch.done} / {batch.total_exact??batch.total} 組合</strong>{!batch.total_exact&&<progress value={batch.done} max={batch.total}/>}
  {batch.historical&&<strong className="st-warning">歷史計分 · 可能含暖機或分界平倉，固定回測將依現行規則另算</strong>}
- {!batch.historical&&batch.done<batch.total&&<button onClick={()=>run({...request,market_hash:batch.market_hash})}>繼續補算</button>}
+ {!batch.historical&&batch.done<batch.total&&<button onClick={()=>run({...request,market_hash:batch.market_hash})}>前景補一批</button>}
  <button onClick={()=>transfer(kind,request)}>還原本次設定</button>
  <button onClick={()=>transfer(kind,{...request,mode:request.mode==="optimize"?"research":"optimize",max_drawdown:undefined})}>{request.mode==="optimize"?"帶入研究":"帶入尋優"}</button>
  {kind!=="dynamic"&&<button onClick={()=>transfer("dynamic",request)}>帶入動態</button>}</div>
  <Export job={request} batch={batch} selected={selected} detail={detail}/>
- {tab===2?<><p>有效點 {valid.length}　錯誤 {batch.points.length-valid.length}　待算組合 {batch.total_exact?(BigInt(batch.total_exact)-BigInt(batch.done)).toLocaleString():(batch.total-batch.done).toLocaleString()}</p>
+ {tab===2?<><p>有效點 {valid.length}（含零交易 {valid.filter(p=>!p.trades).length}）　邏輯無效 {batch.points.filter(p=>p.outcome==="invalid").length}　超出限制 {batch.points.filter(p=>p.outcome==="constraint").length}　計算失敗 {batch.points.filter(p=>p.outcome==="failed").length}　舊版未分類 {batch.points.filter(p=>p.outcome==="legacy_error").length}　待算組合 {batch.total_exact?(BigInt(batch.total_exact)-BigInt(batch.done)).toLocaleString():(batch.total-batch.done).toLocaleString()}</p>
  {batch.total_exact&&<p>可取樣上限 {batch.total.toLocaleString()}，未覆蓋區保留。</p>}
  <div className="st-scroll"><table><thead><tr><th>操縱變因</th><th>候選數</th><th>範圍</th><th>連動</th></tr></thead>
  <tbody>{batch.axes?.map(a=><tr key={a.path}><td>{label(a.path)}</td><td>{a.values.length}</td><td>{a.values.length>10?<details><summary>{a.values[0]} ～ {a.values.at(-1)}</summary>{a.values.join("、")}</details>:a.values.map(v=>typeof v==="number"?v:label(v)).join("、")}</td><td>{a.links?.map(label).join("、")}</td></tr>)}</tbody></table></div>
@@ -133,19 +142,26 @@ export function Studio(){
  <details><summary>有效設定</summary><pre>{JSON.stringify(detail.plan,null,2)}</pre></details></>}
  </>}</>)}
  {tab===4&&<>
- <div className="st-row"><small>每次最多執行一批，達預算後若尚有未算組合會自動暫停。</small><button onClick={()=>tasks.refetch()}>更新</button></div>
+ <div className="st-row"><button onClick={()=>tasks.refetch()}>更新</button></div>
  {tasks.error&&<p className="st-warning">{String(tasks.error)}</p>}
  {!tasks.isPending&&!tasks.data?.length&&<p>尚無背景工作</p>}
  {tasks.data?.map(t=><fieldset key={t.id}><div className="st-row">
- <strong>#{t.id} · {kinds[t.request.kind]}研究</strong>{statuses[t.status]}　{t.done} / {t.total}　每批 {t.request.budget} · {t.request.holdout?<>訓練期排名，保留 {t.request.holdout} 根</>:"全期"}
+ <strong>#{t.id} · {kinds[t.request.kind]}研究</strong>{t.status==="paused"&&!t.policy?"舊版暫停（原因未記錄）":statuses[t.status]}　{t.done} / {t.total_exact||t.total}　剩餘 {(BigInt(t.total_exact||t.total)-BigInt(t.done)).toLocaleString()} 組
+ {t.target>0&&<>　目標 {t.target}　<progress value={t.done} max={Math.max(t.done,t.target)}/></>}
+ {t.restarts>0&&<>　重啟接續 {t.restarts} 次</>}
+ {t.failures>0&&<strong className="st-warning">計算失敗 {t.failures} 筆</strong>}
+ {new Date(t.updated_at).toLocaleString()}　每批 {t.request.budget||128} · {t.request.holdout?<>訓練期排名，保留 {t.request.holdout} 根</>:"全期"}
  {t.request.instruments.map(name).join("、")}
- {t.status!=="completed"&&<button onClick={()=>perform(async signal=>{
- await post("jobs/"+t.id+(t.status==="running"?"/pause":"/resume"),{},signal);await tasks.refetch()
- })}>{t.status==="running"?"暫停":"繼續補算"}</button>}
+ {active(t)?<button onClick={()=>control(t,"pause")}>暫停</button>:t.done<t.total&&<>
+ {t.target>t.done&&<button onClick={()=>control(t,"resume")}>繼續至 {t.target}</button>}
+ <button onClick={()=>control(t,"resume?policy=continuous")}>跑完剩餘範圍</button>
+ <button onClick={()=>control(t,"resume?policy=batch")}>補一批</button></>}
  <button onClick={()=>transfer(t.request.kind,{...t.request,axes:t.request.axes??[]})}>還原設定</button>
  <button disabled={!t.done} onClick={()=>perform(async signal=>{
- const result=await post<Batch>("run",{...t.request,read_only:true,digest:t.digest},signal)
- result.points??=[]
+ const result=await loadResults(t.digest,t.done,t.request.instruments.length,
+ cursor=>apiFetch<JobPage>(api+"jobs/"+t.id+"/results?cursor="+cursor+"&until="+t.done,{signal}),
+ cursor=>notify("載入成果 "+cursor+" / "+t.done))
+ notify("")
  save(prev=>({...prev,[t.request.kind]:{draft:prev[t.request.kind]?.draft??{...t.request,axes:t.request.axes??[]},batch:result,request:{...t.request,axes:t.request.axes??[]}}}))
  chooseKind(t.request.kind);go(1)
  })}>載入成果</button>

@@ -6,7 +6,7 @@ const {renderToStaticMarkup}=require("react-dom/server")
 const {buildSync}=require("esbuild")
 const {createElement:h}=React
 const M={}
-const source=buildSync({stdin:{contents:["types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
+const source=buildSync({stdin:{contents:["jobResults","types","Editor","Galaxy","Results","Analysis","Assemble","Contributions","Export"].map(n=>'export * from "./src/features/studio/'+n+'"').join("\n"),resolveDir:__dirname},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text
 const bundled={};new Function("module","require",source)(bundled,require);Object.assign(M,bundled.exports)
 const render=(view,props)=>renderToStaticMarkup(h(view,props))
 for(const kind of Object.keys(M.kinds)){
@@ -89,4 +89,12 @@ test("多行為使用獨立倍數並保留共同限制",()=>{
  assert.match(view,/行為 2/)
  assert.equal((view.match(/每日倍數/g)||[]).length,2)
  assert.ok(!M.axesFor(job.plan).find(a=>a.path==="behavior.leverage"))
+})
+
+test("跨頁保留同分前緣，拒絕游標缺口",async()=>{
+ const rows=[1,2,2].map(excess=>({instrument:"A",drawdown:.2,excess}))
+ const read=async i=>({points:[rows[i]],id:"d",market_hash:"m",next:i+1,done:3,total:5})
+ const r=await M.loadResults("d",3,1,read,()=>{})
+ assert.deepEqual(r.points.map(x=>x.pareto),[false,true,true])
+ await assert.rejects(M.loadResults("d",3,1,async()=>read(1),()=>{}),/不連續/)
 })

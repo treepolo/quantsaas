@@ -101,12 +101,12 @@ func TestStudioFlow(t *testing.T) {
 			if len(jobs) != 1 {
 				t.Fatal(jobs)
 			}
-			if jobs[0].Status != "running" {
+			if jobs[0].Status != "running" && jobs[0].Status != "queued" {
 				break
 			}
 			time.Sleep(time.Millisecond * 10)
 		}
-		if jobs[0].Status != "paused" || jobs[0].Done != 16+i*8 {
+		if jobs[0].Status != "batch_done" || jobs[0].Done != 16+i*8 {
 			t.Fatal(jobs)
 		}
 		var result research.Report
@@ -227,4 +227,80 @@ func TestStudioLedgerRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(detail, replay) {
 		t.Fatal("reloaded ledger, orders, analysis or account path differs")
 	}
+}
+
+func TestStudioLifecycle(t *testing.T) {
+	owner := uint(1)
+	db, call := studioFixture(t, &owner)
+	var e error
+	var q research.Request
+	if e = json.Unmarshal([]byte(`{"kind":"factor","mode":"research","instruments":["BTCUSDT"],"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":20}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":20}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","links":["models.0.engines.0.factors.0.exit.right.period"],"values":[]},{"path":"behavior.leverage","values":[]},{"path":"behavior.allocation","values":[]}],"budget":8}`), &q); e != nil {
+		t.Fatal(e)
+	}
+
+	q.Budget = 3
+	var job struct {
+		ID                     uint
+		Status                 string
+		Done, Target, Restarts int
+		Digest                 string
+	}
+	call("POST", "jobs?policy=continuous&target=23", q, 200, &job)
+	id := job.ID
+	path := fmt.Sprintf("jobs/%d", id)
+	call("POST", "jobs?policy=continuous&target=23", q, 200, &job)
+	if job.ID != id {
+		t.Fatal("duplicate")
+	}
+	wait := func(status string, done int) {
+		t.Helper()
+		for n := 0; n < 500; n++ {
+			call("GET", path, nil, 200, &job)
+			if job.Status != "queued" && job.Status != "running" {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if job.Status != status || job.Done != done {
+			t.Fatalf("job %+v", job)
+		}
+	}
+	wait("budget", 23)
+	var page struct {
+		Next   int
+		Points []research.Point
+	}
+	call("GET", path+"/results?until=23", nil, 200, &page)
+	if page.Next != 23 || len(page.Points) != 23 || page.Points[0].Analysis != nil {
+		t.Fatal("page", page.Next)
+	}
+	call("GET", path+"/results?cursor=1", nil, 400, nil)
+	owner = 2
+	call("GET", path+"/results", nil, 404, nil)
+	owner = 1
+	// Recreate the durable state left after losing a server between commits.
+	if err := db.Model(&store.ResearchJob{}).Where("id=?", id).Updates(map[string]any{"status": "running", "target": 29}).Error; err != nil {
+		t.Fatal(err)
+	}
+	recovered := &studioQueue{studioHandler: studioHandler{db, marketdata.NewService(db, nil)}}
+	bad := store.ResearchJob{Owner: owner, Digest: "invalid", Input: []byte("{}"), Status: "queued", Policy: "continuous", Total: 1, Target: 1}
+	if e = db.Create(&bad).Error; e != nil {
+		t.Fatal(e)
+	}
+	recovered.recoverJobs()
+	wait("budget", 29)
+	if e = db.First(&bad, bad.ID).Error; e != nil || bad.Status != "failed" {
+		t.Fatal("queue failed to isolate job", e, bad.Status)
+	}
+	if job.Restarts != 1 {
+		t.Fatal("restart")
+	}
+	call("POST", path+"/resume?policy=continuous", nil, 200, &job)
+	call("POST", path+"/pause", nil, 200, &job)
+	if job.Status != "paused" {
+		t.Fatal(job)
+	}
+	stopped := job.Done
+	call("POST", path+"/resume?policy=continuous&target="+fmt.Sprint(stopped+3), nil, 200, &job)
+	wait("budget", stopped+3)
 }

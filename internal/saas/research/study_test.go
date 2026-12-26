@@ -125,3 +125,58 @@ func TestInvalidAxis(t *testing.T) {
 		}
 	}
 }
+
+func TestAtomicBackground(t *testing.T) {
+	q, b, db := sample(t)
+	s, e := NewStudy(q, b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ctx := context.Background()
+	_, e = s.Background(ctx, db, 1, Execution{Target: 6, Progress: func(tx *gorm.DB, d, f int) error {
+		if d > 2 {
+			return context.Canceled
+		}
+		return nil
+	}})
+	if e == nil {
+		t.Fatal("missing commit failure")
+	}
+	if d, e := CachedCount(db, 1, s.ID, 1); e != nil || d != 2 {
+		t.Fatal(d, e)
+	}
+	if e := db.Model(&store.ResearchBatch{}).Where("owner=?", 1).Update("summary", nil).Error; e != nil {
+		t.Fatal(e)
+	}
+	r, e := s.Background(ctx, db, 1, Execution{Target: 6, Progress: func(*gorm.DB, int, int) error { return nil }})
+	if e != nil || r.Done != 6 || len(r.Points) != 0 {
+		t.Fatal(r, e)
+	}
+	points, next, e := Page(db, 1, s.ID, q.Instruments, 0, 6)
+	if e != nil || next != 6 || len(points) != 6 {
+		t.Fatal(next, e)
+	}
+	s.Budget = 6
+	direct, e := s.Run(ctx, db, 2)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i, p := range points {
+		if p.Index != direct.Points[i].Index || p.Excess != direct.Points[i].Excess {
+			t.Fatal(i)
+		}
+	}
+	zero := Point{}
+	classify(&zero)
+	if zero.Outcome != "zero" || zero.Error != "" {
+		t.Fatal(zero)
+	}
+	if p := s.safeEvaluate(-1)[0]; p.Outcome != "invalid" {
+		t.Fatal(p)
+	}
+	broken := *s
+	broken.Holdout = 999
+	if p := broken.safeEvaluate(0)[0]; p.Outcome != "failed" {
+		t.Fatal(p)
+	}
+}

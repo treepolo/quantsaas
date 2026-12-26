@@ -161,7 +161,7 @@ func (s *Study) wave(ctx context.Context, indices []int) ([]Point, error) {
 				if ctx.Err() != nil {
 					return
 				}
-				copy(out[j*len(s.Instruments):], s.evaluate(indices[j]))
+				copy(out[j*len(s.Instruments):], s.safeEvaluate(indices[j]))
 			}
 		}(w)
 	}

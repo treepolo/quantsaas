@@ -31,6 +31,7 @@ type Point struct {
 	Trades     int       `json:"trades"`
 	Wealth     float64   `json:"wealth"`
 	Pareto     bool      `json:"pareto"`
+	Outcome    string    `json:"outcome,omitempty"`
 	Error      string    `json:"error,omitempty"`
 	Analysis   *Analysis `json:"analysis,omitempty"`
 	Windows    []Window  `json:"windows"`
@@ -270,6 +271,12 @@ func (s *Study) evaluate(index int) []Point {
 		b := s.Bars[key][:len(s.Bars[key])-s.Holdout]
 		err := planErr
 		if err == nil {
+			err = core.Validate(s.training(plan))
+		}
+		if err != nil {
+			x.Outcome = "invalid"
+		}
+		if err == nil {
 			var r core.Result
 			r, err = s.simulate(s.training(plan), b)
 			if err == nil {
@@ -279,19 +286,53 @@ func (s *Study) evaluate(index int) []Point {
 					x.Analysis, err = analyzeVersion(plan, b, r, s.Window, 0, s.Historical)
 				}
 				if err == nil && s.MaxDrawdown != nil && x.Drawdown > *s.MaxDrawdown {
+					x.Outcome = "constraint"
 					err = errors.New("超過最大回撤限制")
 				}
 			}
 		}
 		if err != nil {
+			if x.Outcome == "" {
+				x.Outcome = "failed"
+			}
 			x.Error = err.Error()
 			if x.Windows == nil {
 				x.Windows = []Window{}
 			}
 		}
+		classify(&x)
 		out = append(out, x)
 	}
 	return out
+}
+
+func classify(p *Point) {
+	if p.Outcome != "" {
+		return
+	}
+	switch {
+	case p.Error == "超過最大回撤限制":
+		p.Outcome = "constraint"
+	case p.Error != "":
+		p.Outcome = "legacy_error"
+	case p.Trades == 0:
+		p.Outcome = "zero"
+	default:
+		p.Outcome = "valid"
+	}
+}
+
+func (s *Study) safeEvaluate(index int) (rows []Point) {
+	defer func() {
+		if v := recover(); v != nil {
+			rows = nil
+			var values = []any{}
+			for _, key := range s.Instruments {
+				rows = append(rows, Point{Index: index, Instrument: key, Values: values, Outcome: "failed", Error: fmt.Sprintf("候選計算異常 (%T)", v)})
+			}
+		}
+	}()
+	return s.evaluate(index)
 }
 
 // Compare only like-for-like instruments and periods. Tied points are all retained.
@@ -328,6 +369,27 @@ func frontier(points []Point) {
 	}
 }
 func (s *Study) Run(ctx context.Context, db *gorm.DB, owner uint) (Report, error) {
+	return s.compute(ctx, db, owner, nil, false)
+}
+
+type Execution struct {
+	Target   int
+	Progress func(*gorm.DB, int, int) error
+}
+
+func (s *Study) ExactTotal() string {
+	if s.jump != nil {
+		return s.space.String()
+	}
+	return ""
+}
+func (s *Study) Background(ctx context.Context, db *gorm.DB, owner uint, run Execution) (Report, error) {
+	return s.compute(ctx, db, owner, &run, true)
+}
+func (s *Study) Compact(ctx context.Context, db *gorm.DB, owner uint) (Report, error) {
+	return s.compute(ctx, db, owner, nil, true)
+}
+func (s *Study) compute(ctx context.Context, db *gorm.DB, owner uint, run *Execution, compact bool) (Report, error) {
 	if s.Historical && s.Budget >= 0 {
 		return Report{}, errors.New("歷史計分僅供查閱，請還原設定另算")
 	}
@@ -336,12 +398,52 @@ func (s *Study) Run(ctx context.Context, db *gorm.DB, owner uint) (Report, error
 		out.Exact = s.space.String()
 	}
 	db = db.WithContext(ctx)
-	var batches []store.ResearchBatch
-	if e := db.Where("owner = ? AND digest = ?", owner, s.ID).Order("cursor ASC").Find(&batches).Error; e != nil {
-		return out, e
-	}
 	sampler := newSampler(s)
-	for _, batch := range batches {
+	failures := 0
+	wave := make([]Point, 0, waveSize*len(s.Instruments))
+	accept := func(rows []Point) {
+		for i := range rows {
+			classify(&rows[i])
+			if rows[i].Outcome == "failed" {
+				failures++
+			}
+			if compact {
+				rows[i].Analysis = nil
+			}
+			if run != nil {
+				rows[i].Windows = nil
+				rows[i].Values = nil
+			}
+		}
+		if run == nil {
+			out.Points = append(out.Points, rows...)
+		}
+		wave = append(wave, rows...)
+		if len(wave) == cap(wave) {
+			sampler.completed(wave)
+			wave = wave[:0]
+		}
+	}
+	for {
+		var batch store.ResearchBatch
+		query := db.Where("owner=? AND digest=? AND cursor>=?", owner, s.ID, out.Done).Order("cursor").Limit(1)
+		if compact {
+			query = query.Select("id", "cursor", "summary")
+		}
+		tx := query.Find(&batch)
+		if tx.Error != nil {
+			return out, tx.Error
+		}
+		if tx.RowsAffected == 0 {
+			break
+		}
+		if compact {
+			if len(batch.Summary) > 0 {
+				batch.Data = batch.Summary
+			} else if e := db.Select("data").First(&batch, batch.ID).Error; e != nil {
+				return out, e
+			}
+		}
 		if batch.Cursor != out.Done {
 			return out, errors.New("快取進度不連續")
 		}
@@ -363,9 +465,8 @@ func (s *Study) Run(ctx context.Context, db *gorm.DB, owner uint) (Report, error
 					return out, errors.New("快取候選不一致")
 				}
 			}
-			out.Points = append(out.Points, rows[i:i+n]...)
+			accept(rows[i : i+n])
 			out.Done++
-			sampler.completed(out.Points)
 		}
 	}
 	budget := s.Budget
@@ -373,9 +474,19 @@ func (s *Study) Run(ctx context.Context, db *gorm.DB, owner uint) (Report, error
 		budget = 128
 	}
 	end := min(s.Total, out.Done+max(0, min(budget, 1024)))
+	if run != nil {
+		end = min(run.Target, s.Total)
+		if e := run.Progress(db, out.Done, failures); e != nil {
+			return out, e
+		}
+	}
+	batchEnd := out.Done
 	for out.Done < end {
+		if batchEnd == out.Done {
+			batchEnd = out.Done + min(budget, end-out.Done)
+		}
 		start := out.Done
-		stop := min(start+waveSize-start%waveSize, end)
+		stop := min(start+waveSize-start%waveSize, batchEnd)
 		indices := make([]int, 0, stop-start)
 		for out.Done < stop {
 			indices = append(indices, sampler.next(out.Done))
@@ -387,18 +498,42 @@ func (s *Study) Run(ctx context.Context, db *gorm.DB, owner uint) (Report, error
 		}
 		data, e := json.Marshal(rows)
 		if e != nil {
-			return out, e
+			for i, p := range rows {
+				if _, err := json.Marshal(p); err != nil {
+					rows[i] = Point{Index: p.Index, Values: p.Values, Instrument: p.Instrument, Error: "計算結果無法編碼", Outcome: "failed"}
+				}
+			}
+			data, e = json.Marshal(rows)
+			if e != nil {
+				return out, e
+			}
 		}
 		batch := store.ResearchBatch{Owner: owner, Digest: s.ID, Cursor: start, Data: data}
-		tx := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch)
-		if tx.Error != nil {
-			return out, tx.Error
+		summary := slices.Clone(rows)
+		for i := range summary {
+			summary[i].Analysis = nil
 		}
-		if tx.RowsAffected == 0 {
-			return out, errors.New("同一研究進度已更新，請重新載入")
+		batch.Summary, e = json.Marshal(summary)
+		accept(rows)
+		if e != nil {
+			return out, e
 		}
-		out.Points = append(out.Points, rows...)
-		sampler.completed(out.Points)
+		e = db.Transaction(func(db *gorm.DB) error {
+			tx := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch)
+			if tx.Error != nil {
+				return tx.Error
+			}
+			if tx.RowsAffected == 0 {
+				return errors.New("同一研究進度已更新，請重新載入")
+			}
+			if run != nil {
+				return run.Progress(db, out.Done, failures)
+			}
+			return nil
+		})
+		if e != nil {
+			return out, e
+		}
 	}
 	frontier(out.Points)
 	return out, nil

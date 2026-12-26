@@ -9,6 +9,7 @@ type ResearchBatch struct {
 	Digest    string `gorm:"uniqueIndex:idx_research_cursor;size:64"`
 	Cursor    int    `gorm:"uniqueIndex:idx_research_cursor"`
 	Data      []byte
+	Summary   []byte
 	CreatedAt time.Time
 }
 
@@ -23,13 +24,21 @@ type ResearchProduct struct {
 }
 
 type ResearchJob struct {
-	ID        uint
-	Owner     uint   `gorm:"uniqueIndex:idx_research_job"`
-	Digest    string `gorm:"uniqueIndex:idx_research_job;size:64"`
-	Input     []byte
-	Done      int
-	Total     int
-	Status    string
-	Message   string
-	UpdatedAt time.Time
+	ID           uint
+	Owner        uint   `gorm:"uniqueIndex:idx_research_job"`
+	Digest       string `gorm:"uniqueIndex:idx_research_job;size:64"`
+	Input        []byte
+	Done         int
+	Total        int
+	Status       string
+	Message      string
+	MarketHash   string
+	ResolvedAxes []byte
+	Policy       string
+	Target       int
+	Exact        string
+	Restarts     int
+	Failures     int
+	StartedAt    *time.Time
+	UpdatedAt    time.Time
 }

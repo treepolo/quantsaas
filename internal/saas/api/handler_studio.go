@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
@@ -30,14 +31,15 @@ type studioInput struct {
 	research.Request
 	Index    int    `json:"index"`
 	Digest   string `json:"digest"`
+	Compact  bool   `json:"compact"`
 	ReadOnly bool   `json:"read_only"`
 }
 
 func registerResearch(g *gin.RouterGroup, db *gorm.DB, md *marketdata.Service) {
 	h := studioHandler{db, md}
-	h.registerJobs(g)
-	g.POST("/run", h.execute(false))
-	g.POST("/point", h.execute(true))
+	q := h.registerJobs(g)
+	g.POST("/run", q.execute(false))
+	g.POST("/point", q.execute(true))
 	g.POST("/contributions", func(c *gin.Context) {
 		var input struct {
 			studioInput
@@ -73,6 +75,9 @@ func studioBind(c *gin.Context, v any) bool {
 	return true
 }
 func (h studioHandler) load(c *gin.Context, q research.Request, digest string) (*research.Study, error) {
+	return h.open(c.Request.Context(), currentUserID(c), q, digest)
+}
+func (h studioHandler) open(ctx context.Context, owner uint, q research.Request, digest string) (*research.Study, error) {
 	if len(q.Instruments) == 0 || len(q.Instruments) > 32 {
 		return nil, errors.New("請選擇 1 至 32 個標的")
 	}
@@ -82,7 +87,7 @@ func (h studioHandler) load(c *gin.Context, q research.Request, digest string) (
 	}
 	data := map[string][]core.Bar{}
 	for _, inst := range q.Instruments {
-		rows, e := h.md.MarketChartBars(c.Request.Context(), currentUserID(c), inst, 0, "1d", 1, end, 50000)
+		rows, e := h.md.MarketChartBars(ctx, owner, inst, 0, "1d", 1, end, 50000)
 		if e != nil {
 			return nil, e
 		}
@@ -97,7 +102,7 @@ func (h studioHandler) load(c *gin.Context, q research.Request, digest string) (
 	}
 	return research.OpenStudy(q, data, digest)
 }
-func (h studioHandler) execute(detail bool) gin.HandlerFunc {
+func (h *studioQueue) execute(detail bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var input studioInput
 		if !studioBind(c, &input) {
@@ -120,7 +125,23 @@ func (h studioHandler) execute(detail bool) gin.HandlerFunc {
 		if input.ReadOnly {
 			s.Budget = -1
 		}
-		r, e := s.Run(c.Request.Context(), h.db, currentUserID(c))
+		owner := currentUserID(c)
+		if !input.ReadOnly {
+			release, ok := h.foreground(owner, s.ID)
+			if !ok {
+				c.JSON(409, gin.H{"error": "相同研究正在執行或排隊，請至背景工作查看"})
+				return
+			}
+			defer release()
+		}
+		run := s.Run
+		if input.Compact {
+			run = s.Compact
+		}
+		r, e := run(c.Request.Context(), h.db, owner)
+		if e == nil && !input.ReadOnly {
+			e = h.syncProgress(owner, s.ID, r)
+		}
 		if e != nil {
 			studioError(c, e)
 			return
