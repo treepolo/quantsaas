@@ -28,6 +28,12 @@
 開發工具優先 scripts/dev/go-test.ps1 -Target ./internal/saas/research、go-fmt.ps1、frontend-build.ps1。Docker 環境才用 compose-*.ps1。原生隔離回歸可用專案 .tools 的 Go 與本機快取，暫存置於 .cache。
 前端在 web-frontend 執行 node --test studio.test.cjs、npm run build。完整 Go 回歸用 ./...。需要舊件對拍另按交付紀錄配置 S6ROOT 與 S6STRICT=1，若缺資料不得聲稱對拍成功。
 
+## 本機 API 登入
+
+- 首次、換電腦、換 Windows 使用者或改密碼，由使用者在專案根目錄 PowerShell 執行 `& .\scripts\dev\quant-login.ps1 -Setup`，依提示輸入信箱與密碼。先啟動本機正式版。登入及帳號驗證成功才更新 Windows 使用者環境變數 `QUANTSAAS_LOCAL_LOGIN`，內容以當前 Windows 帳戶加密，同一帳戶下的程式可解密。勿複製到其他電腦。
+- 日常依 [AGENTS](../../AGENTS.md) 執行腳本，不加 `-Setup`。腳本只連 `http://127.0.0.1:8080`，呼叫 `/api/v1/auth/login` 與 `/api/v1/auth/me`。成功後在同一 PowerShell 指令內接續呼叫正式 API 或啟動需要授權的子程序。新進程重新執行腳本。禁止將權杖放入命令列參數、輸出或日誌。
+- 未設定或登入失敗即停止受保護操作，報告錯誤。連線失敗先核對服務，勿重複要求設定。清除本機設定用 `[Environment]::SetEnvironmentVariable('QUANTSAAS_LOCAL_LOGIN',$null,'User')`，並關閉已登入的終端。
+
 ## 執行研究
 
 1. 先確認標的、行情版本、成本、行為、基準、搜尋空間、訓練截止與保留期間。沿用已確認條件，缺決策才問。研究與尋優分開定義。
