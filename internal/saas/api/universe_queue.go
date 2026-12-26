@@ -100,6 +100,14 @@ func (q *universeQueue) run(r store.UniverseRun) {
 		q.fail(r.ID, errors.New("候選數與預估不同"))
 		return
 	}
+	if restorable, ok := task.(interface {
+		Restore(*gorm.DB, store.UniverseRun) error
+	}); ok && r.Done > 0 {
+		if err := restorable.Restore(q.db, r); err != nil {
+			q.fail(r.ID, err)
+			return
+		}
+	}
 	for r.Done < r.Total {
 		var live store.UniverseRun
 		if err = q.db.Select("status").First(&live, r.ID).Error; err != nil {
