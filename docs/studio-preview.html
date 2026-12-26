@@ -1,0 +1,64 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研究工作台 · 互動設計稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top right,#142b42,transparent 60%),#080f1a;color:#edf4ff;font:15px/1.6 "Segoe UI","Microsoft JhengHei",sans-serif;font-variant-numeric:tabular-nums;min-height:100vh}
+main{max-width:1220px;margin:auto;padding:0 4% 88px}header,nav,.row,footer,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{padding:22px 0;border-bottom:1px solid #273951;gap:24px;margin-bottom:26px}header strong{font-size:19px}nav{gap:20px}a{color:#8de6e1;text-decoration:none}a:hover{text-decoration:underline}nav a{color:#abbed3}nav .on{color:white;box-shadow:0 3px #6adfd8}small,aside,label{color:#a4b9ce;font-size:13px}small{display:block}.end{margin-left:auto}h1{font-size:clamp(24px,3vw,34px);margin:12px 0;letter-spacing:.02em}h2{font-size:18px;margin:24px 0 12px}em,b{color:#ffda8b;font-style:normal}strong{font-weight:600}
+button,.btn,input,select{display:inline-block;font:inherit;color:#e1ecfb;background:#132338;border:1px solid #36506c;border-radius:8px;padding:7px 14px;cursor:pointer}button:hover,.btn:hover{border-color:#6adfd8;text-decoration:none}.primary{background:#6adfd8;color:#071924;font-weight:700;border-color:transparent}form{margin:16px 0}section,article{background:#0d1929;border:1px solid #263e56;border-radius:14px;overflow:auto;margin:14px 0}article{padding:20px}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left}th,td{padding:15px 18px;border-bottom:1px solid #22364a}th{font-size:13px;color:#abc2d7;background:#122237;font-weight:500}tr:last-child td{border:0}tr:hover td,.focus{background:#122c3c}td strong{font-size:18px}td .btn,td button{font-size:14px;padding:5px 10px}progress{width:112px;display:block;height:6px;accent-color:#6adfd8}.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center;background:radial-gradient(circle at 75% 50%,#183d57,transparent 40%),#0c192a;padding:12px 30px}.hero strong{font-size:28px}.hero svg{width:100%;height:210px}.hero h2{margin:0 0 12px;color:#ffda8b}footer{position:fixed;bottom:0;left:0;right:0;background:#13263af7;border-top:1px solid #406178;padding:12px 5%;justify-content:center}summary{cursor:pointer}label input,label select{display:block;margin-top:6px;max-width:100%}.metric{font-size:27px;color:#ffda8b}aside{margin-bottom:12px}.chart{width:100%;height:135px}input{max-width:100%}
+@media(max-width:720px){header,nav{gap:12px}.hero{grid-template-columns:1fr;padding:18px}.hero svg{height:150px}td,th{padding:12px}footer{font-size:12px;gap:5px}main{padding-bottom:145px}.end{margin-left:0}}
+</style>
+<main></main>
+<script>
+const $=s=>document.querySelector(s), names=['均線突破','緩進突破','長週期突破'],points=[227,316,402],vals=[['+18.42','34.60','+6.21','28.10','+14.07','34.60'],['+16.21','28.40','+9.32','25.10','+13.80','28.40'],['+13.05','25.73','+8.12','22.90','+11.30','25.73']]
+let page,i,set,period,filter,order,term
+function url(p,k=i,s=set,t=period){return '#'+new URLSearchParams({p,k,s:s.join(''),t,f:filter,o:order,q:term})}
+function link(p,title,k=i,cls=''){return '<a class="'+cls+'" href="'+url(p,k).replaceAll('&','&amp;')+'">'+title+'</a>'}
+function table(head,rows){return '<section><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></section>'}
+const btn=(p,l,k=i)=>link(p,l,k,'btn'),primary=(p,l,k=i)=>link(p,l,k,'btn primary')
+function pick(k){return `<button onclick="togglePick(${k})">${set.includes(k)?'✓ 已加入':'＋ 比較'}</button>`}
+function togglePick(k){history.replaceState({y:scrollY},'',url(page,i,set.includes(k)?set.filter(x=>x!==k):[...set,k]));draw()}
+const labels=['訓練','測驗','全期'],dates=['2005–2019','2020–2025','2005–2025']
+function actions(){let suffix=page==='product'||page==='runP'?'P':'';return '<div class="row">'+primary('prepare'+suffix,'設定回測',i)+btn('study'+suffix,'建立研究')+btn('opt'+suffix,'建立尋優')+pick(i)+(page==='point'?btn('save','另存成品'):'')+'</div>'}
+function render(){
+let title='',body='',crumb=link('list','研究紀錄'),a=link('result','策略尋優 #58'),point=link('point','候選 #'+points[i]),product=link('product',names[i]+' · 成品 #'+(9+i)),origin=page.endsWith('P')?product:a+'　/　'+point
+let metrics=['超額年化報酬率（百分點）','最大回撤']
+if(page==='list'){
+crumb='背景任務與前景紀錄';title='研究紀錄'
+let rows=Array.from({length:36},(_,j)=>{let id=60-j,state=['執行中','已暫停','範圍完成'][j%3];return [id,state,j%2?'模型研究':'策略尋優',j%3===2?'長短均線週期':j%3?'保留期改為 756 根':'擴大週期範圍']}).filter(r=>(!filter||r[1]===filter)&&r.join(' ').includes(term))
+if(order)rows.reverse()
+body=`<form id="search"><input placeholder="搜尋名稱、編號或差異" aria-label="搜尋"><select aria-label="狀態"><option value="">全部狀態</option><option>執行中</option><option>已暫停</option><option>範圍完成</option></select><select aria-label="排序"><option value="">最新在前</option><option value="asc">最早在前</option></select><button>套用</button></form><h2>▾　突破系統　 <small style="display:inline">SPY　·　2005–2025　 ·　${rows.length} 筆</small></h2>`+table(['研究','與來源的差異','工作進度','更新',''],rows.map(([n,s,m,d])=>['<strong>'+m+' #'+n+'</strong><small>源自 均線基準 #12</small>',d,s+'　'+(s==='範圍完成'?16000:6224)+' / 16000<progress max="16000" value="'+(s==='範圍完成'?16000:6224)+'"></progress>','12/'+(26-Math.floor((60-n)/3)),n===58?primary('result','查看成果',0):'<small>示意列</small>']))+(rows.length?'':'查無紀錄')
+}else if(page==='result'){
+title='策略尋優 #58';body='<aside>SPY　 /　 2005–2025　 /　 範圍完成　16,000 / 16,000</aside><div class="row">'+btn('copy','複製研究設定')+'<details><summary>覆蓋度與執行紀錄</summary>已算 16,000 組 · 零交易 84 組 · 失敗 0 組</details></div><h2>候選　 ·　訓練期 2005–2019</h2>'+table(['候選','快線 / 慢線',...metrics,''],points.map((n,k)=>[link('point','#'+n+'　'+names[k],k),[10,20,30][k]+' / 120',vals[k][0],vals[k][1]+'%',btn('prepare','設定回測',k)+' '+pick(k)]))
+}else if(page==='library'){
+title='成品庫';body=table(['邏輯成品','來源',''],names.map((n,k)=>[link('product',n+' #'+(9+k),k),link('point','#58　/　候選 #'+points[k],k),btn('prepareP','設定回測',k)+' '+pick(k)]))
+}else if(page==='runs'){
+title='回測紀錄';body=table(['回測','來源','條件'],names.map((n,k)=>[link('run','#'+(81+k)+'　'+n,k),link('point','#58　/　候選 #'+points[k],k),'SPY　·　2005–2025']))
+}else if(page==='compare'){
+title='比較邏輯';body='<aside>SPY　·　相同行情與成本　·　'+dates[period]+'</aside><div class="row">'+labels.map((l,t)=>'<a class="btn '+(period===t?'primary':'')+'" href="'+url(page,i,set,t)+'">'+l+'</a>').join('')+'</div>'+(set.length?table(['方案',...metrics,'快線',''],set.map(k=>[link('point',names[k],k),'<strong>'+vals[k][2*period]+'</strong>',vals[k][2*period+1]+'%',[10,20,30][k]+' 根',btn('prepare','設定回測',k)+' '+pick(k)])):'<article>'+link('library','從成品庫加入方案')+'</article>')+link('result','＋ 從 #58 加入候選')
+}else if(['point','product','run','runP'].includes(page)){
+crumb+='　/　'+(page==='point'?a:page==='product'?a+'　/　'+point:origin)
+title=(page==='point'?'候選 #'+points[i]:page==='product'?'成品 #'+(9+i):'回測 #'+(81+i))+'　'+names[i]
+body='<aside>SPY　·　快線 '+[10,20,30][i]+' 根　 /　慢線 120 根　 ·　原行情</aside>'+actions()
+if(page==='product')body+='<h2>相關回測</h2>'+link('runP','回測 #'+(81+i)+'　 ·　 SPY 2005–2025 →')
+else body+=table(['計分期間',...metrics],labels.map((l,t)=>[l+'　'+dates[t],'<strong>'+vals[i][2*t]+'</strong>',vals[i][2*t+1]+'%']))+`<section class="hero"><div><h2>✦　同期配置成就</h2><small>SPY　·　2005–2025　共同期間</small><strong>每 100 元 → ${[7205,6875,4450][i].toLocaleString()}</strong><p>同期持有　540 元</p><details><summary>配置依據</summary>單一標的示意，依共同日期換算。</details></div><svg viewBox="-180 -100 360 200"><defs><radialGradient id="sun"><stop stop-color="#fffbd8"/><stop offset=".2" stop-color="#ffcf65"/><stop offset="1" stop-color="#ffa840" stop-opacity="0"/></radialGradient></defs>${Array.from({length:30},(_,j)=>'<ellipse rx="'+(45+j*3)+'" ry="'+(15+j)+'" transform="rotate('+(j*6)+')" fill="none" stroke="'+(j<13?'#ffda8b':'#83cdff')+'" opacity=".34" stroke-width=".7"/>').join('')}<circle r="40" fill="url(#sun)"/><circle cx="94" cy="-48" r="19" fill="url(#sun)"/><circle cx="-55" cy="24" r="4" fill="#9fffff"/><text x="-115" y="22" fill="#9fffff">SPY</text><text x="114" y="-48" fill="#ffda8b">選點</text></svg></section><h2>全期權益　 <small style="display:inline">2005–2025</small></h2><svg class="chart" viewBox="0 0 900 140" preserveAspectRatio="none"><path d="M0 130 L90 121 120 125 200 108 230 111 300 100 330 108 420 75 450 90 530 68 580 72 660 40 720 62 810 24 850 38 900 6" fill="none" stroke="#6adfd8" stroke-width="3"/></svg>`
+}else{
+let prep=page.startsWith('prepare')
+crumb+=page==='new'?'':('　/　'+(page==='copy'?a:origin))
+title=prep?'設定回測':page==='save'?'另存成品':page.startsWith('opt')?'建立尋優':'建立研究'
+body=page==='new'?'<article><h2>新研究</h2>因子　引擎　模型　策略　行為　動態<form><label>標的<input value="SPY"></label><label>用途<select><option>研究</option><option>尋優</option><option>固定回測</option></select></label></form></article>':'<article><h2>'+names[i]+'　 ·　 快線 '+[10,20,30][i]+' / 慢線 120</h2>'+(page==='save'?'<input value="'+names[i]+'">　'+primary('product','預覽儲存後的成品'):'<form>'+['標的','計分範圍','保留根數','行情'].map((l,j)=>'<label>'+l+'<input readonly value="'+['SPY','2005–2025','1,510','鎖定原行情'][j]+'"></label>').join('')+'</form><details><summary>成本與執行條件</summary>單邊費率 0.02%　滑價 0.05%　次開成交</details><hr style="border:1px solid #263e56;margin:24px 0">'+(prep?primary(page.endsWith('P')?'runP':'run','執行回測 →'):'搜尋變因　快線週期　10 / 20 / 30　　<button disabled>提交背景任務</button>'))+'</article>'
+}
+$('main').innerHTML='<header><strong><em>✦</em>　研究工作台</strong><nav>'+['list','runs','library','compare'].map((p,k)=>link(p,['研究紀錄','回測紀錄','成品庫','比較 '+set.length][k],i,page===p?'on':'')).join('')+'</nav><small class="end">互動稿 · 模擬資料 · 不執行運算</small></header><aside>'+crumb+'</aside><div class="row"><h1>'+title+'</h1>'+(page==='list'?'<div class="end">'+primary('new','＋ 新研究')+'</div>':'')+'</div>'+body+(set.length&&page!=='compare'?'<footer>'+set.map(k=>link('point',names[k],k)).join('　')+primary('compare','比較 '+set.length+' 項')+'</footer>':'')
+if($('#search')){let f=$('#search');f[0].value=term;f[1].value=filter;f[2].value=order;f.onsubmit=e=>{e.preventDefault();term=f[0].value;filter=f[1].value;order=f[2].value;remember();history.pushState({y:0},'',url('list'));restore()}}
+}
+function draw(){let q=new URLSearchParams(location.hash.slice(1));page=q.get('p')||'list';i=[0,1,2].includes(+q.get('k'))?+q.get('k'):0;set=[...new Set((q.get('s')??'01').match(/[012]/g)||[])].map(Number);period=[1,2].includes(+q.get('t'))?+q.get('t'):0;filter=q.get('f')||'';order=q.get('o')||'';term=q.get('q')||'';render()}
+history.scrollRestoration='manual'
+function restore(){draw();scrollTo(0,history.state?.y||0)}
+function remember(){history.replaceState({y:scrollY},'')}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('a')
+ if(!a||e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
+ e.preventDefault();remember();history.pushState({y:0},'',a.href);restore()
+})
+window.onpopstate=restore
+window.onpagehide=remember
+restore()
+</script></html>
