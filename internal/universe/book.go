@@ -12,6 +12,8 @@ import (
 )
 
 type Fill struct {
+	Intraday                      bool
+	Tax                           float64
 	Symbol, Reason                string
 	FXFee, Slippage, Requested    float64
 	Change, Price, Fee, Remaining float64
@@ -29,6 +31,8 @@ type Ledger struct {
 	Adjust                 bool
 }
 type Report struct {
+	WarmDays, RequiredBars, ColdStarts                          int
+	Gaps                                                        []Gap `json:",omitempty"`
 	LedgerDigest                                                string
 	References                                                  map[string]Reference `json:",omitempty"`
 	Stats                                                       Diagnostics
@@ -38,6 +42,10 @@ type Report struct {
 	Ledger                                                      []Ledger `json:",omitempty"`
 }
 type Book struct {
+	lateCash                         float64
+	warmLast                         string
+	warmed                           map[string]int
+	gaps                             map[string]int
 	proof                            hash.Hash
 	metrics                          diagnostics
 	deferred                         []decisionOrder
@@ -67,7 +75,7 @@ func (b *Book) value() float64 {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	eq := b.cash
+	eq := b.cash + b.lateCash
 	for _, id := range ids {
 		eq += b.positions[id] * b.marks[id]
 	}
@@ -86,6 +94,13 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	if benchmark <= 0 || !finite(benchmark) {
 		return errors.New("缺少同期基準")
 	}
+	if f.Day <= b.warmLast {
+		return errors.New("暖機與計分重疊")
+	}
+	if b.report.Days == 0 {
+		b.warmCheck(f)
+	}
+	b.checkGaps(f)
 	p := b.d.plan
 	rows := append([]Price(nil), f.Bars...)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Symbol < rows[j].Symbol })
@@ -140,47 +155,13 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	for _, x := range rows {
 		b.marks[x.Symbol] = x.Close * x.FX
 	}
-	signals := Frame{Day: f.Day, Bars: append([]Price(nil), f.Bars...)}
-	for i, x := range signals.Bars {
-		scale := b.scale[x.Symbol]
-		if scale == 0 {
-			scale = 1
-		}
-		if x.Split > 0 {
-			scale *= x.Split
-		}
-		if p.TotalReturn && x.Dividend > 0 {
-			scale *= 1 + x.Dividend/x.Close
-		}
-		b.scale[x.Symbol] = scale
-		x.Open *= scale
-		x.Close *= scale
-		x.Low *= scale
-		x.High *= scale
-		signals.Bars[i] = x
-	}
-	t, _ := time.Parse(time.DateOnly, f.Day)
-	year, week := t.ISOWeek()
-	target, adjust, e := b.d.targets(signals, fmt.Sprintf("%d/%d", year, week))
+	b.cash += b.lateCash
+	b.lateCash = 0
+	target, adjust, e := b.signal(f, ready)
 	if e != nil {
 		return e
 	}
-	if adjust {
-		w := cloneVector(target)
-		for id := range b.markets {
-			if _, ok := w[id]; !ok {
-				w[id] = 0
-			}
-		}
-		b.deferred = append(b.deferred, decisionOrder{ready, w})
-	}
-	kept := b.deferred[:0]
-	for _, order := range b.deferred {
-		if len(order.weights) > 0 {
-			kept = append(kept, order)
-		}
-	}
-	b.deferred = kept
+	t, _ := time.Parse(time.DateOnly, f.Day)
 	eq := b.value()
 	b.high = math.Max(b.high, eq)
 	if b.report.Days == 0 {
@@ -247,7 +228,7 @@ func lotFor(p Plan, x Price) int {
 	return p.Lot
 }
 func blocked(x Price, want float64) bool {
-	return !x.Tradable || x.Settlement != nil || want > 0 && (x.NoBuy || x.ObserveOnly) || want < 0 && x.NoSell
+	return !x.Tradable || x.Settlement != nil || want > 0 && (x.NoBuy || x.ObserveOnly || x.Upper > 0 && x.Low >= x.Upper) || want < 0 && (x.NoSell || x.Lower > 0 && x.High <= x.Lower)
 }
 func fxRate(p Plan, x Price) float64 {
 	if x.Foreign {
@@ -294,8 +275,9 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 			}
 			requested[id] = nav*b.pending[id]/b.marks[id] - b.positions[id]
 			delta[id] = units(nav*b.pending[id]/b.marks[id], lotFor(p, x)) - b.positions[id]
-			if !blocked(x, delta[id]) && delta[id] > 0 {
-				need += delta[id] * b.marks[id] * (1 + p.Slippage) * (1 + p.Cost + fxRate(p, x))
+			if x.Tradable && !x.NoBuy && !x.ObserveOnly && x.Settlement == nil && delta[id] > 0 {
+				rate, _ := p.charge(x, true)
+				need += delta[id] * b.marks[id] * (1 + p.Slippage) * (1 + rate + fxRate(p, x))
 			}
 		}
 		for _, buy := range []bool{false, true} {
@@ -317,10 +299,22 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 					dx = 0
 				}
 				px := b.marks[id] * (1 + math.Copysign(p.Slippage, dx))
+				intraday := p.Execution != "close" && (dx > 0 && x.Upper > 0 && x.Open >= x.Upper || dx < 0 && x.Lower > 0 && x.Open <= x.Lower)
+				if x.Upper > 0 {
+					px = math.Min(px, x.Upper*x.FX)
+				}
+				if x.Lower > 0 {
+					px = math.Max(px, x.Lower*x.FX)
+				}
+				rate, tax := p.charge(x, buy)
 				fx := math.Abs(dx) * px * fxRate(p, x)
-				fee := math.Abs(dx)*px*p.Cost + fx
+				fee := math.Abs(dx)*px*rate + fx
 				if dx != 0 {
-					b.cash -= dx*px + fee
+					if intraday && dx < 0 {
+						b.lateCash -= dx*px + fee
+					} else {
+						b.cash -= dx*px + fee
+					}
 					b.positions[id] += dx
 					b.report.Fees += fee
 					b.report.Trades++
@@ -334,7 +328,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 				} else if want != requested[id] {
 					reason = "交易單位"
 				}
-				line.Orders = append(line.Orders, Fill{Symbol: id, Change: dx, Price: px, Fee: fee, FXFee: fx, Slippage: math.Abs(dx) * math.Abs(px-b.marks[id]), Requested: requested[id], Remaining: requested[id] - dx, Reason: reason})
+				line.Orders = append(line.Orders, Fill{Intraday: intraday, Tax: math.Abs(dx) * px * tax, Symbol: id, Change: dx, Price: px, Fee: fee, FXFee: fx, Slippage: math.Abs(dx) * math.Abs(px-b.marks[id]), Requested: requested[id], Remaining: requested[id] - dx, Reason: reason})
 			}
 		}
 		// A cost- or lot-limited fill is final. Only a closed market or
@@ -355,4 +349,57 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 		b.marks[x.Symbol] = x.Close * x.FX
 	}
 	return nil
+}
+
+func (b *Book) signal(f Frame, ready int64) (vector, bool, error) {
+	signals := Frame{Day: f.Day, Bars: append([]Price(nil), f.Bars...)}
+	for i, x := range signals.Bars {
+		scale := b.scale[x.Symbol]
+		if scale == 0 {
+			scale = 1
+		}
+		if x.Split > 0 {
+			scale *= x.Split
+		}
+		if x.Dividend > 0 {
+			scale *= 1 + x.Dividend/x.Close
+		}
+		b.scale[x.Symbol] = scale
+		x.Open *= scale
+		x.Close *= scale
+		x.Low *= scale
+		x.High *= scale
+		signals.Bars[i] = x
+	}
+	t, _ := time.Parse(time.DateOnly, f.Day)
+	year, week := t.ISOWeek()
+	target, adjust, e := b.d.targets(signals, fmt.Sprintf("%d/%d", year, week))
+	if e != nil {
+		return nil, false, e
+	}
+	if adjust || len(b.pending) > 0 {
+		if !adjust {
+			retry := vector{}
+			for id := range b.pending {
+				retry[id] = target[id]
+			}
+			b.deferred = append(b.deferred, decisionOrder{ready, retry})
+		} else {
+			w := cloneVector(target)
+			for id := range b.markets {
+				if _, ok := w[id]; !ok {
+					w[id] = 0
+				}
+			}
+			b.deferred = append(b.deferred, decisionOrder{ready, w})
+		}
+	}
+	kept := b.deferred[:0]
+	for _, order := range b.deferred {
+		if len(order.weights) > 0 {
+			kept = append(kept, order)
+		}
+	}
+	b.deferred = kept
+	return target, adjust, nil
 }

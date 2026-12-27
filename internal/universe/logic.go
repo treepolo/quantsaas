@@ -31,7 +31,9 @@ type Allocation struct {
 	Compare, Shortage, Schedule    string
 	Limit                          int
 }
+type Rates struct{ Buy, Sell, Tax float64 }
 type Plan struct {
+	Rates                   map[string]Rates
 	TopN                    int
 	FXCost                  float64
 	Lots                    map[string]int
@@ -47,6 +49,7 @@ type Plan struct {
 	Benchmark               string
 }
 type decision struct {
+	warming  bool
 	previous vector
 	returns  map[string][]float64
 	plan     Plan
@@ -74,6 +77,11 @@ func validatePlan(p Plan) (*decision, error) {
 	for _, lot := range p.Lots {
 		if lot < 0 {
 			return nil, errors.New("交易單位不能為負")
+		}
+	}
+	for market, r := range p.Rates {
+		if market != "TW" && market != "US" || !finite(r.Buy+r.Sell+r.Tax) || r.Buy < 0 || r.Sell < 0 || r.Tax < 0 || r.Buy+p.FXCost >= 1 || r.Sell+r.Tax+p.FXCost >= 1 {
+			return nil, errors.New("市場費率或賣出稅不合法")
 		}
 	}
 	if p.Cost < 0 || p.Slippage < 0 || p.Cost >= 1 || p.Slippage >= 1 || p.Capital <= 0 || p.Lot < 0 || len(p.Routes) == 0 || a.Limit < 0 {
@@ -167,10 +175,10 @@ func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 			}
 			key := [2]int{i, j}
 			if !ready {
-				if m.Missing == "reject" {
+				if m.Missing == "reject" && !d.warming {
 					return false, fmt.Errorf("%s 引擎資料不足", id)
 				}
-				if m.Missing == "skip" {
+				if m.Missing == "skip" || d.warming {
 					continue
 				}
 			} else {
@@ -194,7 +202,7 @@ func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 			}
 		}
 		signal, known := v[r.When][id]
-		if !known && m.Missing == "reject" {
+		if !known && m.Missing == "reject" && !d.warming {
 			return false, errors.New("調度條件資料不足")
 		}
 		if !known || signal == 0 {
@@ -210,6 +218,9 @@ func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 		matches = append(matches, ok)
 	}
 	if len(matches) == 0 {
+		if d.warming {
+			return d.eligible[id], nil
+		}
 		switch d.plan.Gap {
 		case "reject":
 			return false, errors.New("未涵蓋調度狀態")
@@ -238,6 +249,7 @@ func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 	for id := range d.eligible {
 		if _, ok := d.ev.quotes[id]; !ok {
 			delete(d.eligible, id)
+			delete(d.active, id)
 		}
 	}
 	a := d.plan.Allocation

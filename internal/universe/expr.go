@@ -20,6 +20,7 @@ type Expr struct {
 	Value                   float64
 }
 type Price struct {
+	Upper, Lower                                  float64
 	OpenMS, KnownMS                               int64
 	Symbol, Market                                string
 	Open, High, Low, Close                        float64
@@ -149,8 +150,13 @@ func sd(xs []float64) float64 {
 func (e *evaluator) next(frame Frame) map[string]vector {
 	values := map[string]vector{}
 	fresh := map[string]bool{}
+	open := map[string]bool{}
+	for _, p := range frame.Bars {
+		open[p.Market] = true
+		fresh[p.Symbol] = true
+	}
 	for id, p := range e.quotes {
-		if p.Last != "" && p.Last < frame.Day {
+		if (p.Last != "" && p.Last < frame.Day) || (open[p.Market] && !fresh[id]) {
 			delete(e.quotes, id)
 		}
 	}

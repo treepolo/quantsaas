@@ -109,6 +109,7 @@ func (scan *EventScan) Add(training []Frame) error {
 			if p.Split > 0 {
 				factor *= p.Split
 			}
+			factor *= 1 + p.Dividend/p.Close
 			scan.scale[p.Symbol] = factor
 			p.Close *= factor
 			p.Open *= factor
@@ -118,12 +119,12 @@ func (scan *EventScan) Add(training []Frame) error {
 		}
 		values := scan.ev.next(adjusted)
 		signals := values[scan.spec.Trigger]
-		for _, p := range adjusted.Bars {
+		for barIndex, p := range adjusted.Bars {
 			on := signals[p.Symbol] != 0
 			if on {
 				scan.triggers++
 			}
-			scan.paths[p.Symbol] = append(scan.paths[p.Symbol], point{day: f.Day, price: p.Close, trigger: on, open: p.Open, tradable: p.Tradable && !p.NoBuy, sellable: p.Tradable && !p.NoSell, exit: values[scan.spec.Exit][p.Symbol] != 0})
+			scan.paths[p.Symbol] = append(scan.paths[p.Symbol], point{day: f.Day, price: p.Close, trigger: on, open: p.Open, tradable: !blocked(f.Bars[barIndex], 1), sellable: !blocked(f.Bars[barIndex], -1), exit: values[scan.spec.Exit][p.Symbol] != 0})
 			if scan.Detail {
 				path := scan.paths[p.Symbol]
 				x := &path[len(path)-1]
