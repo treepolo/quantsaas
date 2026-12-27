@@ -66,8 +66,28 @@ func TestUniverseIsolation(t *testing.T) {
 	if !strings.Contains(call("/runs/1", "", 200), "completed") {
 		t.Fatal("restarted")
 	}
+	call("/capabilities", "", 200)
+	call("/runs/1/trace/0?limit=1", "", 200)
+	call("/runs/1/trace/2", "", 400)
+	var child estimateView
+	raw := call("/estimate", `{"parent":1,"input":{"X":2}}`, 200)
+	if json.Unmarshal([]byte(raw), &child) != nil || child.ID <= 1 || len(child.Changed) != 1 || child.Changed[0] != "X" {
+		t.Fatal("estimate delta")
+	}
+	tx := db.Model(&store.UniverseRun{}).Where("id=? AND status=?", child.ID, "estimated").Update("status", "running")
+	if tx.Error != nil || tx.RowsAffected != 1 {
+		t.Fatal(tx.Error, tx.RowsAffected)
+	}
+	q.active = true
+	if e := q.recover(); e != nil {
+		t.Fatal(e)
+	}
+	q.drain()
+	if !strings.Contains(call(fmt.Sprintf("/runs/%d", child.ID), "", 200), "completed") {
+		t.Fatal("recovery")
+	}
 	owner = 2
-	for _, part := range []string{"", "/results", "/notes"} {
+	for _, part := range []string{"", "/results", "/notes", "/trace/0"} {
 		call(fmt.Sprint("/runs/1", part), "", 404)
 	}
 	call("/runs/1/resume", "{}", 404)

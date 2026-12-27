@@ -31,6 +31,9 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 		}
 	})
 	g.POST("/estimate", q.estimate)
+	g.GET("/capabilities", func(c *gin.Context) {
+		c.JSON(200, gin.H{"version": universeVersion, "tasks": []string{"inventory", "fetch", "events", "portfolio", "method", "product", "replay"}, "search": []string{"full", "region", "custom", "adaptive", "uniform", "random"}, "page": 200, "event_role": "train"})
+	})
 	g.GET("/sources", q.sources)
 	g.GET("/directory/:source", universeDirectory)
 	g.POST("/dataset", q.dataset)
@@ -80,6 +83,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	runs.POST("/pause", q.transition("paused", "running", "queued"))
 	runs.GET("/results", q.results)
 	runs.GET("/summary", q.summary)
+	runs.GET("/trace/:step", q.trace)
 	runs.GET("/notes", func(c *gin.Context) {
 		var notes []store.UniverseNote
 		query := q.db.Where("run_id = ?", getUniverse(c).ID)
@@ -121,6 +125,7 @@ func (q *universeQueue) estimate(c *gin.Context) {
 		return
 	}
 	owner := currentUserID(c)
+	var previous map[string]json.RawMessage
 	if req.Parent != 0 {
 		var p store.UniverseRun
 		if q.db.Where("id = ? AND owner = ?", req.Parent, owner).First(&p).Error != nil {
@@ -136,6 +141,10 @@ func (q *universeQueue) estimate(c *gin.Context) {
 		if json.Unmarshal(p.Input, &base) != nil || base == nil {
 			c.Status(409)
 			return
+		}
+		previous = make(map[string]json.RawMessage, len(base))
+		for k, v := range base {
+			previous[k] = v
 		}
 		for k, v := range req.Input {
 			base[k] = v
@@ -172,7 +181,7 @@ func (q *universeQueue) estimate(c *gin.Context) {
 		c.Status(500)
 		return
 	}
-	c.JSON(200, found)
+	c.JSON(200, describeEstimate(found, task, previous))
 }
 func (q *universeQueue) transition(to string, from ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {

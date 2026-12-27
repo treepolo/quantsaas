@@ -1,15 +1,16 @@
 param(
- [ValidateSet('help','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product','daily')]
+ [ValidateSet('help','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product','daily')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
  [int]$Offset=0,
  [int]$Limit=25,
  [switch]$InputSpec,
- [uint32]$Other
+ [uint32]$Other, [int]$From=0, [string]$Symbol, [string]$Date
 )
 $ErrorActionPreference='Stop'
 if ($Action -eq 'help') {
+ 'capabilities | batch -Json [estimateId,...] | trace -Id N -Offset candidate [-Symbol X -Date YYYY-MM-DD -From 0 -Limit 25]'
  'estimate -Json {kind,input,parent?} | run -Id N | list [-Offset beforeId]'
  'inspect -Id N [-InputSpec] | result -Id N [-Offset N -Limit 1..200] | trace -Id N -Offset candidate'
  'pause/resume/notes -Id N | note -Id N -Json {author:AI,kind,body,evidence?,candidate?,symbol?,date?}'
@@ -18,7 +19,7 @@ if ($Action -eq 'help') {
  'daily [-Json {Source:twse|tpex|massive,Enabled:boolean}]'
  return
 }
-if ($Action -notin 'list','estimate','data','dataset','daily' -and !$Id) { throw 'Missing -Id' }
+if ($Action -notin 'capabilities','batch','list','estimate','data','dataset','daily' -and !$Id) { throw 'Missing -Id' }
 if ($Action -eq 'compare' -and !$Other) {throw 'Missing -Other'}
 if ($Action -in 'replay','product') {
  $Json=@{Kind=$Action;Input=@{Run=$Id;Candidate=$Offset}}|ConvertTo-Json -Compress
@@ -28,6 +29,7 @@ $base='http://127.0.0.1:8080/api/v1/lab/universe'
 $route="/runs/$Id"
 $method='GET'
 switch($Action) {
+ 'capabilities' { $route='/capabilities' }
  'estimate' { $route='/estimate'; $method='POST' }
  'data' { $route='/sources' }
  'daily' { $route='/daily'; if($Json){ $method='POST' } }
@@ -38,7 +40,7 @@ switch($Action) {
  'run' { $route+='/start'; $method='POST' }
  'inspect' { if($InputSpec){ $route+='?input=1' } }
  'result' { $route+="/results?offset=$Offset&limit=$Limit" }
- 'trace' { $route+="/results?offset=$Offset&limit=1&detail=1" }
+ 'trace' { $route+="/trace/${Offset}?from=$From&limit=$Limit&symbol=$([Uri]::EscapeDataString([string]$Symbol))&date=$([Uri]::EscapeDataString([string]$Date))" }
  'notes' { $route+='/notes'; if($Offset){$route+="?before=$Offset"} }
  'note' { $route+='/notes'; $method='POST' }
  default { $route+="/$Action"; $method='POST' }
@@ -52,6 +54,16 @@ if($Action -in 'note','estimate','dataset' -or ($Action -eq 'daily' -and $Json))
 & "$PSScriptRoot\quant-login.ps1" 6>$null
 if(!$env:QUANTSAAS_API_TOKEN){ throw 'Missing local authorization' }
 $params.Headers=@{Authorization="Bearer $env:QUANTSAAS_API_TOKEN"}
+if($Action -eq 'batch') {
+ $ids=@($Json | ConvertFrom-Json)
+ if(!$ids.Count){throw 'Missing IDs'}
+ foreach($n in $ids){if("$n" -notmatch '^[1-9][0-9]*$'){throw 'Invalid estimate ID'}}
+ foreach($n in $ids){
+  $params.Uri="$base/runs/$n/start"
+  (Invoke-WebRequest @params).Content
+ }
+ return
+}
 (Invoke-WebRequest @params).Content
 if($Action -eq 'compare') {
  $params.Uri="$base/runs/$Other/summary"
