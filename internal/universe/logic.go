@@ -29,6 +29,10 @@ type Allocation struct {
 	Limit                          int
 }
 type Plan struct {
+	TopN                    int
+	FXCost                  float64
+	Lots                    map[string]int
+	Execution               string
 	TotalReturn             bool
 	Nodes                   []Expr
 	Trade                   []string
@@ -53,6 +57,17 @@ func validatePlan(p Plan) (*decision, error) {
 		return nil, e
 	}
 	a := p.Allocation
+	if p.TopN < 0 {
+		return nil, errors.New("歸因檔數不能為負")
+	}
+	if p.Execution != "" && p.Execution != "open" && p.Execution != "close" || p.FXCost < 0 || p.FXCost >= 1 {
+		return nil, errors.New("換匯成本或成交時點無效")
+	}
+	for _, lot := range p.Lots {
+		if lot < 0 {
+			return nil, errors.New("交易單位不能為負")
+		}
+	}
 	if p.Cost < 0 || p.Slippage < 0 || p.Cost >= 1 || p.Slippage >= 1 || p.Capital <= 0 || p.Lot < 0 || len(p.Routes) == 0 || a.Limit < 0 {
 		return nil, errors.New("交易設定不完整")
 	}
@@ -114,7 +129,7 @@ func combine(rule string, a, b bool) bool {
 }
 func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 	id := p.Symbol
-	if !in(d.plan.Trade, p) {
+	if p.ObserveOnly || p.Settlement != nil || !in(d.plan.Trade, p) {
 		return false, nil
 	}
 	if d.active[id] == nil {
@@ -207,6 +222,11 @@ func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 }
 func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 	v := d.ev.next(f)
+	for id := range d.eligible {
+		if _, ok := d.ev.quotes[id]; !ok {
+			delete(d.eligible, id)
+		}
+	}
 	a := d.plan.Allocation
 	adjust := a.Schedule == "daily" || a.Schedule == "weekly" && d.lastWeek != week
 	d.lastWeek = week

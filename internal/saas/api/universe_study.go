@@ -15,12 +15,18 @@ import (
 )
 
 type action struct {
-	FX, Split, Dividend float64
-	RawMultiplier       float64
-	KnownMS             int64
-	Blocked             bool
+	FX, Split, Dividend    float64
+	RawMultiplier          float64
+	KnownMS                int64
+	Blocked, NoBuy, NoSell bool
+	Lot                    int
+	FXKnownMS              int64
+	Settlement             *float64
 }
 type universeSpec struct {
+	History          map[string][]memberInterval
+	Calendar         map[string]map[string]sessionOverride
+	References       map[string]map[string]float64
 	Trial            u.Trial
 	Search           u.Search
 	Manifests        []string
@@ -47,6 +53,9 @@ func studyBuilder(kind string) universeBuilder {
 		if e := decodeUniverse(input, &s.spec); e != nil {
 			return nil, e
 		}
+		if e := s.spec.validateCalendar(); e != nil {
+			return nil, e
+		}
 		spec := s.spec
 		from, e := time.Parse(time.DateOnly, spec.Start)
 		if e != nil {
@@ -62,7 +71,7 @@ func studyBuilder(kind string) universeBuilder {
 		if kind == "events" && spec.Role != "train" {
 			return nil, errors.New("事件發現只允許在訓練期間")
 		}
-		if len(spec.Members) == 0 {
+		if len(spec.Members) == 0 && len(spec.History) == 0 {
 			return nil, errors.New("缺少已識別的股票集合")
 		}
 		if kind != "events" && (spec.Trial.Plan.Benchmark == "" || spec.BaseCurrency != "USD" && spec.BaseCurrency != "TWD") {
@@ -116,7 +125,8 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 				continue
 			}
 			key := q.Market + "/" + q.Symbol
-			id := s.spec.Members[key]
+			span := s.spec.resolve(key, q.Date)
+			id := span.ID
 			if id == "" {
 				continue
 			}
@@ -141,11 +151,17 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			if days[q.Date] == nil {
 				dates = append(dates, q.Date)
 			}
-			open, known, e := sessionTimes(q)
+			open, known, e := s.spec.session(q)
 			if e != nil {
 				return nil, e
 			}
-			days[q.Date] = append(days[q.Date], u.Price{OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
+			if act.FXKnownMS > open && s.kind != "events" {
+				return nil, fmt.Errorf("%s %s 開盤匯率尚不可知", id, q.Date)
+			}
+			if act.KnownMS > open && (act.Split != 0 || act.Dividend != 0 || act.Settlement != nil || act.RawMultiplier != 0) {
+				return nil, fmt.Errorf("%s %s 公司行動時間不明", id, q.Date)
+			}
+			days[q.Date] = append(days[q.Date], u.Price{Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly, NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
 		}
 	}
 	sort.Strings(dates)
@@ -254,6 +270,20 @@ func (s *studyTask) evaluate(idx int, detail bool) (string, any, any, error) {
 		}
 		trace = report.Ledger
 		report.Ledger = nil
+		report.Stats.Stocks = nil
+		if len(s.spec.References) > 0 {
+			report.References = map[string]u.Reference{}
+			a, _ := time.Parse(time.DateOnly, report.First)
+			z, _ := time.Parse(time.DateOnly, report.Last)
+			for name, series := range s.spec.References {
+				first, last := series[report.First], series[report.Last]
+				if first <= 0 || last <= 0 {
+					return "", nil, nil, fmt.Errorf("基準 %s 未涵蓋首尾", name)
+				}
+				annual := math.Pow(last/first, 365.25*24/z.Sub(a).Hours()) - 1
+				report.References[name] = u.Reference{Annual: annual, Excess: report.Annual - annual}
+			}
+		}
 		m.Performance = &report
 	}
 	score := m.Metrics.Score()

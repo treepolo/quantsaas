@@ -11,18 +11,24 @@ import (
 )
 
 type Expr struct {
-	ID, Op string
-	Args   []string
-	Scope  []string
-	N      int
-	Value  float64
+	ID, Op                  string
+	Filter                  string
+	SameMarket, ExcludeSelf bool
+	Args                    []string
+	Scope                   []string
+	N                       int
+	Value                   float64
 }
 type Price struct {
-	OpenMS, KnownMS        int64
-	Symbol, Market         string
-	Open, High, Low, Close float64
-	FX, Split, Dividend    float64
-	Tradable               bool
+	OpenMS, KnownMS                               int64
+	Symbol, Market                                string
+	Open, High, Low, Close                        float64
+	FX, Split, Dividend                           float64
+	Tradable, ObserveOnly, NoBuy, NoSell, Foreign bool
+	Lot                                           int
+	Groups                                        []string
+	Last                                          string
+	Settlement                                    *float64
 }
 type Frame struct {
 	Day  string
@@ -78,6 +84,11 @@ func compile(nodes []Expr) (*evaluator, error) {
 			return fmt.Errorf("指標不存在或循環相依 %q", id)
 		}
 		seen[id] = true
+		if n.Filter != "" {
+			if e := visit(n.Filter); e != nil {
+				return e
+			}
+		}
 		for _, a := range n.Args {
 			if e := visit(a); e != nil {
 				return e
@@ -102,6 +113,11 @@ func in(scope []string, p Price) bool {
 		return true
 	}
 	for _, s := range scope {
+		for _, g := range p.Groups {
+			if s == g {
+				return true
+			}
+		}
 		if s == p.Market || s == p.Symbol {
 			return true
 		}
@@ -133,6 +149,11 @@ func sd(xs []float64) float64 {
 func (e *evaluator) next(frame Frame) map[string]vector {
 	values := map[string]vector{}
 	fresh := map[string]bool{}
+	for id, p := range e.quotes {
+		if p.Last != "" && p.Last < frame.Day {
+			delete(e.quotes, id)
+		}
+	}
 	for _, p := range frame.Bars {
 		fresh[p.Symbol] = true
 		e.quotes[p.Symbol] = p
@@ -146,11 +167,56 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 		}
 		switch n.Op {
 		case "rank", "pct", "avg", "median", "quantile", "z", "dispersion", "largest", "smallest", "count", "weighted":
-			aggregate(n, e.quotes, args, v)
+			pool := e.quotes
+			if n.Filter != "" {
+				pool = map[string]Price{}
+				for id, p := range e.quotes {
+					if values[n.Filter][id] != 0 {
+						pool[id] = p
+					}
+				}
+			}
+			if n.SameMarket || n.ExcludeSelf {
+				for id, p := range e.quotes {
+					subset := map[string]Price{}
+					for name, candidate := range pool {
+						if (!n.SameMarket || p.Market == candidate.Market) && (!n.ExcludeSelf || id != name) {
+							subset[name] = candidate
+						}
+					}
+					subset[id] = p
+					copyArgs := append([]vector(nil), args...)
+					copyArgs[0] = vector{}
+					for k := range subset {
+						if k != id || !n.ExcludeSelf {
+							if _, ok := pool[k]; ok {
+								if val, ok := args[0][k]; ok {
+									copyArgs[0][k] = val
+								}
+							}
+						}
+					}
+					result := vector{}
+					aggregate(n, subset, copyArgs, result)
+					if val, ok := result[id]; ok {
+						v[id] = val
+					}
+				}
+			} else {
+				aggregate(n, pool, args, v)
+				if n.Filter != "" && n.Op != "rank" && n.Op != "pct" && n.Op != "z" {
+					for _, a := range v {
+						for id := range e.quotes {
+							v[id] = a
+						}
+						break
+					}
+				}
+			}
 			continue
 		}
 		for id, p := range e.quotes {
-			if !in(n.Scope, p) {
+			if n.Filter != "" && values[n.Filter][id] == 0 || !in(n.Scope, p) {
 				continue
 			}
 			if !fresh[id] {
@@ -189,7 +255,7 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 func aggregate(n Expr, quotes map[string]Price, args []vector, v vector) {
 	ids := []string{}
 	for id := range args[0] {
-		if in(n.Scope, quotes[id]) {
+		if _, ok := quotes[id]; ok && in(n.Scope, quotes[id]) {
 			ids = append(ids, id)
 		}
 	}

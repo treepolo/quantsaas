@@ -9,11 +9,14 @@ import (
 )
 
 type Fill struct {
-	Symbol                        string
+	Symbol, Reason                string
+	FXFee, Slippage, Requested    float64
 	Change, Price, Fee, Remaining float64
 }
 type Ledger struct {
-	Marks, Income          vector
+	Marks, Income, Pending vector
+	Signals                map[string]vector
+	Actions                map[string]Price
 	Benchmark              float64
 	Day                    string
 	Cash, Equity, Drawdown float64
@@ -23,12 +26,15 @@ type Ledger struct {
 	Adjust                 bool
 }
 type Report struct {
+	References                                                  map[string]Reference `json:",omitempty"`
+	Stats                                                       Diagnostics
 	First, Last, Benchmark                                      string
 	Equity, Annual, Drawdown, Excess, Reference, Fees, Turnover float64
 	Days, Trades                                                int
 	Ledger                                                      []Ledger `json:",omitempty"`
 }
 type Book struct {
+	metrics                          diagnostics
 	deferred                         []decisionOrder
 	markets                          map[string]string
 	d                                *decision
@@ -79,8 +85,9 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	rows := append([]Price(nil), f.Bars...)
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Symbol < rows[j].Symbol })
 	line := Ledger{Day: f.Day, Benchmark: benchmark}
+	line.Income = vector{}
 	if b.detail {
-		line.Income = vector{}
+		line.Actions = map[string]Price{}
 	}
 	// Openings are separate cash events. An American sale cannot fund
 	// an earlier Taiwan buy, nor can the US open mark a Taiwan order.
@@ -90,6 +97,12 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	}
 	var ready int64
 	for _, x := range rows {
+		if x.Lot < 0 || x.Settlement != nil && (*x.Settlement < 0 || !finite(*x.Settlement)) {
+			return errors.New("交易單位或清算價不合法")
+		}
+		if b.detail && (x.Settlement != nil || x.Split != 0 || x.Dividend != 0) {
+			line.Actions[x.Symbol] = x
+		}
 		b.markets[x.Symbol] = x.Market
 		ready = max(ready, x.KnownMS)
 		if x.Market != "TW" && x.Market != "US" {
@@ -180,7 +193,15 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 		b.report.Reference = math.Pow(benchmark/b.firstBenchmark, 365.25/days) - 1
 		b.report.Excess = b.report.Annual - b.report.Reference
 	}
+	if e := b.account(f, eq, &line); e != nil {
+		return e
+	}
 	if b.detail {
+		line.Pending = cloneVector(b.pending)
+		line.Signals = map[string]vector{}
+		for name, v := range b.d.ev.previous {
+			line.Signals[name] = cloneVector(v)
+		}
 		line.Cash = b.cash
 		line.Equity = eq
 		line.Drawdown = dd
@@ -205,7 +226,25 @@ func cloneVector(v vector) vector {
 	}
 	return out
 }
-func (b *Book) Result() Report { return b.report }
+func (b *Book) Result() Report { r := b.report; r.Stats = b.diagnostics(); return r }
+func lotFor(p Plan, x Price) int {
+	if x.Lot > 0 {
+		return x.Lot
+	}
+	if n, exists := p.Lots[x.Market]; exists {
+		return n
+	}
+	return p.Lot
+}
+func blocked(x Price, want float64) bool {
+	return !x.Tradable || x.Settlement != nil || want > 0 && (x.NoBuy || x.ObserveOnly) || want < 0 && x.NoSell
+}
+func fxRate(p Plan, x Price) float64 {
+	if x.Foreign {
+		return p.FXCost
+	}
+	return 0
+}
 
 func (b *Book) execute(rows []Price, line *Ledger) error {
 	p := b.d.plan
@@ -217,25 +256,36 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 			b.positions[x.Symbol] *= x.Split
 		}
 		b.cash += b.positions[x.Symbol] * x.Dividend * x.FX
-		if b.detail && x.Dividend != 0 {
+		if x.Dividend != 0 {
 			line.Income[x.Symbol] = b.positions[x.Symbol] * x.Dividend * x.FX
 		}
+		if x.Settlement != nil {
+			amount := b.positions[x.Symbol] * (*x.Settlement) * x.FX
+			b.cash += amount
+			b.positions[x.Symbol] = 0
+			delete(b.pending, x.Symbol)
+			line.Income[x.Symbol] += amount
+		}
 		b.marks[x.Symbol] = x.Open * x.FX
+		if p.Execution == "close" {
+			b.marks[x.Symbol] = x.Close * x.FX
+		}
 	}
 	// Only yesterday's target is available at today's open. Never spend
 	// theoretical proceeds of a blocked sale. Scale all buys together.
 	if b.pending != nil {
 		nav := b.value()
-		delta := vector{}
+		delta, requested := vector{}, vector{}
 		need := 0.
 		for _, x := range rows {
 			id := x.Symbol
 			if _, pending := b.pending[id]; !pending {
 				continue
 			}
-			delta[id] = units(nav*b.pending[id]/b.marks[id], p.Lot) - b.positions[id]
-			if x.Tradable && delta[id] > 0 {
-				need += delta[id] * b.marks[id] * (1 + p.Slippage) * (1 + p.Cost)
+			requested[id] = nav*b.pending[id]/b.marks[id] - b.positions[id]
+			delta[id] = units(nav*b.pending[id]/b.marks[id], lotFor(p, x)) - b.positions[id]
+			if !blocked(x, delta[id]) && delta[id] > 0 {
+				need += delta[id] * b.marks[id] * (1 + p.Slippage) * (1 + p.Cost + fxRate(p, x))
 			}
 		}
 		for _, buy := range []bool{false, true} {
@@ -246,18 +296,19 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 			for _, x := range rows {
 				id := x.Symbol
 				want := delta[id]
-				if want == 0 || buy != (want > 0) {
+				if requested[id] == 0 || buy != (want > 0) {
 					continue
 				}
 				dx := want
 				if buy {
-					dx = units(dx*scale, p.Lot)
+					dx = units(dx*scale, lotFor(p, x))
 				}
-				if !x.Tradable {
+				if blocked(x, want) {
 					dx = 0
 				}
 				px := b.marks[id] * (1 + math.Copysign(p.Slippage, dx))
-				fee := math.Abs(dx) * px * p.Cost
+				fx := math.Abs(dx) * px * fxRate(p, x)
+				fee := math.Abs(dx)*px*p.Cost + fx
 				if dx != 0 {
 					b.cash -= dx*px + fee
 					b.positions[id] += dx
@@ -265,15 +316,21 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 					b.report.Trades++
 					b.report.Turnover += math.Abs(dx) * px / nav
 				}
-				if b.detail {
-					line.Orders = append(line.Orders, Fill{id, dx, px, fee, want - dx})
+				reason := ""
+				if blocked(x, want) {
+					reason = "交易受限"
+				} else if want != dx {
+					reason = "可用資金或交易單位"
+				} else if want != requested[id] {
+					reason = "交易單位"
 				}
+				line.Orders = append(line.Orders, Fill{Symbol: id, Change: dx, Price: px, Fee: fee, FXFee: fx, Slippage: math.Abs(dx) * math.Abs(px-b.marks[id]), Requested: requested[id], Remaining: requested[id] - dx, Reason: reason})
 			}
 		}
 		// A cost- or lot-limited fill is final. Only a closed market or
 		// non-tradable instrument keeps an outstanding target between reviews.
 		for _, x := range rows {
-			if x.Tradable || delta[x.Symbol] == 0 {
+			if !blocked(x, delta[x.Symbol]) || delta[x.Symbol] == 0 {
 				delete(b.pending, x.Symbol)
 			}
 		}
