@@ -16,10 +16,14 @@ import (
 
 // Keep events in the work input/manifest. Replay must never contact a provider.
 type Corporate struct {
+	Audit                                 string   `json:",omitempty"`
+	Notices                               []Notice `json:",omitempty"`
 	Source, First, Last, AsOf, Instrument string
 	Events                                []Distribution
 }
 type Distribution struct {
+	Upper, Lower    float64
+	Official        string `json:",omitempty"`
 	Day             string
 	Split, Dividend float64
 }
@@ -33,7 +37,7 @@ type chart struct {
 	Events    struct{ Splits, Dividends map[string]eventRecord }
 }
 
-func Actions(ctx context.Context, key, first string, now time.Time) (Corporate, error) {
+func chartActions(ctx context.Context, key, first string, now time.Time) (Corporate, error) {
 	market, symbol, ok := strings.Cut(key, "/")
 	from, err := time.Parse(time.DateOnly, first)
 	if !ok || err != nil || symbol == "" || strings.ContainsAny(symbol, "/?#") {
@@ -136,6 +140,7 @@ func (c Corporate) At(prev, day, vintage string) (split, dividend, multiplier fl
 		if e.Day <= prev || prev == "" && e.Day != day {
 			continue
 		}
+		dividend += e.Dividend
 		if e.Split > 0 {
 			if split == 0 {
 				split = 1
@@ -143,7 +148,6 @@ func (c Corporate) At(prev, day, vintage string) (split, dividend, multiplier fl
 			split *= e.Split
 			dividend /= e.Split
 		}
-		dividend += e.Dividend
 	}
 	return
 }
@@ -174,17 +178,23 @@ func Limits(day string, ref float64, etf bool) (float64, float64) {
 		}
 		return 500
 	}
-	base := int(math.Round(ref * 100))
-	t := tick(base)
-	base = (base + t/2) / t * t
+	base := ref * 100
 	pct := 10
 	if day < "2015-06-01" {
 		pct = 7
 	}
-	up := base * (100 + pct) / 100
-	down := (base*(100-pct) + 99) / 100
+	up := int(math.Floor(base*float64(100+pct)/100 + 1e-7))
+	down := int(math.Ceil(base*float64(100-pct)/100 - 1e-7))
 	up -= up % tick(up)
 	step := tick(down)
 	down = (down + step - 1) / step * step
-	return float64(max(base+t, up)) / 100, float64(max(1, min(base-tick(base-1), down))) / 100
+	if float64(up) <= base {
+		n := int(math.Floor(base))
+		up = n + tick(n) - n%tick(n)
+	}
+	if float64(down) >= base {
+		n := int(math.Ceil(base)) - 1
+		down = n - n%tick(n)
+	}
+	return float64(up) / 100, float64(max(1, down)) / 100
 }

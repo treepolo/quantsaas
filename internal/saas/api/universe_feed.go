@@ -90,9 +90,12 @@ func (t *fetchUniverse) Step(i int) (string, any, any, error) {
 		return "", nil, nil, e
 	}
 	if r.Symbol != "" && len(b.Quotes) > 0 {
-		a, err := universefeed.Actions(context.Background(), b.Quotes[0].Market+"/"+r.Symbol, r.Date, time.Now())
+		a, err := universefeed.ActionsThrough(context.Background(), b.Quotes[0].Market+"/"+r.Symbol, r.Date, r.End, time.Now())
 		if err == nil {
 			b.Corporate = &a
+			for _, n := range a.Notices {
+				b.Gaps = append(b.Gaps, universefeed.Gap{Date: n.First, Symbol: r.Symbol, Reason: n.Reason + " ～" + n.Last})
+			}
 		} else {
 			b.Gaps = append(b.Gaps, universefeed.Gap{Date: r.Date, Symbol: r.Symbol, Reason: "權息未取得：" + err.Error()})
 		}

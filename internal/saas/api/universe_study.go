@@ -123,7 +123,7 @@ func studyBuilder(kind string) universeBuilder {
 				s.vintage[p.Hash] = time.UnixMilli(m.RetrievedMS).UTC().Format(time.DateOnly)
 				if a := m.Corporate; a != nil && m.Request.Symbol != "" {
 					k := p.Market + "/" + m.Request.Symbol
-					if old := s.spec.Corporate[k]; old.Source == "" || old.First > a.First && old.Last <= a.Last {
+					if old := s.spec.Corporate[k]; old.Source == "" || old.First > a.First && old.Last <= a.Last && (a.Audit != "" || old.Audit == "") {
 						s.spec.Corporate[k] = *a
 					}
 				}
@@ -213,6 +213,25 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			return nil, fmt.Errorf("%s %s 行情重複", key, q.Date)
 		}
 		a := s.spec.Corporate[key]
+		if q.Market == "TW" {
+			if a.Source != "" && a.Audit == "" {
+				s.warn("舊權息未經官方核對，請重新帶入 "+key, q.Date)
+			}
+			for _, n := range a.Notices {
+				if n.First <= q.Date && (n.Last >= q.Date || prior.Date != "" && prior.Date < n.First) {
+					s.warn(n.Reason+" "+key, q.Date)
+				}
+			}
+			if !act.NoLimit && act.Upper == 0 && act.Lower == 0 {
+				for _, v := range a.Events {
+					if v.Day == q.Date && v.Official != "" {
+						act.Upper = v.Upper
+						act.Lower = v.Lower
+						break
+					}
+				}
+			}
+		}
 		if a.Source == "" || q.Date < a.First || q.Date > a.Last {
 			s.warn("權息未覆蓋 "+key, q.Date)
 		} else {

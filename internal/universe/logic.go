@@ -248,6 +248,9 @@ func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 	d.recordMoves()
 	for id := range d.eligible {
 		if _, ok := d.ev.quotes[id]; !ok {
+			if _, missing := d.ev.absent[id]; missing {
+				continue
+			}
 			delete(d.eligible, id)
 			delete(d.active, id)
 		}

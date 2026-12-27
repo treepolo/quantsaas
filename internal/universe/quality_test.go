@@ -103,3 +103,109 @@ func TestReopenAndNewWeight(t *testing.T) {
 		t.Fatal(o)
 	}
 }
+
+func edgePlan() Plan {
+	p := fixture()
+	p.Nodes = append(p.Nodes, Expr{ID: "threshold", Op: "constant", Value: 10}, Expr{ID: "enter", Op: "gt", Args: []string{"c", "threshold"}}, Expr{ID: "leave", Op: "lt", Args: []string{"c", "threshold"}})
+	p.Routes[0].Model.Engines[0].Factors[0] = Factor{"enter", "leave"}
+	return p
+}
+func TestGapResumeNoSell(t *testing.T) {
+	for _, n := range []int{1, 26} {
+		b, err := NewBook(edgePlan(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		day := func(i int) string { return time.Date(2024, 1, i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly) }
+		for i := 1; i <= n+4; i++ {
+			rows := []Price{bar("B", 8)}
+			if i <= 2 || i > n+2 {
+				price := 10.
+				if i == 1 {
+					price = 11
+				}
+				rows = append(rows, bar("A", price))
+			}
+			if e := b.Step(Frame{day(i), rows}, 1); e != nil {
+				t.Fatal(e)
+			}
+			if i >= 3 && i <= n+2 {
+				if _, exists := b.d.ev.quotes["A"]; exists {
+					t.Fatal("ranked while missing")
+				}
+				for _, o := range b.deferred {
+					if _, ok := o.weights["A"]; ok {
+						t.Fatal("order on missing day")
+					}
+				}
+			}
+		}
+		r := b.Result()
+		if len(r.Gaps) != 1 || r.Gaps[0].First != day(3) || r.Gaps[0].Last != day(n+2) || r.Trades != 1 || r.Ledger[n+2].Goal["A"] != 1 || r.Ledger[n+3].Held["A"] != 10 {
+			t.Fatal(n, r.Gaps, r.Trades)
+		}
+	}
+}
+func TestCloseRelock(t *testing.T) {
+	for _, side := range []float64{1, -1} {
+		x := bar("A", 10)
+		x.Low = 9
+		x.High = 11
+		x.Upper = 11
+		x.Lower = 9
+		x.Close = 10 + side
+		if (Plan{Execution: "open"}).blocked(x, side) || !(Plan{Execution: "close"}).blocked(x, side) || (Plan{Execution: "close"}).blocked(x, -side) {
+			t.Fatal(side)
+		}
+	}
+	p := fixture()
+	p.Execution = "close"
+	b, _ := NewBook(p, true)
+	for i, x := range []Price{bar("A", 10), bar("A", 11), bar("A", 10), bar("A", 9)} {
+		if i == 1 {
+			x.Upper = 11
+			x.Open = 10
+			x.Low = 10
+		}
+		if i == 3 {
+			x.Lower = 9
+			x.Open = 10
+			x.High = 10
+		}
+		rows := []Price{x}
+		if i >= 2 {
+			rows = append(rows, bar("B", 20))
+		}
+		if e := b.Step(Frame{time.Date(2024, 1, i+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), rows}, 1); e != nil {
+			t.Fatal(e)
+		}
+	}
+	l := b.Result().Ledger
+	if l[1].Held["A"] != 0 || l[2].Held["A"] != 10 || l[3].Held["A"] != 10 {
+		t.Fatal(l)
+	}
+}
+func TestWarmupCannotTruncateState(t *testing.T) {
+	for _, start := range []int{0, 1} {
+		b, _ := NewBook(edgePlan(), true)
+		for i := start; i <= 201; i++ {
+			x := bar("A", 10)
+			if i == 0 {
+				x = bar("A", 11)
+			}
+			f := Frame{time.Date(2023, 1, i+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), []Price{x}}
+			var e error
+			if i == 201 {
+				e = b.Step(f, 1)
+			} else {
+				e = b.Warm(f)
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+		if b.Result().Trades != 1-start {
+			t.Fatal("lost early entry", start)
+		}
+	}
+}

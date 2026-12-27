@@ -42,6 +42,7 @@ type history struct {
 	Age  int
 }
 type evaluator struct {
+	absent   map[string]Price
 	markets  map[string]bool
 	nodes    []Expr
 	memory   map[string]map[string]*history
@@ -160,12 +161,24 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 		open[p.Market] = true
 		fresh[p.Symbol] = true
 	}
+	if e.absent == nil {
+		e.absent = map[string]Price{}
+	}
+	for id, p := range e.absent {
+		if p.Last != "" && p.Last < frame.Day {
+			delete(e.absent, id)
+		}
+	}
 	for id, p := range e.quotes {
+		if open[p.Market] && !fresh[id] && (p.Last == "" || p.Last >= frame.Day) {
+			e.absent[id] = p
+		}
 		if (p.Last != "" && p.Last < frame.Day) || (open[p.Market] && !fresh[id]) {
 			delete(e.quotes, id)
 		}
 	}
 	for _, p := range frame.Bars {
+		delete(e.absent, p.Symbol)
 		e.quotes[p.Symbol] = p
 	}
 	for _, n := range e.nodes {

@@ -7,6 +7,7 @@ import (
 	"quantsaas/internal/saas/store"
 	feed "quantsaas/internal/saas/universefeed"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -141,13 +142,13 @@ func (q *universeQueue) dataset(c *gin.Context) {
 	for _, k := range keys {
 		r := ranges[k]
 		a := corporate[k]
-		if a.Source != "" && a.First <= r[0] && a.Last >= r[1] {
+		if a.Source != "" && a.First <= r[0] && a.Last >= r[1] && (!strings.HasPrefix(k, "TW/") || a.Audit != "") {
 			continue
 		}
 		if c.Request.Context().Err() != nil {
 			return
 		}
-		if snap, err := feed.Actions(c.Request.Context(), k, r[0], time.Now()); err == nil {
+		if snap, err := feed.ActionsThrough(c.Request.Context(), k, r[0], r[1], time.Now()); err == nil {
 			corporate[k] = snap
 		}
 	}

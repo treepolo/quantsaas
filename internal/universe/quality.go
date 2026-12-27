@@ -87,6 +87,9 @@ func (b *Book) checkGaps(f Frame) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		delete(b.pending, id)
+		for _, o := range b.deferred {
+			delete(o.weights, id)
+		}
 		b.gaps[id] = len(b.report.Gaps)
 		b.report.Gaps = append(b.report.Gaps, Gap{id, f.Day, f.Day, b.positions[id] != 0})
 	}

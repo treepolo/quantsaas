@@ -142,6 +142,10 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 				}
 				for id, w := range order.weights {
 					if b.markets[id] == market {
+						if _, missing := b.gaps[id]; missing {
+							delete(order.weights, id)
+							continue
+						}
 						b.pending[id] = w
 						delete(order.weights, id)
 					}
@@ -201,7 +205,7 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 		line.Held = cloneVector(b.positions)
 		line.Marks = cloneVector(b.marks)
 		for id, ok := range b.d.eligible {
-			if ok {
+			if _, missing := b.d.ev.absent[id]; ok && !missing {
 				line.Eligible = append(line.Eligible, id)
 			}
 		}
@@ -229,6 +233,13 @@ func lotFor(p Plan, x Price) int {
 }
 func blocked(x Price, want float64) bool {
 	return !x.Tradable || x.Settlement != nil || want > 0 && (x.NoBuy || x.ObserveOnly || x.Upper > 0 && x.Low >= x.Upper) || want < 0 && (x.NoSell || x.Lower > 0 && x.High <= x.Lower)
+}
+func (p Plan) blocked(x Price, want float64) bool {
+	if p.Execution == "close" {
+		x.Low = x.Close
+		x.High = x.Close
+	}
+	return blocked(x, want)
 }
 func fxRate(p Plan, x Price) float64 {
 	if x.Foreign {
@@ -275,7 +286,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 			}
 			requested[id] = nav*b.pending[id]/b.marks[id] - b.positions[id]
 			delta[id] = units(nav*b.pending[id]/b.marks[id], lotFor(p, x)) - b.positions[id]
-			if x.Tradable && !x.NoBuy && !x.ObserveOnly && x.Settlement == nil && delta[id] > 0 {
+			if x.Tradable && !x.NoBuy && !x.ObserveOnly && x.Settlement == nil && delta[id] > 0 && (p.Execution != "close" || !p.blocked(x, delta[id])) {
 				rate, _ := p.charge(x, true)
 				need += delta[id] * b.marks[id] * (1 + p.Slippage) * (1 + rate + fxRate(p, x))
 			}
@@ -295,7 +306,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 				if buy {
 					dx = units(dx*scale, lotFor(p, x))
 				}
-				if blocked(x, want) {
+				if p.blocked(x, want) {
 					dx = 0
 				}
 				px := b.marks[id] * (1 + math.Copysign(p.Slippage, dx))
@@ -321,7 +332,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 					b.report.Turnover += math.Abs(dx) * px / nav
 				}
 				reason := ""
-				if blocked(x, want) {
+				if p.blocked(x, want) {
 					reason = "交易受限"
 				} else if want != dx {
 					reason = "可用資金或交易單位"
@@ -334,7 +345,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 		// A cost- or lot-limited fill is final. Only a closed market or
 		// non-tradable instrument keeps an outstanding target between reviews.
 		for _, x := range rows {
-			if !blocked(x, delta[x.Symbol]) || delta[x.Symbol] == 0 {
+			if !p.blocked(x, delta[x.Symbol]) || delta[x.Symbol] == 0 {
 				delete(b.pending, x.Symbol)
 			}
 		}
@@ -387,6 +398,9 @@ func (b *Book) signal(f Frame, ready int64) (vector, bool, error) {
 		} else {
 			w := cloneVector(target)
 			for id := range b.markets {
+				if _, missing := b.gaps[id]; missing {
+					continue
+				}
 				if _, ok := w[id]; !ok {
 					w[id] = 0
 				}
