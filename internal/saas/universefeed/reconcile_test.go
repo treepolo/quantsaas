@@ -105,3 +105,21 @@ func TestPendingRefill(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+func TestPaidWithFreeShares(t *testing.T) {
+	r := []string{"113/07/10", "X", "", "100", "85", "", "", "", "", "95", "75", "", "", "3", "100", "50000"}
+	d, ok := officialEvent(context.Background(), "exDailyQ", r)
+	if !ok || !d.PaidIssue || d.Split != 1.1 || d.Dividend != 3 || d.SignalFactor != 100./85 {
+		t.Fatal(d)
+	}
+	c := Corporate{}
+	c.mergeOfficial(d, ok)
+	s, v, _ := c.At("2024-07-09", d.Day, d.Day)
+	if len(c.Pending) != 0 || len(c.Notices) == 0 || math.Abs(s*v-3) > 1e-8 {
+		t.Fatal(c)
+	}
+	r[13], r[14] = "0", "0"
+	d, ok = officialEvent(context.Background(), "exDailyQ", r)
+	if !ok || !d.PaidIssue || d.Split != 0 || d.Dividend != 0 {
+		t.Fatal(d)
+	}
+}

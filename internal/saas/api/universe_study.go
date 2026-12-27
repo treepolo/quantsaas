@@ -213,6 +213,7 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			return nil, fmt.Errorf("%s %s 行情重複", key, q.Date)
 		}
 		a := s.spec.Corporate[key]
+		var signalFactor float64
 		if q.Market == "TW" {
 			if a.Source != "" && a.Audit == "" {
 				s.warn("舊權息未經官方核對，請重新帶入 "+key, q.Date)
@@ -239,6 +240,14 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 				return nil, fmt.Errorf("%s %s 配股比例未完成，請補抓明細後重新帶入", key, missing)
 			}
 			split, dividend, mul := a.At(prior.Date, q.Date, sample.vintage)
+			for _, v := range a.Events {
+				if v.SignalFactor > 0 && !v.Incomplete && v.Day <= q.Date && (v.Day == q.Date || prior.Date != "" && v.Day > prior.Date) {
+					if signalFactor == 0 {
+						signalFactor = 1
+					}
+					signalFactor *= v.SignalFactor
+				}
+			}
 			if act.Split == 0 {
 				act.Split = split
 			}
@@ -323,7 +332,7 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 				act.Lower = 0
 			}
 		}
-		days[q.Date] = append(days[q.Date], u.Price{Upper: act.Upper, Lower: act.Lower, Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly || s.observe[id], NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
+		days[q.Date] = append(days[q.Date], u.Price{SignalFactor: signalFactor, Upper: act.Upper, Lower: act.Lower, Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly || s.observe[id], NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
 	}
 	needed := map[string]bool{}
 	for k := range s.spec.Members {

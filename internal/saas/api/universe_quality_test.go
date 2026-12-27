@@ -7,6 +7,7 @@ import (
 	"os"
 	feed "quantsaas/internal/saas/universefeed"
 	u "quantsaas/internal/universe"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,5 +148,52 @@ func TestUniverseLiveSplit(t *testing.T) {
 			t.Fatal(key, ref, last.Marks[key], last.Actions[key].Split, last.Benchmark, before.Benchmark, last.Equity, before.Equity)
 		}
 		t.Logf("%s %s %.3f -> %s %.3f equity ratio %.6f reference %.6f", key, before.Day, ref, last.Day, last.Marks[key], last.Equity/before.Equity, last.Benchmark/before.Benchmark)
+	}
+}
+
+func TestUniversePaidRights(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var s universeSpec
+	if err := json.Unmarshal([]byte(`{"Trial":{"Plan":{"Capital":404,"Lot":1,"Benchmark":"test","Overlap":"reject","Gap":"cash","Nodes":[{"ID":"c","Op":"close"},{"ID":"yes","Op":"constant","Value":1},{"ID":"no","Op":"constant"}],"Routes":[{"When":"yes","Model":{"Rule":"or","Missing":"skip","Engines":[{"Entry":"or","Exit":"and","Factors":[{"Entry":"yes","Exit":"no"}]}]}}],"Allocation":{"Score":"c","Weight":"yes","Exposure":"yes","Compare":"eligible","Shortage":"cash","Schedule":"daily","Limit":1}}},"Search":{"Method":"adaptive","Budget":2,"Axes":[{"Path":"Plan.Allocation.Limit","Values":[1,2]}]},"Members":{"TW/8478":"8478"},"BaseCurrency":"TWD","Start":"2020-01-01","End":"2020-01-03","Role":"train"}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Start, s.End = "2024-07-08", "2024-07-10"
+	s.Search = u.Search{Method: "full"}
+	s.ReferenceKey = "TW/8478"
+	s.Trial.Plan.Benchmark = s.ReferenceKey
+	a := feed.Corporate{First: s.Start, Last: s.End, Source: "TWSE", Audit: "TWT49U", Revision: feed.ActionRevision, Events: []feed.Distribution{{Day: s.End, Official: "TWT49U", Dividend: 12, PaidIssue: true, SignalFactor: 397 / 381.8}}, Notices: []feed.Notice{{First: s.End, Last: s.End, Reason: "不認購"}}}
+	if os.Getenv("U7") == "1" {
+		var err error
+		a, err = feed.ActionsThrough(context.Background(), s.ReferenceKey, s.Start, s.End, time.Now())
+		if err != nil || len(a.Pending) > 0 {
+			t.Fatal(err, a.Pending)
+		}
+	}
+	for _, closePx := range []float64{381.8, 394} {
+		b := feed.Batch{Corporate: &a}
+		for i, r := range [][4]float64{{403, 404.5, 392.5, 403}, {404, 404, 394, 397}, {390, 403.5, math.Min(closePx, 390), closePx}} {
+			b.Quotes = append(b.Quotes, feed.Quote{Market: "TW", Symbol: "8478", Source: "finmind-tw", Basis: "raw", Date: []string{s.Start, "2024-07-09", s.End}[i], Open: r[0], High: r[1], Low: r[2], Close: r[3]})
+		}
+		h, err := universeArchive(1).Save(feed.Request{Source: "finmind-tw", Symbol: "8478", Date: s.Start, End: s.End}, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Manifests = []string{h}
+		raw, _ := json.Marshal(s)
+		task, err := studyBuilder("portfolio")(1, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, out, tr, err := task.(*studyTask).evaluate(0, true)
+		if err != nil || state != "valid" {
+			t.Fatal(err, state, out)
+		}
+		l := tr.([]u.Ledger)
+		last := l[len(l)-1]
+		signal := last.Signals["c"]["8478"]
+		t.Log(state, closePx, last.Equity, last.Income, signal, out.(studySummary).Warnings)
+		if last.Held["8478"] != 1 || last.Income["8478"] != 12 || math.Abs(last.Equity-closePx-12) > 1e-7 || math.Abs(signal-closePx*397/381.8) > 1e-7 || !strings.Contains(strings.Join(out.(studySummary).Warnings, ""), "不認購") {
+			t.Fatal(last)
+		}
 	}
 }

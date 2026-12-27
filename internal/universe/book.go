@@ -365,16 +365,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 func (b *Book) signal(f Frame, ready int64) (vector, bool, error) {
 	signals := Frame{Day: f.Day, Bars: append([]Price(nil), f.Bars...)}
 	for i, x := range signals.Bars {
-		scale := b.scale[x.Symbol]
-		if scale == 0 {
-			scale = 1
-		}
-		if x.Split > 0 {
-			scale *= x.Split
-		}
-		if x.Dividend > 0 {
-			scale *= 1 + x.Dividend/x.Close
-		}
+		scale := x.signalScale(b.scale[x.Symbol])
 		b.scale[x.Symbol] = scale
 		x.Open *= scale
 		x.Close *= scale

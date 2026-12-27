@@ -20,6 +20,7 @@ type Expr struct {
 	Value                   float64
 }
 type Price struct {
+	SignalFactor                                  float64 `json:",omitempty"`
 	Upper, Lower                                  float64
 	OpenMS, KnownMS                               int64
 	Symbol, Market                                string
@@ -539,4 +540,22 @@ func scalar(n Expr, p Price, o [3]float64, h *history) float64 {
 		return t / float64(size)
 	}
 	return na
+}
+
+// Paid rights are not cash income. The official ratio already incorporates
+// both the free distribution and the effect of the subscription rights.
+func (p Price) signalScale(scale float64) float64 {
+	if scale == 0 {
+		scale = 1
+	}
+	if p.SignalFactor > 0 {
+		return scale * p.SignalFactor
+	}
+	if p.Split > 0 {
+		scale *= p.Split
+	}
+	if p.Dividend > 0 {
+		scale *= 1 + p.Dividend/p.Close
+	}
+	return scale
 }

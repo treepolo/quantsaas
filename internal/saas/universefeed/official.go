@@ -142,9 +142,8 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		if len(row) < 7 {
 			return d, false
 		}
-		if paid, _ := number(row[6]); paid > 0 {
-			return d, false
-		}
+		paid, _ := number(row[6])
+		d.PaidIssue = paid > 0
 		cash, shares = row[2], row[4]
 	case "TWTAUU":
 		row := detail(ctx, "reducation/TWTAVUDetail", "FILE_DATE", r[10], func(row []string) bool {
@@ -156,9 +155,8 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		if len(row) < 7 {
 			return d, false
 		}
-		if paid, _ := number(row[6]); paid > 0 {
-			return d, false
-		}
+		paid, _ := number(row[6])
+		d.PaidIssue = paid > 0
 		shares, cash = row[3], row[4]
 		extra, _ := number(row[5])
 		d.Dividend = extra
@@ -166,9 +164,11 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		if len(r) < 16 {
 			return d, false
 		}
-		if paid, _ := number(r[15]); paid > 0 {
+		paid, ok := number(r[15])
+		if !ok {
 			return d, false
 		}
+		d.PaidIssue = paid > 0
 		cash, shares = r[13], r[14]
 	case "revivt":
 		s := tags.ReplaceAllString(r[10], " ")
@@ -195,6 +195,15 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		d.Split = n / 1000
 	} else if n > 0 {
 		d.Split = 1 + n/1000
+	}
+	if d.PaidIssue {
+		before, b := number(r[3])
+		ref, a := number(r[4])
+		if !b || !a || before <= 0 || ref <= 0 {
+			return d, false
+		}
+		d.SignalFactor = before / ref
+		return d, true
 	}
 	if source == "TWT49U" && !matchesReference(r, d.Dividend, max(1., d.Split)) {
 		return d, false
@@ -232,6 +241,9 @@ func (c *Corporate) mergeOfficial(d Distribution, complete bool) {
 	notice := func(reason string) { c.Notices = append(c.Notices, Notice{d.Day, d.Day, d.Official + reason}) }
 	if !complete {
 		notice(" 未完成，請單獨補抓 " + firstDate(d) + " 明細或人工核對股數與現金")
+	}
+	if d.PaidIssue && complete {
+		notice(" 有償現金增資，假設不認購，僅計入無償股數與現金，訊號按官方參考價還原")
 	}
 	if idx < len(c.Events) && c.Events[idx].Day == d.Day {
 		old := c.Events[idx]

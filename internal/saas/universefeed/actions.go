@@ -25,8 +25,11 @@ type Corporate struct {
 	Events                                []Distribution
 }
 type Distribution struct {
-	OfficialDay     string `json:",omitempty"`
-	Incomplete      bool   `json:",omitempty"`
+	// The official ex-rights ratio is for signal continuity only. No paid shares are purchased.
+	PaidIssue       bool    `json:",omitempty"`
+	SignalFactor    float64 `json:",omitempty"`
+	OfficialDay     string  `json:",omitempty"`
+	Incomplete      bool    `json:",omitempty"`
 	Upper, Lower    float64
 	Official        string `json:",omitempty"`
 	Day             string

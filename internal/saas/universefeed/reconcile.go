@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const ActionRevision = 2
+const ActionRevision = 3
 
 type PendingAction struct{ Source, First, Last string }
 
