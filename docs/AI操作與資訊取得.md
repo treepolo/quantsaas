@@ -1,6 +1,6 @@
 # AI 操作與資訊取得
 
-2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，8621bdb 已通過本機正式登入及部分 API 驗證。其他模組仍依各自規劃。
+2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，c74cf61 已通過本機正式登入及部分 API 驗證。其他模組仍依各自規劃。
 
 ## 已確認
 
@@ -18,7 +18,7 @@ AI 大量參與構思、觀察與判斷。正式 API 與 CLI 須能查詢證據�
 - 預設傳回精簡結構化摘要。支援指定欄位、分頁、比較、按編號追查細節。保留期間、基準、單位、資料角色、實際覆蓋、異常與未計算數量。限制單次回傳量不得改變研究範圍或丟棄結果。
 - 驗收以新聊天室完成真實任務為準，記錄所需呼叫次數、傳輸文字量、人工介入及是否需讀取長日誌。驗證能直接取得摘要並追到原始證據，與人類工作台指向同一份結果。
 
-## 全市場命令入口（開發中，尚未部署）
+## 全市場命令入口（版本依 capabilities 判斷）
 
 PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登入。正式路由 /api/v1/lab/universe，研究連結 /universe?tab=records&run=17&step=0 對應 R17/C0。候選自零開始，研究編號與舊工作台分開。
 
@@ -27,7 +27,7 @@ PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登�
 - notes、note 讀寫研究脈絡，保留 Author（AI 或 human）、Kind、Body、Evidence、Candidate、Symbol、Date。跨對話先讀摘要及必要筆記。
 - CLI 不提供行情授權。缺金鑰不得改抓不同市場冒充原工作。正式驗收涵蓋範圍見[整合紀錄](全市場個股研究軟體規劃.md)，不含全市場全量回測。
 
-開發版新增 capabilities 查能力，batch -Json '[12,15]' 依序提交既有預估。trace -Id 研究編號 -Offset 候選編號 可加 -Symbol、-Date、-From、-Limit 分頁查已存明細。估算的 Changed 是相對父設定的頂層變動，Space 為母體，Total 為本次覆蓋量。
+universe-2 使用 capabilities 查能力，legacy -Id 舊成品編號 只轉換受支援的訊號，batch -Json '[12,15]' 依序提交既有預估。trace -Id 研究編號 -Offset 候選編號 可加 -Symbol、-Date、-From、-Limit 分頁查已存明細。估算的 Changed 是相對父設定的頂層變動，Space 為母體，Total 為本次覆蓋量。
 
 ## 全市場資料接續
 
