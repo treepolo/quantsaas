@@ -100,6 +100,24 @@ func TestUniverseIsolation(t *testing.T) {
 	if err := db.First(&legacy, 1).Error; err != nil || legacy.Version != "universe-1" {
 		t.Fatal("old version overwritten", err)
 	}
+	// A partial run must retain its first result and reject a different calculator.
+	partial := store.UniverseRun{Owner: 1, Version: "universe-1", Kind: "inventory", Digest: "old-partial", Input: []byte("{}"), Status: "queued", Done: 1, Total: 2}
+	if err := db.Create(&partial).Error; err != nil {
+		t.Fatal(err)
+	}
+	prior := store.UniverseResult{RunID: partial.ID, Step: 0, State: "valid", Summary: []byte(`{"symbol":"original"}`)}
+	if err := db.Create(&prior).Error; err != nil {
+		t.Fatal(err)
+	}
+	q.drain()
+	var retained []store.UniverseResult
+	if err := db.Where("run_id=?", partial.ID).Find(&retained).Error; err != nil || len(retained) != 1 || string(retained[0].Summary) != string(prior.Summary) {
+		t.Fatal("mixed versions", err)
+	}
+	var stopped store.UniverseRun
+	if err := db.First(&stopped, partial.ID).Error; err != nil || stopped.Status != "failed" || stopped.Done != 1 || stopped.Version != partial.Version || !strings.Contains(stopped.Message, "版本") {
+		t.Fatal("missing version rejection", err, stopped.Status)
+	}
 	owner = 2
 	for _, part := range []string{"", "/results", "/notes", "/trace/0"} {
 		call(fmt.Sprint("/runs/1", part), "", 404)
