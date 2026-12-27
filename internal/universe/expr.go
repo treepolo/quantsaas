@@ -52,7 +52,7 @@ var signatures = map[string]string{
 	"add": "ab", "sub": "ab", "mul": "ab", "div": "ab", "pow": "ab", "min": "ab", "max": "ab",
 	"gt": "ab", "lt": "ab", "ge": "ab", "le": "ab", "eq": "ab", "and": "ab", "or": "ab", "not": "a", "if": "abc",
 	"abs": "a", "neg": "a", "log": "a", "sqrt": "a", "exp": "a",
-	"lag": "a", "return": "a", "change": "a", "slope": "a", "sma": "a", "ema": "a", "sum": "a", "sd": "a", "peak": "a", "trough": "a", "drawdown": "a", "percentile": "a", "since": "a", "streak": "a", "rsi": "a",
+	"lag": "a", "return": "a", "change": "a", "slope": "a", "sma": "a", "emaFirst": "a", "ema": "a", "sum": "a", "sd": "a", "peak": "a", "trough": "a", "drawdown": "a", "percentile": "a", "since": "a", "streak": "a", "rsi": "a",
 	"correlation": "ab", "cov": "ab", "beta": "ab", "residual": "ab", "then": "ab", "cross": "ab",
 	"rank": "a", "pct": "a", "avg": "a", "median": "a", "quantile": "a", "z": "a", "dispersion": "a", "largest": "a", "smallest": "a", "count": "a", "weighted": "ab",
 }
@@ -106,7 +106,7 @@ func compile(nodes []Expr) (*evaluator, error) {
 	return ev, nil
 }
 func needsN(op string) bool {
-	return strings.Contains(" lag return change slope sma ema sum sd peak trough drawdown percentile rsi correlation cov beta residual then ", " "+op+" ")
+	return strings.Contains(" lag return change slope sma ema emaFirst sum sd peak trough drawdown percentile rsi correlation cov beta residual then ", " "+op+" ")
 }
 func in(scope []string, p Price) bool {
 	if len(scope) == 0 {
@@ -414,6 +414,18 @@ func scalar(n Expr, p Price, o [3]float64, h *history) float64 {
 			return na
 		}
 		return float64(h.Age)
+	case "emaFirst":
+		if h.Age < 0 {
+			h.Last = a
+		} else {
+			alpha := 2 / (float64(n.N) + 1)
+			h.Last = alpha*a + (1-alpha)*h.Last
+		}
+		h.Age++
+		if h.Age < n.N-1 {
+			return na
+		}
+		return h.Last
 	case "streak":
 		if a != 0 {
 			h.Last++

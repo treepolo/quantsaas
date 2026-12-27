@@ -35,6 +35,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 		c.JSON(200, gin.H{"version": universeVersion, "tasks": []string{"inventory", "fetch", "events", "portfolio", "method", "product", "replay"}, "search": []string{"full", "region", "custom", "adaptive", "uniform", "random"}, "page": 200, "event_role": "train"})
 	})
 	g.GET("/sources", q.sources)
+	g.GET("/legacy/:product", q.legacy)
 	g.GET("/directory/:source", universeDirectory)
 	g.POST("/dataset", q.dataset)
 	g.GET("/runs", func(c *gin.Context) {
@@ -150,6 +151,18 @@ func (q *universeQueue) estimate(c *gin.Context) {
 			base[k] = v
 		}
 		req.Input = base
+	}
+	if req.Kind == "product" {
+		var source uint
+		if json.Unmarshal(req.Input["Run"], &source) != nil || source == 0 {
+			c.Status(400)
+			return
+		}
+		var n int64
+		if q.db.Model(&store.UniverseRun{}).Where("id=? AND owner=? AND kind=?", source, owner, "portfolio").Count(&n).Error != nil || n != 1 {
+			c.JSON(422, gin.H{"error": "僅可保存交易方案，事件證據不可作成品"})
+			return
+		}
 	}
 	makeTask := q.builders[req.Kind]
 	if makeTask == nil || req.Input == nil {

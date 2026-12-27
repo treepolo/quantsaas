@@ -9,25 +9,40 @@ import (
 )
 
 type EventSpec struct {
-	Trigger         string
-	Horizon, Radius int
-	Threshold       float64
-	Direction       string
-	Seed            uint64
+	Trigger, Exit, Kind string
+	Lookback            int
+	Inspect             []string
+	Horizon, Radius     int
+	Threshold           float64
+	Direction           string
+	Seed                uint64
 }
 type Hit struct {
-	Symbol, Day, TriggerDay   string
-	Move, PriceError, Adverse float64
-	Lag                       *int
+	Kind, ExecutionDay, ExitDay string
+	ExecutionError, Capture     *float64
+	Control                     bool
+	Path                        []Sample `json:",omitempty"`
+	Symbol, Day, TriggerDay     string
+	Move, PriceError, Adverse   float64
+	Lag                         *int
 }
 type Events struct {
 	Triggers, Controls, Opportunities, Hits, RandomHits, Incomplete int
 	Cases                                                           []Hit
 }
+type Sample struct {
+	Day                    string
+	Price                  float64
+	Trigger, Control, Exit bool
+	Indicators             vector
+}
 type point struct {
-	day     string
-	price   float64
-	trigger bool
+	open                     float64
+	tradable, sellable, exit bool
+	values                   vector
+	day                      string
+	price                    float64
+	trigger                  bool
 }
 
 func validFrame(f Frame, prior string) error {
@@ -46,6 +61,8 @@ func validFrame(f Frame, prior string) error {
 
 // Explore is passed training frames only. No labels enter the evaluator.
 type EventScan struct {
+	Detail   bool
+	scale    vector
 	spec     EventSpec
 	ev       *evaluator
 	prior    string
@@ -58,10 +75,24 @@ func NewEventScan(nodes []Expr, s EventSpec) (*EventScan, error) {
 	if e != nil {
 		return nil, e
 	}
+	switch s.Kind {
+	case "", "pivot", "move", "trigger":
+	case "breakout", "acceleration", "slowdown", "reversal":
+		if s.Lookback <= 0 {
+			return nil, errors.New("事件需正回看期")
+		}
+	default:
+		return nil, errors.New("未知價格事件")
+	}
+	for _, k := range append(append([]string{}, s.Inspect...), s.Exit) {
+		if k != "" && ev.memory[k] == nil {
+			return nil, errors.New("未知觀察指標或離場")
+		}
+	}
 	if ev.memory[s.Trigger] == nil || s.Horizon <= 0 || s.Radius < 0 || s.Threshold < 0 || s.Direction != "up" && s.Direction != "down" {
 		return nil, errors.New("無效的事件定義")
 	}
-	return &EventScan{spec: s, ev: ev, paths: map[string][]point{}}, nil
+	return &EventScan{scale: vector{}, spec: s, ev: ev, paths: map[string][]point{}}, nil
 }
 func (scan *EventScan) Add(training []Frame) error {
 	for _, f := range training {
@@ -69,13 +100,40 @@ func (scan *EventScan) Add(training []Frame) error {
 			return e
 		}
 		scan.prior = f.Day
-		signals := scan.ev.next(f)[scan.spec.Trigger]
-		for _, p := range f.Bars {
+		adjusted := Frame{Day: f.Day, Bars: append([]Price(nil), f.Bars...)}
+		for i, p := range adjusted.Bars {
+			factor := scan.scale[p.Symbol]
+			if factor == 0 {
+				factor = 1
+			}
+			if p.Split > 0 {
+				factor *= p.Split
+			}
+			scan.scale[p.Symbol] = factor
+			p.Close *= factor
+			p.Open *= factor
+			p.Low *= factor
+			p.High *= factor
+			adjusted.Bars[i] = p
+		}
+		values := scan.ev.next(adjusted)
+		signals := values[scan.spec.Trigger]
+		for _, p := range adjusted.Bars {
 			on := signals[p.Symbol] != 0
 			if on {
 				scan.triggers++
 			}
-			scan.paths[p.Symbol] = append(scan.paths[p.Symbol], point{f.Day, p.Close, on})
+			scan.paths[p.Symbol] = append(scan.paths[p.Symbol], point{day: f.Day, price: p.Close, trigger: on, open: p.Open, tradable: p.Tradable && !p.NoBuy, sellable: p.Tradable && !p.NoSell, exit: values[scan.spec.Exit][p.Symbol] != 0})
+			if scan.Detail {
+				path := scan.paths[p.Symbol]
+				x := &path[len(path)-1]
+				x.values = vector{}
+				for _, name := range scan.spec.Inspect {
+					if a, ok := values[name][p.Symbol]; ok {
+						x.values[name] = a
+					}
+				}
+			}
 		}
 	}
 	return nil
@@ -121,7 +179,7 @@ func (scan *EventScan) Result() (Events, error) {
 				continue
 			}
 			pivot := p.price
-			hit := Hit{Symbol: id, Day: p.day}
+			hit := Hit{Symbol: id, Day: p.day, Kind: s.Kind}
 			// Two monotone queues give both extrema in linear time per symbol.
 			for len(high) > 0 && high[0] <= i {
 				high = high[1:]
@@ -143,6 +201,42 @@ func (scan *EventScan) Result() (Events, error) {
 			a, b := sign*(path[high[0]].price/pivot-1), sign*(path[low[0]].price/pivot-1)
 			hit.Move = math.Max(0, math.Max(a, b))
 			hit.Adverse = math.Min(0, math.Min(a, b))
+			if s.Kind == "trigger" && !p.trigger {
+				continue
+			}
+			if s.Kind != "" && s.Kind != "pivot" && s.Kind != "move" && s.Kind != "trigger" {
+				if i < s.Lookback {
+					out.Incomplete++
+					continue
+				}
+				prior := sign * (pivot/path[i-s.Lookback].price - 1)
+				forward := sign * (path[i+s.Horizon].price/pivot - 1)
+				switch s.Kind {
+				case "breakout":
+					exceeded := true
+					for j := i - s.Lookback; j < i; j++ {
+						if sign*(pivot-path[j].price) <= 0 {
+							exceeded = false
+							break
+						}
+					}
+					if !exceeded {
+						continue
+					}
+				case "acceleration":
+					if prior <= 0 || forward/float64(s.Horizon) <= prior/float64(s.Lookback) {
+						continue
+					}
+				case "slowdown":
+					if prior <= 0 || forward/float64(s.Horizon) >= prior/float64(s.Lookback) {
+						continue
+					}
+				case "reversal":
+					if prior >= 0 || forward <= 0 {
+						continue
+					}
+				}
+			}
 			if hit.Move < s.Threshold {
 				continue
 			}
@@ -151,7 +245,7 @@ func (scan *EventScan) Result() (Events, error) {
 			left, right := i-min(i, s.Radius), i+min(len(path)-1-i, s.Radius)
 			for j := left; j <= right; j++ {
 				q := path[j]
-				if sign*(q.price-pivot) < 0 {
+				if (s.Kind == "" || s.Kind == "pivot") && sign*(q.price-pivot) < 0 {
 					local = false
 					break
 				}
@@ -165,6 +259,29 @@ func (scan *EventScan) Result() (Events, error) {
 			}
 			if !local {
 				continue
+			}
+			hit.Control = random
+			if scan.Detail {
+				for j := left; j <= max(right, i+s.Horizon); j++ {
+					z := path[j]
+					hit.Path = append(hit.Path, Sample{z.day, z.price, z.trigger, control[j], z.exit, z.values})
+				}
+			}
+			if hit.Lag != nil {
+				idx := i + *hit.Lag + 1
+				if idx < len(path) && path[idx].tradable {
+					x := path[idx].open/pivot - 1
+					hit.ExecutionError = &x
+					hit.ExecutionDay = path[idx].day
+					for j := idx; j < i+s.Horizon; j++ {
+						if path[j].exit && path[j+1].sellable && hit.Move > 0 {
+							capture := sign * (path[j+1].open - path[idx].open) / (pivot * hit.Move)
+							hit.Capture = &capture
+							hit.ExitDay = path[j+1].day
+							break
+						}
+					}
+				}
 			}
 			out.Opportunities++
 			if random {

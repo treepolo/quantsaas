@@ -51,7 +51,7 @@ func TestUniverseReplayChain(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		r := store.UniverseRun{Owner: 1, Input: data, Kind: kind, Version: universeVersion, Digest: kind, Status: "running", Total: task.Count(), CreatedAt: time.Now()}
+		r := store.UniverseRun{Owner: 1, Input: data, Kind: kind, Version: universeVersion, Digest: fmt.Sprint(kind, id), Status: "running", Total: task.Count(), CreatedAt: time.Now()}
 		if e = db.Create(&r).Error; e != nil {
 			t.Fatal(e)
 		}
@@ -71,4 +71,6 @@ func TestUniverseReplayChain(t *testing.T) {
 	run("portfolio", s, 1)
 	run("product", map[string]int{"Run": 1, "Candidate": 0}, 2)
 	run("method", methodSpec{Source: 1, Selection: "excess", Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-04", "2020-01-06", "2020-01-07", "2020-01-09"}}}, 3)
+	idx := 0
+	run("method", methodSpec{Source: 1, Selection: "fixed", Fixed: &idx, Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-04", "2020-01-06", "2020-01-07", "2020-01-09"}}}, 4)
 }

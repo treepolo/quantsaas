@@ -17,13 +17,15 @@ type Axis struct {
 	Values []json.RawMessage
 }
 type Search struct {
-	Method string
-	Axes   []Axis
-	Budget int
-	Seed   uint64
-	Custom []int
+	Branches [][]Axis
+	Method   string
+	Axes     []Axis
+	Budget   int
+	Seed     uint64
+	Custom   []int
 }
 type Explorer struct {
+	branches     []*Explorer
 	config       Search
 	base         []byte
 	Space, Count int
@@ -55,6 +57,21 @@ func NewExplorer(base any, s Search) (*Explorer, error) {
 			return nil, errors.New("搜尋空間超過整數容量，未執行")
 		}
 		x.Space *= len(a.Values)
+	}
+	if len(s.Branches) > 0 {
+		x.Space = 0
+		for _, branch := range s.Branches {
+			axes := append(append([]Axis{}, s.Axes...), branch...)
+			ex, err := NewExplorer(base, Search{Method: "full", Axes: axes})
+			if err != nil {
+				return nil, err
+			}
+			if ex.Space > math.MaxInt-x.Space {
+				return nil, errors.New("分支空間超過整數容量")
+			}
+			x.Space += ex.Space
+			x.branches = append(x.branches, ex)
+		}
 	}
 	switch s.Method {
 	case "full", "region":
@@ -102,10 +119,17 @@ func (x *Explorer) Next(step int) int {
 		return lo + x.rng.IntN(span)
 	case "adaptive", "random":
 		if x.config.Method == "adaptive" && step%2 == 1 && finite(x.score) {
-			stride := 1
-			for _, axis := range x.config.Axes {
+			stride, origin, axes := 1, 0, x.config.Axes
+			for _, b := range x.branches {
+				if x.best < origin+b.Space {
+					axes = b.config.Axes
+					break
+				}
+				origin += b.Space
+			}
+			for _, axis := range axes {
 				k := len(axis.Values)
-				v := x.best / stride % k
+				v := (x.best - origin) / stride % k
 				for _, d := range []int{-1, 1} {
 					if v+d >= 0 && v+d < k {
 						idx := x.best + d*stride
@@ -142,6 +166,12 @@ func (x *Explorer) Next(step int) int {
 func (x *Explorer) Resolve(index int, output any) (map[string]json.RawMessage, error) {
 	if index < 0 || index >= x.Space {
 		return nil, errors.New("候選索引越界")
+	}
+	for _, b := range x.branches {
+		if index < b.Space {
+			return b.Resolve(index, output)
+		}
+		index -= b.Space
 	}
 	params := map[string]json.RawMessage{}
 	var obj any

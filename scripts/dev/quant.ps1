@@ -1,5 +1,5 @@
 param(
- [ValidateSet('help','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product','daily')]
+ [ValidateSet('help','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product','daily')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
@@ -10,6 +10,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($Action -eq 'help') {
+ 'legacy -Id StudioProductId'
  'capabilities | batch -Json [estimateId,...] | trace -Id N -Offset candidate [-Symbol X -Date YYYY-MM-DD -From 0 -Limit 25]'
  'estimate -Json {kind,input,parent?} | run -Id N | list [-Offset beforeId]'
  'inspect -Id N [-InputSpec] | result -Id N [-Offset N -Limit 1..200] | trace -Id N -Offset candidate'
@@ -29,6 +30,7 @@ $base='http://127.0.0.1:8080/api/v1/lab/universe'
 $route="/runs/$Id"
 $method='GET'
 switch($Action) {
+ 'legacy' { $route="/legacy/$Id" }
  'capabilities' { $route='/capabilities' }
  'estimate' { $route='/estimate'; $method='POST' }
  'data' { $route='/sources' }

@@ -11,6 +11,8 @@ import (
 
 type methodWindow struct{ TrainStart, TrainEnd, ValidationStart, ValidationEnd, TestStart, TestEnd string }
 type methodSpec struct {
+	Fixed     *int
+	Decisions []string
 	Source    uint
 	Windows   []methodWindow
 	Selection string
@@ -38,6 +40,10 @@ func buildMethod(db *gorm.DB) universeBuilder {
 			return nil, errors.New("只能引用訓練設定")
 		}
 		switch m.request.Selection {
+		case "fixed":
+			if m.request.Fixed == nil || *m.request.Fixed < 0 {
+				return nil, errors.New("固定重測需指定空間索引")
+			}
 		case "excess", "drawdown":
 		default:
 			return nil, errors.New("需指定選法")
@@ -73,12 +79,21 @@ func (m *universeMethod) Step(i int) (string, any, any, error) {
 		}
 		return task.(*studyTask), nil
 	}
+	if m.request.Fixed != nil {
+		if m.request.Selection != "fixed" {
+			return "", nil, nil, errors.New("固定重測與重新尋優不可混用")
+		}
+		spec.Search.Method = "custom"
+		spec.Search.Custom = []int{*m.request.Fixed}
+		spec.Search.Budget = 1
+	}
 	train, e := build("train", w.TrainStart, w.TrainEnd)
 	if e != nil {
 		return "", nil, nil, e
 	}
 	best, score := -1, math.Inf(-1)
 	var trials []studySummary
+	failures := 0
 	var selected studySummary
 	for j := 0; j < train.Count(); j++ {
 		state, v, _, e := train.Step(j)
@@ -87,6 +102,9 @@ func (m *universeMethod) Step(i int) (string, any, any, error) {
 		}
 		s := v.(studySummary)
 		trials = append(trials, s)
+		if state == "failed" {
+			failures++
+		}
 		if state != "valid" {
 			continue
 		}
@@ -101,12 +119,19 @@ func (m *universeMethod) Step(i int) (string, any, any, error) {
 		}
 	}
 	if best < 0 {
+		if failures > 0 {
+			return "failed", map[string]any{"window": w, "error": "訓練計算失敗", "failed": failures}, trials, nil
+		}
 		return "conflict", map[string]any{"window": w, "error": "訓練期沒有可評估方案"}, trials, nil
 	}
 	spec.Search.Method = "custom"
 	spec.Search.Custom = []int{best}
 	spec.Search.Budget = 1
 	out := map[string]any{"window": w, "train": selected, "selection": m.request.Selection}
+	out["failed"] = failures
+	out["source"] = m.request.Source
+	out["decisions"] = m.request.Decisions
+	out["index"] = best
 	for _, f := range [][3]string{{"validation", w.ValidationStart, w.ValidationEnd}, {"test", w.TestStart, w.TestEnd}} {
 		run, e := build(f[0], f[1], f[2])
 		if e != nil {

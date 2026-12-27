@@ -97,12 +97,13 @@ func (q *universeQueue) lane(active *bool, kind int) {
 func (q *universeQueue) run(r store.UniverseRun) {
 	notify := watchResearch(r.ID)
 	state := "failed"
+	partial := 0
 	defer func() {
 		if recover() != nil {
 			state = "failed"
 			q.fail(r.ID, errors.New("計算意外中止"))
 		}
-		failures := 0
+		failures := partial
 		if state == "failed" {
 			failures = 1
 		}
@@ -150,6 +151,9 @@ func (q *universeQueue) run(r store.UniverseRun) {
 			return
 		}
 		row.State = status
+		if status == "failed" {
+			partial++
+		}
 		if row.Summary, e = json.Marshal(summary); e != nil {
 			q.fail(r.ID, e)
 			return

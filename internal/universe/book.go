@@ -1,8 +1,11 @@
 package universe
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"math"
 	"sort"
 	"time"
@@ -26,6 +29,7 @@ type Ledger struct {
 	Adjust                 bool
 }
 type Report struct {
+	LedgerDigest                                                string
 	References                                                  map[string]Reference `json:",omitempty"`
 	Stats                                                       Diagnostics
 	First, Last, Benchmark                                      string
@@ -34,6 +38,7 @@ type Report struct {
 	Ledger                                                      []Ledger `json:",omitempty"`
 }
 type Book struct {
+	proof                            hash.Hash
 	metrics                          diagnostics
 	deferred                         []decisionOrder
 	markets                          map[string]string
@@ -54,7 +59,7 @@ func NewBook(p Plan, detail bool) (*Book, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Book{d: d, scale: vector{}, cash: p.Capital, high: p.Capital, positions: vector{}, marks: vector{}, detail: detail, report: Report{Benchmark: p.Benchmark}}, nil
+	return &Book{proof: sha256.New(), d: d, scale: vector{}, cash: p.Capital, high: p.Capital, positions: vector{}, marks: vector{}, detail: detail, report: Report{Benchmark: p.Benchmark}}, nil
 }
 func (b *Book) value() float64 {
 	ids := make([]string, 0, len(b.positions))
@@ -196,6 +201,11 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	if e := b.account(f, eq, &line); e != nil {
 		return e
 	}
+	// Same path for search and replay. Include unfilled orders and each daily account close.
+	if err := json.NewEncoder(b.proof).Encode([]any{f.Day, eq, b.cash, benchmark, dd, line.Orders, target, adjust, line.Income, b.positions, b.pending}); err != nil {
+		return err
+	}
+	b.report.LedgerDigest = fmt.Sprintf("%x", b.proof.Sum(nil))
 	if b.detail {
 		line.Pending = cloneVector(b.pending)
 		line.Signals = map[string]vector{}

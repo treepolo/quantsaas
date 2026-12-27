@@ -24,6 +24,8 @@ type action struct {
 	Settlement             *float64
 }
 type universeSpec struct {
+	LegacyID         uint
+	LegacyDigest     string
 	History          map[string][]memberInterval
 	Calendar         map[string]map[string]sessionOverride
 	References       map[string]map[string]float64
@@ -209,7 +211,13 @@ type studySummary struct {
 }
 
 func (s *studyTask) Step(i int) (string, any, any, error) {
-	return s.evaluate(s.explorer.Next(i), false)
+	idx := s.explorer.Next(i)
+	state, value, detail, e := s.evaluate(idx, false)
+	if e != nil {
+		params, _ := s.explorer.Resolve(idx, &u.Trial{})
+		return "failed", studySummary{Metrics: u.Metrics{Index: idx, Params: params, Error: e.Error()}, Role: s.spec.Role, Period: s.spec.Start + ".." + s.spec.End}, nil, nil
+	}
+	return state, value, detail, nil
 }
 func (s *studyTask) evaluate(idx int, detail bool) (string, any, any, error) {
 	var trial u.Trial
@@ -225,6 +233,7 @@ func (s *studyTask) evaluate(idx int, detail bool) (string, any, any, error) {
 		if err != nil {
 			return invalid(err)
 		}
+		scan.Detail = detail
 		n := 0
 		for _, year := range s.years {
 			chunk, e := s.load(year)
