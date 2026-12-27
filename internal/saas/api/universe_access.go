@@ -93,13 +93,23 @@ func (q *universeQueue) trace(c *gin.Context) {
 				}
 				var obj map[string]json.RawMessage
 				json.Unmarshal(raw, &obj)
-				for _, k := range []string{"Held", "Goal", "Marks", "Income", "Pending", "Signals", "Reasons"} {
+				for _, k := range []string{"Held", "Goal", "Marks", "Income", "Pending", "Actions", "Reasons"} {
 					if data, ok := obj[k]; ok {
 						var m map[string]json.RawMessage
 						if json.Unmarshal(data, &m) == nil {
 							obj[k], _ = json.Marshal(m[symbol])
 						}
 					}
+				}
+				var signals map[string]map[string]float64
+				if json.Unmarshal(obj["Signals"], &signals) == nil {
+					view := map[string]float64{}
+					for k, v := range signals {
+						if x, ok := v[symbol]; ok {
+							view[k] = x
+						}
+					}
+					obj["Signals"], _ = json.Marshal(view)
 				}
 				var orders []json.RawMessage
 				json.Unmarshal(obj["Orders"], &orders)

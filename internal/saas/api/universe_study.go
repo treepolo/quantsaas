@@ -24,29 +24,31 @@ type action struct {
 	Settlement             *float64
 }
 type universeSpec struct {
-	LegacyID         uint
-	LegacyDigest     string
-	History          map[string][]memberInterval
-	Calendar         map[string]map[string]sessionOverride
-	References       map[string]map[string]float64
-	Trial            u.Trial
-	Search           u.Search
-	Manifests        []string
-	Members          map[string]string
-	Actions          map[string]map[string]action
-	Benchmark        map[string]float64
-	BaseCurrency     string
-	Start, End, Role string
+	Excluded, ObservationOnly []string
+	LegacyID                  uint
+	LegacyDigest              string
+	History                   map[string][]memberInterval
+	Calendar                  map[string]map[string]sessionOverride
+	References                map[string]map[string]float64
+	Trial                     u.Trial
+	Search                    u.Search
+	Manifests                 []string
+	Members                   map[string]string
+	Actions                   map[string]map[string]action
+	Benchmark                 map[string]float64
+	BaseCurrency              string
+	Start, End, Role          string
 }
 type studyTask struct {
-	spec      universeSpec
-	explorer  *u.Explorer
-	years     []int
-	parts     map[int][]feed.Partition
-	archive   feed.Archive
-	kind      string
-	cacheYear int
-	frames    []u.Frame
+	spec              universeSpec
+	explorer          *u.Explorer
+	years             []int
+	excluded, observe map[string]bool
+	parts             map[int][]feed.Partition
+	archive           feed.Archive
+	kind              string
+	cacheYear         int
+	frames            []u.Frame
 }
 
 func studyBuilder(kind string) universeBuilder {
@@ -59,6 +61,14 @@ func studyBuilder(kind string) universeBuilder {
 			return nil, e
 		}
 		spec := s.spec
+		s.excluded = map[string]bool{}
+		s.observe = map[string]bool{}
+		for _, id := range spec.Excluded {
+			s.excluded[id] = true
+		}
+		for _, id := range spec.ObservationOnly {
+			s.observe[id] = true
+		}
 		from, e := time.Parse(time.DateOnly, spec.Start)
 		if e != nil {
 			return nil, e
@@ -129,7 +139,7 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			key := q.Market + "/" + q.Symbol
 			span := s.spec.resolve(key, q.Date)
 			id := span.ID
-			if id == "" {
+			if id == "" || s.excluded[id] {
 				continue
 			}
 			act := s.spec.Actions[q.Date][id]
@@ -163,7 +173,7 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			if act.KnownMS > open && (act.Split != 0 || act.Dividend != 0 || act.Settlement != nil || act.RawMultiplier != 0) {
 				return nil, fmt.Errorf("%s %s 公司行動時間不明", id, q.Date)
 			}
-			days[q.Date] = append(days[q.Date], u.Price{Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly, NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
+			days[q.Date] = append(days[q.Date], u.Price{Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly || s.observe[id], NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
 		}
 	}
 	sort.Strings(dates)

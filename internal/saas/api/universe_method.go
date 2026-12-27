@@ -11,11 +11,12 @@ import (
 
 type methodWindow struct{ TrainStart, TrainEnd, ValidationStart, ValidationEnd, TestStart, TestEnd string }
 type methodSpec struct {
-	Fixed     *int
-	Decisions []string
-	Source    uint
-	Windows   []methodWindow
-	Selection string
+	Excluded, ObservationOnly []string
+	Fixed                     *int
+	Decisions                 []string
+	Source                    uint
+	Windows                   []methodWindow
+	Selection                 string
 }
 type universeMethod struct {
 	owner    uint
@@ -65,6 +66,8 @@ func (m *universeMethod) Count() int { return len(m.request.Windows) }
 func (m *universeMethod) Step(i int) (string, any, any, error) {
 	w := m.request.Windows[i]
 	spec := m.original
+	spec.Excluded = append(append([]string{}, spec.Excluded...), m.request.Excluded...)
+	spec.ObservationOnly = append(append([]string{}, spec.ObservationOnly...), m.request.ObservationOnly...)
 	build := func(role, start, end string) (*studyTask, error) {
 		spec.Role = role
 		spec.Start = start
@@ -124,6 +127,8 @@ func (m *universeMethod) Step(i int) (string, any, any, error) {
 		}
 		return "conflict", map[string]any{"window": w, "error": "訓練期沒有可評估方案"}, trials, nil
 	}
+	spec.Excluded = m.original.Excluded
+	spec.ObservationOnly = m.original.ObservationOnly
 	spec.Search.Method = "custom"
 	spec.Search.Custom = []int{best}
 	spec.Search.Budget = 1
@@ -132,6 +137,8 @@ func (m *universeMethod) Step(i int) (string, any, any, error) {
 	out["source"] = m.request.Source
 	out["decisions"] = m.request.Decisions
 	out["index"] = best
+	out["train_excluded"] = m.request.Excluded
+	out["train_observation_only"] = m.request.ObservationOnly
 	for _, f := range [][3]string{{"validation", w.ValidationStart, w.ValidationEnd}, {"test", w.TestStart, w.TestEnd}} {
 		run, e := build(f[0], f[1], f[2])
 		if e != nil {

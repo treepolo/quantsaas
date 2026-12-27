@@ -27,6 +27,11 @@ export function Field({
       {label}
       {choices ? (
         <select value={value} onChange={(e) => set(e.target.value)}>
+          {value === "" && !("" in choices) && (
+            <option value="" disabled>
+              請選擇
+            </option>
+          )}
           {Object.entries(choices).map(([key, v]) => (
             <option key={key} value={key}>
               {v}
@@ -547,6 +552,24 @@ export function Editor({
                 eligible: "合資格者",
               })}
               {field("排序", alloc + "Score", refs)}
+              {field("配置條件", alloc + "Filter", { "": "不限制", ...refs })}
+              {field("動態檔數", alloc + "Dynamic", { "": "固定", ...refs })}
+              {plan.Allocation.Dynamic && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={plan.Allocation.Fraction}
+                    onChange={(e) =>
+                      edit(
+                        (s) =>
+                          (s.Trial.Plan.Allocation.Fraction = e.target.checked),
+                      )
+                    }
+                  />
+                  按比例取整
+                </label>
+              )}
+              {field("相關性降權天數（0 關閉）", alloc + "CorrelationDays")}
               {field("檔數（0 為全部）", alloc + "Limit")}
               {field("權重", alloc + "Weight", refs)}
               {field("總投入", alloc + "Exposure", refs)}
@@ -682,6 +705,7 @@ export function Editor({
                 ]),
                 ["Plan.Allocation.Limit", "配置檔數"],
                 ["Plan.Allocation.Schedule", "調整時機"],
+                ["Plan.Allocation.CorrelationDays", "相關性期間"],
                 ["Plan.Cost", "成本"],
                 ["Event.Horizon", "事件週期"],
                 ["Event.Threshold", "事件幅度"],

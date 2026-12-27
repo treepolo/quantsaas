@@ -3,10 +3,14 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"net/http/httptest"
 	"quantsaas/internal/saas/store"
 	"quantsaas/internal/saas/universefeed"
+	u "quantsaas/internal/universe"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,7 +24,7 @@ func TestUniverseReplayChain(t *testing.T) {
 	conn, _ := db.DB()
 	defer conn.Close()
 	conn.SetMaxOpenConns(1)
-	if e = db.AutoMigrate(&store.UniverseRun{}, &store.UniverseResult{}); e != nil {
+	if e = db.AutoMigrate(&store.UniverseRun{}, &store.UniverseResult{}, &store.UniverseNote{}); e != nil {
 		t.Fatal(e)
 	}
 	var b universefeed.Batch
@@ -60,7 +64,7 @@ func TestUniverseReplayChain(t *testing.T) {
 			t.Fatal(kind, r.Status, r.Message)
 		}
 		var row store.UniverseResult
-		if db.Where("run_id = ?", r.ID).First(&row).Error != nil || row.State == "conflict" {
+		if db.Where("run_id = ?", r.ID).First(&row).Error != nil || row.State != "valid" && row.State != "verified" {
 			t.Fatal(string(row.Summary))
 		}
 		if kind == "product" && len(row.Detail) == 0 {
@@ -73,4 +77,57 @@ func TestUniverseReplayChain(t *testing.T) {
 	run("method", methodSpec{Source: 1, Selection: "excess", Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-04", "2020-01-06", "2020-01-07", "2020-01-09"}}}, 3)
 	idx := 0
 	run("method", methodSpec{Source: 1, Selection: "fixed", Fixed: &idx, Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-04", "2020-01-06", "2020-01-07", "2020-01-09"}}}, 4)
+
+	var us universefeed.Batch
+	s.Actions = map[string]map[string]action{}
+	for _, price := range b.Quotes {
+		price.Market = "US"
+		price.Symbol = "Y"
+		price.Source = "alpaca"
+		us.Quotes = append(us.Quotes, price)
+		s.Actions[price.Date] = map[string]action{"Y": {FX: 30}}
+	}
+	uhash, e := universeArchive(1).Save(universefeed.Request{Source: "alpaca", Symbol: "Y", Date: "2020-01-01", End: "2020-01-09"}, us)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.Members["US/Y"] = "Y"
+	s.Manifests = append(s.Manifests, uhash)
+	s.Trial.Event = u.EventSpec{Trigger: "yes", Horizon: 1, Direction: "up"}
+	s.References = map[string]map[string]float64{"other": benchmark}
+	run("events", s, 5)
+	run("replay", map[string]int{"Run": 5, "Candidate": 0}, 6)
+	run("portfolio", s, 7)
+	run("product", map[string]int{"Run": 7, "Candidate": 0}, 8)
+	run("replay", map[string]int{"Run": 7, "Candidate": 0}, 9)
+	run("method", methodSpec{Source: 7, Selection: "excess", Excluded: []string{"Y"}, Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-04", "2020-01-06", "2020-01-07", "2020-01-09"}}}, 10)
+	var records []store.UniverseResult
+	if e = db.Where("run_id in ?", []int{8, 9}).Order("run_id").Find(&records).Error; e != nil || len(records) != 2 || string(records[0].Detail) != string(records[1].Detail) {
+		t.Fatal("saved and replay diverged")
+	}
+	q := universeQueue{db: db, active: true, feeds: [2]bool{true, true}, builders: universeBuilders(db)}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(1)); c.Next() })
+	q.routes(router.Group("/u"))
+	size, calls := 0, 0
+	check := func(path, body, expected string) {
+		w := httptest.NewRecorder()
+		op := "GET"
+		if body != "" {
+			op = "POST"
+		}
+		router.ServeHTTP(w, httptest.NewRequest(op, "/u/runs/"+path, strings.NewReader(body)))
+		if w.Code >= 300 || !strings.Contains(w.Body.String(), expected) {
+			t.Fatal(path, w.Code, w.Body.String())
+		}
+		size += w.Body.Len()
+		calls++
+	}
+	check("7/notes", `{"Author":"AI","Kind":"假設","Body":"證據","Evidence":"R5/C0","Candidate":0}`, "R5/C0")
+	check("7/notes", "", "證據")
+	check("8/summary", "", `"Run":7`)
+	check("8/trace/0?symbol=Y&date=2020-01-02", "", `"total":1`)
+	check("8/trace/0?symbol=Y&date=2020-01-02", "", `"c":102`)
+	check("10/summary", "", `"windows"`)
+	t.Logf("handoff calls=%d response bytes=%d", calls, size)
 }

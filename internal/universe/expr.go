@@ -167,52 +167,7 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 		}
 		switch n.Op {
 		case "rank", "pct", "avg", "median", "quantile", "z", "dispersion", "largest", "smallest", "count", "weighted":
-			pool := e.quotes
-			if n.Filter != "" {
-				pool = map[string]Price{}
-				for id, p := range e.quotes {
-					if values[n.Filter][id] != 0 {
-						pool[id] = p
-					}
-				}
-			}
-			if n.SameMarket || n.ExcludeSelf {
-				for id, p := range e.quotes {
-					subset := map[string]Price{}
-					for name, candidate := range pool {
-						if (!n.SameMarket || p.Market == candidate.Market) && (!n.ExcludeSelf || id != name) {
-							subset[name] = candidate
-						}
-					}
-					subset[id] = p
-					copyArgs := append([]vector(nil), args...)
-					copyArgs[0] = vector{}
-					for k := range subset {
-						if k != id || !n.ExcludeSelf {
-							if _, ok := pool[k]; ok {
-								if val, ok := args[0][k]; ok {
-									copyArgs[0][k] = val
-								}
-							}
-						}
-					}
-					result := vector{}
-					aggregate(n, subset, copyArgs, result)
-					if val, ok := result[id]; ok {
-						v[id] = val
-					}
-				}
-			} else {
-				aggregate(n, pool, args, v)
-				if n.Filter != "" && n.Op != "rank" && n.Op != "pct" && n.Op != "z" {
-					for _, a := range v {
-						for id := range e.quotes {
-							v[id] = a
-						}
-						break
-					}
-				}
-			}
+			aggregate(n, e.quotes, args, values[n.Filter], v)
 			continue
 		}
 		for id, p := range e.quotes {
@@ -252,83 +207,113 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 	e.previous = values
 	return values
 }
-func aggregate(n Expr, quotes map[string]Price, args []vector, v vector) {
-	ids := []string{}
-	for id := range args[0] {
-		if _, ok := quotes[id]; ok && in(n.Scope, quotes[id]) {
-			ids = append(ids, id)
+
+// One sorted vector per scope. Leave-one-out queries reuse totals and
+// skip a single sorted index, including interpolation for quantiles.
+func aggregate(n Expr, quotes map[string]Price, args []vector, filter, output vector) {
+	groups := map[string][]string{}
+	for id, p := range quotes {
+		key := ""
+		if n.SameMarket {
+			key = p.Market
 		}
+		groups[key] = append(groups[key], id)
 	}
-	sort.Slice(ids, func(i, j int) bool {
-		a, b := args[0][ids[i]], args[0][ids[j]]
-		return a < b || a == b && ids[i] < ids[j]
-	})
-	count := len(ids)
-	if count == 0 && n.Op != "count" {
-		return
-	}
-	xs := make([]float64, count)
-	for i, id := range ids {
-		xs[i] = args[0][id]
-	}
-	var result float64
-	switch n.Op {
-	case "rank", "pct":
-		for i := 0; i < count; {
-			j := i + 1
-			for j < count && xs[j] == xs[i] {
-				j++
+	for _, receivers := range groups {
+		ids := []string{}
+		for _, id := range receivers {
+			if _, exists := args[0][id]; exists && in(n.Scope, quotes[id]) && (filter == nil || filter[id] != 0) {
+				ids = append(ids, id)
 			}
-			for _, id := range ids[i:j] {
-				v[id] = float64(count - j + 1)
-				if n.Op == "pct" {
-					v[id] = float64(j) / float64(count)
+		}
+		sort.Slice(ids, func(i, j int) bool {
+			x, y := args[0][ids[i]], args[0][ids[j]]
+			return x < y || x == y && ids[i] < ids[j]
+		})
+		pos := map[string]int{}
+		sum, weight, m2, mu := 0., 0., 0., 0.
+		for i, id := range ids {
+			pos[id] = i
+			x := args[0][id]
+			w := 1.
+			if n.Op == "weighted" {
+				w = args[1][id]
+			}
+			sum += x * w
+			weight += w
+			delta := x - mu
+			mu += delta / float64(i+1)
+			m2 += delta * (x - mu)
+		}
+		for _, id := range receivers {
+			idx, member := pos[id]
+			exclude := member && n.ExcludeSelf
+			count := len(ids)
+			numerator, denom, variance := sum, weight, m2
+			x := args[0][id]
+			if exclude {
+				count--
+				w := 1.
+				if n.Op == "weighted" {
+					w = args[1][id]
+				}
+				numerator -= x * w
+				denom -= w
+				if count > 0 {
+					variance -= (x - mu) * (x - numerator/float64(count))
 				}
 			}
-			i = j
-		}
-		return
-	case "z":
-		m, s := mean(xs), sd(xs)
-		if s > 0 {
-			for i, id := range ids {
-				v[id] = (xs[i] - m) / s
+			if count == 0 && n.Op != "count" {
+				continue
 			}
-		}
-		return
-	case "weighted":
-		w := 0.
-		for i, id := range ids {
-			weight := args[1][id]
-			result += xs[i] * weight
-			w += weight
-		}
-		if w == 0 {
-			return
-		}
-		result /= w
-	case "count":
-		result = float64(count)
-	case "avg":
-		result = mean(xs)
-	case "dispersion":
-		result = sd(xs)
-	case "largest":
-		result = xs[count-1]
-	case "smallest":
-		result = xs[0]
-	case "median", "quantile":
-		q := n.Value
-		if n.Op == "median" {
-			q = .5
-		}
-		pos := q * float64(count-1)
-		i := int(pos)
-		result = xs[i] + (pos-float64(i))*(xs[int(math.Ceil(pos))]-xs[i])
-	}
-	if finite(result) {
-		for id := range quotes {
-			v[id] = result
+			at := func(i int) float64 {
+				if exclude && i >= idx {
+					i++
+				}
+				return args[0][ids[i]]
+			}
+			var value float64
+			switch n.Op {
+			case "rank", "pct":
+				if !member {
+					continue
+				}
+				above := sort.Search(count, func(i int) bool { return at(i) > x })
+				value = float64(count - above + 1)
+				if n.Op == "pct" {
+					value = float64(above) / float64(count)
+				}
+			case "count":
+				value = float64(count)
+			case "z", "dispersion":
+				value = math.Sqrt(math.Max(0, variance) / float64(count))
+				if n.Op == "z" {
+					if !member || value == 0 {
+						continue
+					}
+					value = (x - numerator/denom) / value
+				}
+			case "smallest":
+				value = at(0)
+			case "largest":
+				value = at(count - 1)
+			case "weighted", "avg":
+				if denom == 0 {
+					continue
+				}
+				value = numerator / denom
+			case "median", "quantile":
+				q := n.Value
+				if n.Op == "median" {
+					q = .5
+				}
+				offset := q * float64(count-1)
+				k := int(offset)
+				value = at(k) + (offset-float64(k))*(at(int(math.Ceil(offset)))-at(k))
+			}
+			if finite(value) {
+				output[id] = value
+			}
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"quantsaas/internal/saas/store"
+	"time"
 )
 
 func (q *universeQueue) sources(c *gin.Context) {
@@ -129,6 +130,12 @@ func (q *universeQueue) summary(c *gin.Context) {
 	best := 0.
 	winner := -1
 	var top json.RawMessage
+	type periodStats struct {
+		N, Positive           int
+		Mean, Worst, Drawdown float64
+	}
+	stats := map[int]*periodStats{}
+	picks := map[int]int{}
 	for rows.Next() {
 		var step int
 		var state string
@@ -138,6 +145,35 @@ func (q *universeQueue) summary(c *gin.Context) {
 			return
 		}
 		states[state]++
+		if r.Kind == "method" && state == "valid" {
+			var result struct {
+				Window methodWindow
+				Test   studySummary
+				Index  int
+			}
+			if json.Unmarshal(b, &result) != nil || result.Test.Performance == nil {
+				c.Status(409)
+				return
+			}
+			p := result.Test.Performance
+			first, _ := time.Parse(time.DateOnly, result.Window.TrainStart)
+			last, _ := time.Parse(time.DateOnly, result.Window.TrainEnd)
+			days := int(last.Sub(first).Hours()/24) + 1
+			picks[result.Index]++
+			for _, k := range []int{0, days} {
+				if stats[k] == nil {
+					stats[k] = &periodStats{Worst: p.Excess}
+				}
+				x := stats[k]
+				x.N++
+				x.Mean += (p.Excess - x.Mean) / float64(x.N)
+				x.Worst = min(x.Worst, p.Excess)
+				x.Drawdown = min(x.Drawdown, p.Drawdown)
+				if p.Excess > 0 {
+					x.Positive++
+				}
+			}
+		}
 		var m studySummary
 		if state == "valid" && json.Unmarshal(b, &m) == nil && m.Score != nil {
 			if n == 0 || *m.Score > best {
@@ -154,6 +190,19 @@ func (q *universeQueue) summary(c *gin.Context) {
 		return
 	}
 	info := gin.H{"run": r, "states": states, "remaining": r.Total - r.Done, "url": fmt.Sprintf("/universe?tab=records&run=%d", r.ID)}
+	if len(stats) > 0 {
+		info["windows"] = stats
+		info["selections"] = picks
+	}
+	if r.Kind == "product" || r.Kind == "replay" {
+		var src struct {
+			Run       uint
+			Candidate int
+		}
+		if json.Unmarshal(r.Input, &src) == nil {
+			info["source"] = src
+		}
+	}
 	if n > 0 {
 		info["mean_score"] = sum / float64(n)
 		info["scored"] = n

@@ -215,6 +215,10 @@ export function initial() {
         ],
         Allocation: {
           Score: "價格",
+          Filter: "",
+          Dynamic: "",
+          Fraction: false,
+          CorrelationDays: 0,
           Weight: "單位",
           Exposure: "單位",
           Event: "突破",

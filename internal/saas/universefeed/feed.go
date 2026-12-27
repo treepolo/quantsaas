@@ -129,6 +129,9 @@ func (c Client) Fetch(r Request, now time.Time) (Batch, error) {
 		client = *c.HTTP
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if r.Source == "alpaca" {
+		return pages(&client, req, r)
+	}
 	res, e := client.Do(req)
 	if e != nil {
 		return b, fmt.Errorf("%s 連線失敗", r.Source)

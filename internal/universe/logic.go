@@ -24,6 +24,9 @@ type Route struct {
 	Model Model
 }
 type Allocation struct {
+	Filter, Dynamic                string
+	Fraction                       bool
+	CorrelationDays                int
 	Score, Weight, Exposure, Event string
 	Compare, Shortage, Schedule    string
 	Limit                          int
@@ -44,6 +47,8 @@ type Plan struct {
 	Benchmark               string
 }
 type decision struct {
+	previous vector
+	returns  map[string][]float64
 	plan     Plan
 	ev       *evaluator
 	active   map[string]map[[2]int]bool
@@ -57,6 +62,9 @@ func validatePlan(p Plan) (*decision, error) {
 		return nil, e
 	}
 	a := p.Allocation
+	if a.CorrelationDays < 0 || a.CorrelationDays == 1 || a.Dynamic != "" && ev.memory[a.Dynamic] == nil || a.Filter != "" && ev.memory[a.Filter] == nil {
+		return nil, errors.New("配置條件或相關期間無效")
+	}
 	if p.TopN < 0 {
 		return nil, errors.New("歸因檔數不能為負")
 	}
@@ -185,7 +193,11 @@ func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 				votes += w
 			}
 		}
-		if v[r.When][id] == 0 {
+		signal, known := v[r.When][id]
+		if !known && m.Missing == "reject" {
+			return false, errors.New("調度條件資料不足")
+		}
+		if !known || signal == 0 {
 			continue
 		}
 		ok := votes > 0
@@ -222,6 +234,7 @@ func (d *decision) qualify(p Price, v map[string]vector) (bool, error) {
 }
 func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 	v := d.ev.next(f)
+	d.recordMoves()
 	for id := range d.eligible {
 		if _, ok := d.ev.quotes[id]; !ok {
 			delete(d.eligible, id)
@@ -243,7 +256,7 @@ func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 	}
 	list := []string{}
 	for id := range v[a.Score] {
-		if a.Compare == "all" || d.eligible[id] {
+		if (a.Filter == "" || v[a.Filter][id] != 0) && (a.Compare == "all" || d.eligible[id]) {
 			list = append(list, id)
 		}
 	}
@@ -251,8 +264,12 @@ func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 		x, y := v[a.Score][list[i]], v[a.Score][list[j]]
 		return x > y || x == y && list[i] < list[j]
 	})
-	if a.Limit > 0 && len(list) > a.Limit {
-		list = list[:a.Limit]
+	limit, err := a.limit(list, v)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(list) > limit {
+		list = list[:limit]
 	}
 	goal := vector{}
 	budget, total := 0., 0.
@@ -272,11 +289,14 @@ func (d *decision) targets(f Frame, week string) (vector, bool, error) {
 		goal[id] = w
 		total += w
 	}
+	if a.CorrelationDays > 0 {
+		total = d.diversify(list, goal)
+	}
 	if total == 0 {
 		return vector{}, adjust, nil
 	}
-	if a.Shortage == "cash" && len(goal) < a.Limit {
-		budget *= float64(len(goal)) / float64(a.Limit)
+	if a.Shortage == "cash" && len(goal) < limit {
+		budget *= float64(len(goal)) / float64(limit)
 	}
 	for _, id := range list {
 		if _, ok := goal[id]; ok {

@@ -38,6 +38,18 @@ const sourceNames = {
   alpaca: "美股備援",
 };
 type Summary = {
+  source?: { Run: number; Candidate: number };
+  windows?: Record<
+    string,
+    {
+      N: number;
+      Positive: number;
+      Mean: number;
+      Worst: number;
+      Drawdown: number;
+    }
+  >;
+  selections?: Record<string, number>;
   run: Run;
   states: Record<string, number>;
   candidate?: number;
@@ -183,6 +195,8 @@ export function Universe() {
   const [dataset, choose] = useState({ Runs: "", Symbols: "", Benchmark: "" });
   const [method, windowSpec] = useState({
     Source: 0,
+    Excluded: [] as string[],
+    ObservationOnly: [] as string[],
     Selection: "excess",
     Fixed: undefined as number | undefined,
     Decisions: [] as string[],
@@ -739,7 +753,25 @@ export function Universe() {
       )}
       {tab === "method" && (
         <section>
-          <h3>固定方法逐期重新尋優</h3>
+          <h3>
+            {method.Selection === "fixed"
+              ? "固定成品逐期重測"
+              : "固定方法逐期重新尋優"}
+          </h3>
+          <div className="uFields">
+            {(["Excluded", "ObservationOnly"] as const).map((k) => (
+              <label key={k}>
+                {k === "Excluded" ? "訓練完全隔離" : "訓練僅觀察"}
+                <input
+                  placeholder="TW/2330,US/AAPL"
+                  defaultValue={method[k].join(",")}
+                  onBlur={(e) =>
+                    windowSpec({ ...method, [k]: words(e.target.value) })
+                  }
+                />
+              </label>
+            ))}
+          </div>
           <div className="uFields">
             <Field
               label="訓練研究編號"
@@ -849,6 +881,40 @@ export function Universe() {
               <h3>{title(r)}</h3>
               <button onClick={() => refresh((v) => v + 1)}>更新</button>
             </header>
+            {summary.data?.source && (
+              <Link
+                to={link(
+                  summary.data.source.Run,
+                  summary.data.source.Candidate,
+                )}
+              >
+                原研究 #{summary.data.source.Run} · C
+                {summary.data.source.Candidate}
+              </Link>
+            )}
+            {r.Kind === "product" && summary.data?.source && (
+              <button onClick={() => preview("replay", summary.data!.source!)}>
+                回測此成品
+              </button>
+            )}
+            {summary.data?.windows && (
+              <section>
+                <h3>測驗期表現</h3>
+                {Object.entries(summary.data.windows).map(([n, x]) => (
+                  <p key={n}>
+                    {n === "0" ? "全部" : n + " 天訓練"}　正超額 {x.Positive}/
+                    {x.N}　平均 {pct(x.Mean, " pp")}　最差 {pct(x.Worst, " pp")}
+                    　最大回撤 {pct(x.Drawdown)}
+                  </p>
+                ))}
+                <small>
+                  選出次數　
+                  {Object.entries(summary.data.selections ?? {})
+                    .map(([idx, n]) => "索引 " + idx + " × " + n)
+                    .join("　")}
+                </small>
+              </section>
+            )}
             {r.Message && <p role="alert">{r.Message}</p>}
             <div className="uActions">
               {r.Parent > 0 && (
@@ -979,6 +1045,9 @@ export function Universe() {
                   </small>
                 </header>
                 <Performance s={x.summary} />
+                {x.summary?.Index != null && (
+                  <small>完整空間索引 {x.summary.Index}</small>
+                )}
                 {step != null &&
                   x.status === "valid" &&
                   ["events", "portfolio"].includes(r.Kind) && (
