@@ -1,6 +1,6 @@
 # AI 操作與資訊取得
 
-2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，尚未正式驗收。其他模組仍依各自規劃。
+2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，8621bdb 已通過本機正式登入及部分 API 驗證。其他模組仍依各自規劃。
 
 ## 已確認
 
@@ -25,7 +25,7 @@ PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登�
 - data 查來源，dataset 按 Runs、Symbols、Benchmark 組合既有行情。代號以 TW/2330 或 US/AAPL 表示。estimate 接受 JSON，Kind 可用 fetch、inventory、portfolio、events、method、replay、product。Parent 可引用同類型原工作並覆寫 Input 頂層欄位。
 - run -Id 預估編號才提交。summary -Id 研究編號取狀態、範圍及首選，compare 加 -Other 第二個編號。result 分頁、trace -Offset 候選編號取已存明細。replay 和 product 建立重播與成品預估，另用 run 執行。查詢不重算。
 - notes、note 讀寫研究脈絡，保留 Author（AI 或 human）、Kind、Body、Evidence、Candidate、Symbol、Date。跨對話先讀摘要及必要筆記。
-- CLI 不提供行情授權。缺金鑰不得改抓不同市場冒充原工作。尚無正式版驗收，禁止憑此文件宣稱已可用。
+- CLI 不提供行情授權。缺金鑰不得改抓不同市場冒充原工作。正式驗收涵蓋範圍見[整合紀錄](全市場個股研究軟體規劃.md)，不含全市場全量回測。
 
 ## 全市場資料接續
 
