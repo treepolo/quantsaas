@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"math"
 	"net/http/httptest"
 	"quantsaas/internal/saas/store"
 	"quantsaas/internal/saas/universefeed"
@@ -129,5 +130,49 @@ func TestUniverseReplayChain(t *testing.T) {
 	check("8/trace/0?symbol=Y&date=2020-01-02", "", `"total":1`)
 	check("8/trace/0?symbol=Y&date=2020-01-02", "", `"c":102`)
 	check("10/summary", "", `"windows"`)
+	var before, after int64
+	db.Model(&store.UniverseRun{}).Count(&before)
+	check("7/notes", `{"Author":"human","Kind":"觀察","Body":"回覆","Evidence":"R8/C0","Candidate":0}`, "R8/C0")
+	check("7/notes", "", "回覆")
+	check("9/summary", "", `"Run":7`)
+	check("7/results?limit=1", "", "train")
+	db.Model(&store.UniverseRun{}).Count(&after)
+	if before != after {
+		t.Fatal("inspecting created runs")
+	}
+	var source, product store.UniverseResult
+	db.Where("run_id=? and step=0", 7).First(&source)
+	db.Where("run_id=?", 8).First(&product)
+	if string(source.Summary) != string(product.Summary) || len(source.Detail) > 0 {
+		t.Fatal("mutated original or divergent product")
+	}
+	// Re-run with a separate USD account. Nine shares at 102, then 103.
+	s.Members = map[string]string{"US/Y": "Y"}
+	s.BaseCurrency = "USD"
+	s.Trial.Plan.Lot = 1
+	s.Manifests = []string{uhash}
+	s.Actions = nil
+	s.Search = u.Search{Method: "full"}
+	run("portfolio", s, 11)
+	run("replay", map[string]int{"Run": 11, "Candidate": 0}, 12)
+	var replay store.UniverseResult
+	db.Where("run_id=?", 12).First(&replay)
+	var ledger []struct{ Cash, Equity float64 }
+	if err := json.Unmarshal(replay.Detail, &ledger); err != nil || len(ledger) != 3 || ledger[2].Cash != 82 || ledger[2].Equity != 1009 {
+		t.Fatal("USD book", ledger, err)
+	}
+	s.Trial.Plan.Lot = 0
+	run("portfolio", s, 13)
+	run("replay", map[string]int{"Run": 13, "Candidate": 0}, 14)
+	var fraction store.UniverseResult
+	db.Where("run_id=?", 14).First(&fraction)
+	if err := json.Unmarshal(fraction.Detail, &ledger); err != nil || len(ledger) != 3 || math.Abs(ledger[2].Cash) > 1e-9 || math.Abs(ledger[2].Equity-1000.0*103/102) > 1e-9 {
+		t.Fatal("fraction", ledger, err)
+	}
+	// An overlap must be rejected before touching the source.
+	invalid, _ := json.Marshal(methodSpec{Source: 7, Selection: "excess", Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-03", "2020-01-06", "2020-01-07", "2020-01-09"}}})
+	if _, err := buildMethod(db)(1, invalid); err == nil {
+		t.Fatal("overlap accepted")
+	}
 	t.Logf("handoff calls=%d response bytes=%d", calls, size)
 }

@@ -271,7 +271,7 @@ export function Universe() {
   const fork = () =>
     act(async () => {
       const src = await request<{ input: Spec }>(path + "?input=1");
-      const next = src.input;
+      const next = structuredClone(src.input);
       next.Search = {
         ...next.Search,
         Method: "custom",
@@ -285,7 +285,7 @@ export function Universe() {
   const useSignal = (dest: string) =>
     act(async () => {
       const src = await request<{ input: Spec }>(path + "?input=1");
-      const next = src.input;
+      const next = structuredClone(src.input);
       for (const [path, v] of Object.entries(selected.Params ?? {})) {
         const keys = path.split("."),
           k = keys.pop()!;
@@ -728,6 +728,22 @@ export function Universe() {
             </details>
           )}
           {spec.LegacyID > 0 && <p>來源 · 舊成品 #{spec.LegacyID}</p>}
+          {tab === "portfolio" && url.has("origin") && (
+            <Link
+              to={
+                link(Number(url.get("origin")), Number(url.get("candidate"))) +
+                "#" +
+                new URLSearchParams({
+                  date: url.get("date") ?? "",
+                  symbol: url.get("symbol") ?? "",
+                  view: "交易追蹤",
+                })
+              }
+            >
+              返回交易 #{url.get("origin")} · {url.get("date")} ·{" "}
+              {url.get("symbol")}
+            </Link>
+          )}
           <Editor
             key={base + "-" + spec.LegacyID}
             spec={spec}
@@ -969,6 +985,52 @@ export function Universe() {
                 <Performance s={summary.data.best} />
               </article>
             )}
+            {step == null &&
+              r.Kind === "portfolio" &&
+              results.data?.rows.some((a) => a.summary?.Performance) && (
+                <article className="uScroll">
+                  <h3>候選比較</h3>
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "候選",
+                          "期間",
+                          "資料",
+                          "基準",
+                          "超額年化",
+                          "最大回撤",
+                          "成交",
+                        ].map((t) => (
+                          <th key={t}>{t}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {results.data.rows.map((a) => {
+                        const p = a.summary?.Performance;
+                        return (
+                          p && (
+                            <tr key={a.candidate}>
+                              <td>
+                                <Link to={link(id, a.candidate, offset)}>
+                                  C{a.candidate}
+                                </Link>
+                              </td>
+                              <td>{a.summary.Period}</td>
+                              <td>{roles[a.summary.Role]}</td>
+                              <td>{p.Benchmark}</td>
+                              <td>{pct(p.Excess, " pp")}</td>
+                              <td>{pct(p.Drawdown)}</td>
+                              <td>{p.Trades}</td>
+                            </tr>
+                          )
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </article>
+              )}
             {step == null && plotted.length > 0 && (
               <article>
                 <header>
@@ -1078,7 +1140,38 @@ export function Universe() {
                   </small>
                 )}
                 {x.detail && ["replay", "product"].includes(r.Kind) && (
-                  <Analysis rows={x.detail} />
+                  <Analysis
+                    key={id + "-" + x.candidate}
+                    rows={x.detail}
+                    href={link(id, x.candidate, offset)}
+                    compare={
+                      summary.data?.source && x.summary?.Index != null
+                        ? (date, symbol) =>
+                            act(async () => {
+                              const source = summary.data!.source!;
+                              const { input } = await request<{ input: Spec }>(
+                                "/runs/" + source.Run + "?input=1",
+                              );
+                              const next = structuredClone(input);
+                              next.Search = {
+                                ...next.Search,
+                                Method: "custom",
+                                Custom: [x.summary.Index],
+                                Budget: 1,
+                              };
+                              setSpec(next);
+                              setBase(source.Run);
+                              go({
+                                tab: "portfolio",
+                                origin: String(id),
+                                candidate: String(x.candidate),
+                                date,
+                                symbol,
+                              });
+                            })
+                        : undefined
+                    }
+                  />
                 )}
               </article>
             ))}

@@ -21,9 +21,36 @@ type Attribution = {
   held: number;
   qualified: number;
 };
-export function Analysis({ rows }: { rows: any[] }) {
-  const [view, show] = useState("資產走勢"),
-    [pos, set] = useState(0);
+export function Analysis({
+  rows,
+  href,
+  compare,
+}: {
+  rows: any[];
+  href?: string;
+  compare?: (date: string, symbol: string) => void;
+}) {
+  const anchor = new URLSearchParams(
+    typeof location === "undefined" ? "" : location.hash.slice(1),
+  );
+  const target = anchor.get("symbol");
+  const initialView = anchor.get("view");
+  const ledgerLink = (id: string, v: string, date: string) =>
+    (href ?? "") +
+    "#" +
+    new URLSearchParams({ symbol: id, view: v, date }).toString();
+
+  const [view, show] = useState(
+      initialView === "交易追蹤" || initialView === "持股演變"
+        ? initialView
+        : "資產走勢",
+    ),
+    [pos, set] = useState(() =>
+      Math.max(
+        0,
+        rows.findIndex((x) => x.Day === anchor.get("date")),
+      ),
+    );
   const [focus, pick] = useState<string>(() =>
     typeof location === "undefined" ? "" : location.hash.slice(1),
   );
@@ -209,6 +236,13 @@ export function Analysis({ rows }: { rows: any[] }) {
       {view === "資產走勢" && (
         <ResponsiveContainer width="100%" height={255}>
           <LineChart
+            onClick={(state) => {
+              const index = rows.findIndex((x) => x.Day === state?.activeLabel);
+              if (index >= 0) {
+                set(index);
+                show("持股演變");
+              }
+            }}
             data={rows.map((x) => ({
               Day: x.Day,
               組合: x.Equity / rows[0].Equity,
@@ -240,7 +274,7 @@ export function Analysis({ rows }: { rows: any[] }) {
             type="range"
             min={0}
             max={rows.length - 1}
-            value={pos}
+            value={Math.min(pos, rows.length - 1)}
             onChange={(e) => set(+e.target.value)}
           />
           <p>
@@ -268,8 +302,13 @@ export function Analysis({ rows }: { rows: any[] }) {
                 ...(day.Eligible ?? []),
               ]),
             ).map((id) => (
-              <tr key={id}>
-                <td>{id}</td>
+              <tr
+                key={id}
+                style={target === id ? { background: "#164840" } : undefined}
+              >
+                <td>
+                  <a href={ledgerLink(id, "持股演變", day.Day)}>{id}</a>
+                </td>
                 <td>{day.Eligible?.includes(id) ? "有效" : "無"}</td>
                 <td>{pct(day.Goal[id] ?? 0)}</td>
                 <td>
@@ -309,13 +348,30 @@ export function Analysis({ rows }: { rows: any[] }) {
           </thead>
           <tbody>
             {day.Orders?.map((f: any) => (
-              <tr key={f.Symbol}>
-                <td>{f.Symbol}</td>
+              <tr
+                key={f.Symbol}
+                style={
+                  target === f.Symbol ? { background: "#164840" } : undefined
+                }
+              >
+                <td>
+                  <a href={ledgerLink(f.Symbol, "交易追蹤", day.Day)}>
+                    {f.Symbol}
+                  </a>
+                </td>
                 <td>{num(f.Change)}</td>
                 <td>{num(f.Price)}</td>
                 <td>{num(f.Fee)}</td>
                 <td>{num(f.Remaining)}</td>
-                <td>{f.Reason || "—"}</td>
+                <td>
+                  {f.Reason || "—"}{" "}
+                  <button onClick={() => show("持股演變")}>查指標</button>
+                  {compare && (
+                    <button onClick={() => compare(day.Day, f.Symbol)}>
+                      帶入比較
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -348,7 +404,21 @@ export function Analysis({ rows }: { rows: any[] }) {
                 .slice(page, page + 50)
                 .map((x) => (
                   <tr key={x.key}>
-                    <td>{x.key}</td>
+                    <td>
+                      {x.exit ? (
+                        <a
+                          href={ledgerLink(x.key, "持股演變", x.exit)}
+                          onClick={() => {
+                            set(rows.findIndex((r) => r.Day === x.exit));
+                            show("持股演變");
+                          }}
+                        >
+                          {x.key}
+                        </a>
+                      ) : (
+                        x.key
+                      )}
+                    </td>
                     <td>{pct(x.gain)}</td>
                     <td>{num(x.net)}</td>
                     <td>{x.qualified}</td>

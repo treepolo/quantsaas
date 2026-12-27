@@ -59,4 +59,27 @@ func TestHistory(t *testing.T) {
 	if e != nil || len(m.Parts) != 2 || m.Parts[0].Year != 1990 {
 		t.Fatal(m, e)
 	}
+	b.Quotes[1].Close = 7
+	newer, err := a.Save(r, b)
+	if err != nil || newer == h {
+		t.Fatal("missing revision", err)
+	}
+	updated, err := a.Open(newer)
+	if err != nil || updated.Parts[0] != m.Parts[0] || updated.Parts[1].Hash == m.Parts[1].Hash {
+		t.Fatal("incorrect reuse", err)
+	}
+	for hash, want := range map[string]float64{h: 6, newer: 7} {
+		snapshot, err := a.Open(hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prices, err := a.Read(snapshot.Parts[1])
+		if err != nil || len(prices) != 1 || prices[0].Close != want {
+			t.Fatal("lost snapshot", err)
+		}
+	}
+	a.Owner++
+	if _, err := a.Open(h); err == nil {
+		t.Fatal("shared owner archive")
+	}
 }
