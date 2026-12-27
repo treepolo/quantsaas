@@ -86,6 +86,20 @@ func TestUniverseIsolation(t *testing.T) {
 	if !strings.Contains(call(fmt.Sprintf("/runs/%d", child.ID), "", 200), "completed") {
 		t.Fatal("recovery")
 	}
+	// Simulate a retained completed record from an older computation version.
+	if err := db.Model(&store.UniverseRun{}).Where("id = ?", 1).Update("version", "universe-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	before := call("/runs/1/results", "", 200)
+	call("/runs/1/start", "{}", 200)
+	q.drain()
+	if before != call("/runs/1/results", "", 200) || !strings.Contains(call("/runs/1", "", 200), "completed") {
+		t.Fatal("old results rewritten")
+	}
+	var legacy store.UniverseRun
+	if err := db.First(&legacy, 1).Error; err != nil || legacy.Version != "universe-1" {
+		t.Fatal("old version overwritten", err)
+	}
 	owner = 2
 	for _, part := range []string{"", "/results", "/notes", "/trace/0"} {
 		call(fmt.Sprint("/runs/1", part), "", 404)

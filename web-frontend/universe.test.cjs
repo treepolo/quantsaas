@@ -42,3 +42,21 @@ test("case traces keep zero execution bias and random control separate",()=>{
  const html=render(m.Analysis,{rows:[{Day:"2021-01-01",Symbol:"A",Lag:0,ExecutionError:0,Control:true,Capture:.4,Move:.2,Adverse:0}]})
  for(const word of ["40.00%","0.00%","同頻對照","開盤偏差"])assert.ok(html.includes(word))
 })
+
+test("event and portfolio fields round trip without modifying the source",()=>{
+ function find(n,label){
+  if(Array.isArray(n))return n.map(x=>find(x,label)).find(Boolean);
+  if(!React.isValidElement(n))return;
+  return n.type===m.Field&&n.props.label===label?n:find(n.props.children,label);
+ }
+ for(const [events,label,read] of [[true,"觀察天數",s=>s.Trial.Event.Horizon],[false,"檔數（0 為全部）",s=>s.Trial.Plan.Allocation.Limit]]){
+  const spec=m.initial(),original=JSON.stringify(spec);
+  let changed;
+  const tree=m.Editor({spec,events,set:v=>changed=v});
+  find(tree,label).props.set(37);
+  assert.equal(JSON.stringify(spec),original);
+  const saved=JSON.parse(JSON.stringify(changed));
+  assert.equal(read(saved),37);
+  assert.equal(find(m.Editor({spec:saved,events,set:()=>{}}),label).props.value,37);
+ }
+});

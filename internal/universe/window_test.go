@@ -7,6 +7,52 @@ import (
 	"testing"
 )
 
+func TestYearBoundaryCausality(t *testing.T) {
+	dates := []string{"2023-12-27", "2023-12-28", "2023-12-29", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"}
+	nodes := []Expr{{ID: "c", Op: "close"}, {ID: "lag", Op: "lag", Args: []string{"c"}, N: 1}, {ID: "x", Op: "lt", Args: []string{"c", "lag"}}}
+	spec := EventSpec{Direction: "up", Trigger: "x", Horizon: 2}
+	var original Report
+	for pass, last := range []float64{14, 0.5} {
+		frames := []Frame{}
+		b, err := NewBook(fixture(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range []float64{10, 8, 7, 11, 10, 12, last} {
+			f := Frame{dates[i], []Price{bar("A", p), bar("B", 9)}}
+			frames = append(frames, f)
+			if err := b.Step(f, 10); err != nil {
+				t.Fatal(err)
+			}
+		}
+		report := b.Result()
+		if pass == 0 {
+			original = report
+		} else if !reflect.DeepEqual(original.Ledger[:6], report.Ledger[:6]) {
+			t.Fatal("future close changed previous orders")
+		}
+		want, err := Explore(nodes, spec, frames)
+		if err != nil || len(want.Cases) == 0 {
+			t.Fatal(err, want)
+		}
+		for cut := 1; cut < len(frames); cut++ {
+			scan, err := NewEventScan(nodes, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range [][]Frame{frames[:cut], frames[cut:]} {
+				if err := scan.Add(part); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := scan.Result()
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatal("split", cut, err)
+			}
+		}
+	}
+}
+
 func TestStreamingExtrema(t *testing.T) {
 	frames := []Frame{}
 	for i, x := range []float64{10, 12, 9, 8, 7, 10, 17, 13, 7, 11, 8, 23} {
