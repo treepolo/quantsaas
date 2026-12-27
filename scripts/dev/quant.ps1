@@ -31,6 +31,7 @@ $route="/runs/$Id"
 $method='GET'
 switch($Action) {
  'legacy' { $route="/legacy/$Id" }
+ 'batch' { $method='POST' }
  'capabilities' { $route='/capabilities' }
  'estimate' { $route='/estimate'; $method='POST' }
  'data' { $route='/sources' }

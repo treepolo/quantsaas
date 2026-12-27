@@ -7,6 +7,16 @@ import (
 	"testing"
 )
 
+func TestTriggerEvidenceIsolation(t *testing.T) {
+	nodes := []Expr{{ID: "c", Op: "close"}, {ID: "k", Op: "constant", Value: 6}, {ID: "below", Op: "lt", Args: []string{"c", "k"}}, {ID: "above", Op: "gt", Args: []string{"c", "k"}}, {ID: "cross", Op: "then", Args: []string{"below", "above"}, N: 1}}
+	for _, last := range []float64{1, 99} {
+		f := []Frame{{"2021-12-29", []Price{bar("X", 4)}}, {"2021-12-30", []Price{bar("X", 7)}}, {"2021-12-31", []Price{bar("X", 9)}}, {"2022-01-03", []Price{bar("X", last)}}}
+		r, e := Explore(nodes, EventSpec{Direction: "up", Kind: "trigger", Trigger: "cross", Horizon: 1}, f)
+		if e != nil || r.Controls != r.Triggers || len(r.Cases) != 1 || r.Cases[0].TriggerDay != "2021-12-30" || r.Cases[0].ExecutionDay != "2021-12-31" {
+			t.Fatal("misdated signal", e, r)
+		}
+	}
+}
 func TestYearBoundaryCausality(t *testing.T) {
 	dates := []string{"2023-12-27", "2023-12-28", "2023-12-29", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"}
 	nodes := []Expr{{ID: "c", Op: "close"}, {ID: "lag", Op: "lag", Args: []string{"c"}, N: 1}, {ID: "x", Op: "lt", Args: []string{"c", "lag"}}}

@@ -127,7 +127,8 @@ func TestUniverseReplayChain(t *testing.T) {
 	check("7/notes", `{"Author":"AI","Kind":"假設","Body":"證據","Evidence":"R5/C0","Candidate":0}`, "R5/C0")
 	check("7/notes", "", "證據")
 	check("8/summary", "", `"Run":7`)
-	check("8/trace/0?symbol=Y&date=2020-01-02", "", `"total":1`)
+	check("8/trace/0?symbol=Y&date=2020-01-02", "", `#date=2020-01-02`)
+	check("6/trace/0?symbol=Y&date=2020-01-02", "", "#Y%402020-01-02")
 	check("8/trace/0?symbol=Y&date=2020-01-02", "", `"c":102`)
 	check("10/summary", "", `"windows"`)
 	var before, after int64
@@ -173,6 +174,49 @@ func TestUniverseReplayChain(t *testing.T) {
 	invalid, _ := json.Marshal(methodSpec{Source: 7, Selection: "excess", Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-03", "2020-01-06", "2020-01-07", "2020-01-09"}}})
 	if _, err := buildMethod(db)(1, invalid); err == nil {
 		t.Fatal("overlap accepted")
+	}
+	for _, kind := range []string{"replay", "product"} {
+		task, err := q.builders[kind](1, []byte(`{"Run":7,"Candidate":0}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := describeEstimate(store.UniverseRun{Total: 1}, task, nil)
+		if info.Symbols != 2 || info.Versions != 2 || info.Currency != "TWD" || info.Role != "train" || info.Start != "2020-01-01" {
+			t.Fatal(info)
+		}
+	}
+	// Restore the actual sequence from persisted scores and check the next item.
+	var saved store.UniverseRun
+	db.First(&saved, 7)
+	restarted, err := studyBuilder("portfolio")(1, saved.Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tail store.UniverseResult
+	db.Where("run_id=7 and step=1").First(&tail)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&tail).Error; err != nil {
+			return err
+		}
+		saved.Done = 1
+		task := restarted.(*studyTask)
+		if err := task.Restore(tx, saved); err != nil {
+			return err
+		}
+		state, out, _, err := task.Step(1)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		if state != tail.State || string(data) != string(tail.Summary) {
+			return fmt.Errorf("resume mismatch")
+		}
+		return tx.Create(&tail).Error
+	}); err != nil {
+		t.Fatal(err)
 	}
 	t.Logf("handoff calls=%d response bytes=%d", calls, size)
 }

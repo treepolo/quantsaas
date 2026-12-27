@@ -27,6 +27,12 @@ func TestUniverseIsolation(t *testing.T) {
 	q := &universeQueue{db: db, active: true, feeds: [2]bool{true, true}, builders: map[string]universeBuilder{"inventory": func(uint, json.RawMessage) (universeTask, error) {
 		return universeInventory{{Symbol: "a"}, {Symbol: "b"}}, nil
 	}}}
+	notifications := map[uint]string{}
+	q.watch = func(id uint) func(string, int, int) {
+		return func(status string, done, failed int) {
+			notifications[id] = fmt.Sprintf("%s/%d/%d", status, done, failed)
+		}
+	}
 	router := gin.New()
 	owner := uint(1)
 	router.Use(func(c *gin.Context) { c.Set("user_id", owner); c.Next() })
@@ -117,6 +123,18 @@ func TestUniverseIsolation(t *testing.T) {
 	var stopped store.UniverseRun
 	if err := db.First(&stopped, partial.ID).Error; err != nil || stopped.Status != "failed" || stopped.Done != 1 || stopped.Version != partial.Version || !strings.Contains(stopped.Message, "版本") {
 		t.Fatal("missing version rejection", err, stopped.Status)
+	}
+	if notifications[1] != "completed/2/0" || notifications[partial.ID] != "failed/1/1" {
+		t.Fatal(notifications)
+	}
+	crashed := store.UniverseRun{Kind: "panic-test", Owner: 1, Version: universeVersion, Total: 1, Status: "running", Digest: "panic-test", Input: []byte("{}")}
+	if err := db.Create(&crashed).Error; err != nil {
+		t.Fatal(err)
+	}
+	q.builders[crashed.Kind] = func(uint, json.RawMessage) (universeTask, error) { panic("simulated") }
+	q.run(crashed)
+	if err := db.First(&crashed, crashed.ID).Error; err != nil || crashed.Status != "failed" || notifications[crashed.ID] != "failed/0/1" {
+		t.Fatal("crash not reported", err)
 	}
 	owner = 2
 	for _, part := range []string{"", "/results", "/notes", "/trace/0"} {

@@ -19,6 +19,7 @@ type universeBuilder func(owner uint, input json.RawMessage) (universeTask, erro
 type universeQueue struct {
 	db       *gorm.DB
 	builders map[string]universeBuilder
+	watch    func(uint) func(string, int, int)
 	mu       sync.Mutex
 	active   bool
 	feeds    [2]bool
@@ -95,7 +96,11 @@ func (q *universeQueue) lane(active *bool, kind int) {
 	}
 }
 func (q *universeQueue) run(r store.UniverseRun) {
-	notify := watchResearch(r.ID)
+	watch := q.watch
+	if watch == nil {
+		watch = watchResearch
+	}
+	notify := watch(r.ID)
 	state := "failed"
 	partial := 0
 	defer func() {

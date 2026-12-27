@@ -8,6 +8,11 @@ export type Run = {
   Space?: number;
   Method?: string;
   Changed?: string[];
+  Start?: string;
+  End?: string;
+  Role?: string;
+  Currency?: string;
+  Benchmark?: string;
   Versions?: number;
   Symbols?: number;
   ID: number;

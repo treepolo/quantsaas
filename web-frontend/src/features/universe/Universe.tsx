@@ -1246,6 +1246,12 @@ export function Universe() {
               {quote.Versions || 0} 份行情
             </span>
           )}
+          {quote.Start && (
+            <p>
+              {quote.Start} — {quote.End}　{roles[quote.Role ?? ""]}　
+              {quote.Currency}　{quote.Benchmark}
+            </p>
+          )}
           {quote.Status === "estimated" ? (
             <button
               className="chosen"

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"net/url"
 	"quantsaas/internal/saas/store"
 	"reflect"
 	"sort"
@@ -33,14 +34,45 @@ func describeEstimate(r store.UniverseRun, t universeTask, base map[string]json.
 		}
 	}
 	sort.Strings(v.Changed)
+	describe := func(s universeSpec) {
+		ids := map[string]bool{}
+		for key, id := range s.Members {
+			if _, ok := s.History[key]; !ok && id != "" {
+				ids[id] = true
+			}
+		}
+		for _, spans := range s.History {
+			for _, v := range spans {
+				if v.First <= s.End && v.Published <= s.End && (v.Last == "" || v.Last >= s.Start && v.Last >= v.Published) {
+					ids[v.ID] = true
+				}
+			}
+		}
+		for _, id := range s.Excluded {
+			delete(ids, id)
+		}
+		v.Currency, v.Benchmark, v.Symbols, v.Versions, v.Seed = s.BaseCurrency, s.Trial.Plan.Benchmark, len(ids), len(s.Manifests), s.Search.Seed
+	}
 	switch task := t.(type) {
 	case *studyTask:
 		s := task.spec
 		v.Space, v.Method, v.Role, v.Start, v.End = task.explorer.Space, s.Search.Method, s.Role, s.Start, s.End
-		v.Currency, v.Benchmark, v.Symbols, v.Versions, v.Seed = s.BaseCurrency, s.Trial.Plan.Benchmark, len(s.Members), len(s.Manifests), s.Search.Seed
+		describe(s)
 	case *universeMethod:
+		s := task.original
+		for i, w := range task.request.Windows {
+			if i == 0 || w.TrainStart < s.Start {
+				s.Start = w.TrainStart
+			}
+			if i == 0 || w.TestEnd > s.End {
+				s.End = w.TestEnd
+			}
+		}
+		describe(s)
+		v.Start, v.End = s.Start, s.End
 		v.Method = task.request.Selection
 	case universeReplay:
+		describe(task.study.spec)
 		v.Method = "replay"
 		v.Role = task.study.spec.Role
 		v.Start = task.study.spec.Start
@@ -72,6 +104,7 @@ func (q *universeQueue) trace(c *gin.Context) {
 	}
 	rows := []json.RawMessage{}
 	count := 0
+	link := fmt.Sprintf("/universe?tab=records&run=%d&step=%d", r.ID, step)
 	symbol, date := c.Query("symbol"), c.Query("date")
 	for _, raw := range list {
 		if symbol != "" || date != "" {
@@ -86,6 +119,13 @@ func (q *universeQueue) trace(c *gin.Context) {
 			}
 			if date != "" && date != meta.Day && date != meta.Date {
 				continue
+			}
+			if symbol != "" && date != "" {
+				if meta.Symbol == symbol {
+					link += "#" + url.PathEscape(symbol) + "%40" + date
+				} else if _, found := meta.Marks[symbol]; found {
+					link += "#" + url.Values{"date": {date}, "symbol": {symbol}, "view": {"持股演變"}}.Encode()
+				}
 			}
 			if symbol != "" && symbol != meta.Symbol {
 				if _, ok := meta.Marks[symbol]; !ok {
@@ -138,5 +178,5 @@ func (q *universeQueue) trace(c *gin.Context) {
 		}
 		count++
 	}
-	c.JSON(200, gin.H{"run": r.ID, "candidate": step, "total": count, "from": from, "rows": rows, "url": fmt.Sprintf("/universe?tab=records&run=%d&step=%d", r.ID, step)})
+	c.JSON(200, gin.H{"run": r.ID, "candidate": step, "total": count, "from": from, "rows": rows, "url": link})
 }
