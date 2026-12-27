@@ -24,6 +24,9 @@ type Attribution = {
 export function Analysis({ rows }: { rows: any[] }) {
   const [view, show] = useState("資產走勢"),
     [pos, set] = useState(0);
+  const [focus, pick] = useState<string>(() =>
+    typeof location === "undefined" ? "" : location.hash.slice(1),
+  );
   const [sort, order] = useState("day");
   const events = rows[0]?.Day && !rows[0]?.Equity;
   const [page, change] = useState(0);
@@ -67,6 +70,9 @@ export function Analysis({ rows }: { rows: any[] }) {
   }, [rows, events]);
   if (!rows.length) return <p>沒有符合事件</p>;
   if (events) {
+    const hit =
+      rows.find((x) => encodeURIComponent(x.Symbol + "@" + x.Day) === focus) ??
+      rows[0];
     const sorted = [...rows].sort((a, b) =>
       sort === "move"
         ? b.Move - a.Move
@@ -93,28 +99,90 @@ export function Analysis({ rows }: { rows: any[] }) {
         <table>
           <thead>
             <tr>
-              {["代號", "事件", "觸發", "時差", "價格偏差", "幅度", "反向"].map(
-                (x) => (
-                  <th key={x}>{x}</th>
-                ),
-              )}
+              {[
+                "代號",
+                "事件",
+                "觸發",
+                "時差",
+                "價格偏差",
+                "幅度",
+                "反向",
+                "可執行日",
+                "開盤偏差",
+                "捕捉比例",
+                "同頻對照",
+              ].map((x) => (
+                <th key={x}>{x}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {sorted.slice(page, page + 50).map((x) => (
               <tr key={x.Day + x.Symbol}>
-                <td>{x.Symbol}</td>
+                <td>
+                  <a
+                    href={"#" + encodeURIComponent(x.Symbol + "@" + x.Day)}
+                    onClick={() =>
+                      pick(encodeURIComponent(x.Symbol + "@" + x.Day))
+                    }
+                  >
+                    {x.Symbol}
+                  </a>
+                </td>
                 <td>{x.Day}</td>
                 <td>{x.TriggerDay || "—"}</td>
                 <td>{x.Lag ?? "—"}</td>
                 <td>{x.Lag == null ? "—" : pct(x.PriceError)}</td>
                 <td>{pct(x.Move)}</td>
                 <td>{pct(x.Adverse)}</td>
+                <td>{x.ExecutionDay || "—"}</td>
+                <td>{pct(x.ExecutionError)}</td>
+                <td>{pct(x.Capture)}</td>
+                <td>
+                  {x.Control == null ? "—" : x.Control ? "命中" : "未命中"}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         <Pager page={page} change={change} count={rows.length} />
+        {hit.Path?.length > 0 && (
+          <section>
+            <h3>
+              {hit.Symbol} · {hit.Day}
+            </h3>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={hit.Path}>
+                <XAxis dataKey="Day" />
+                <YAxis domain={["auto", "auto"]} />
+                <Tooltip />
+                <Line
+                  dataKey="Price"
+                  name="價格"
+                  stroke="#65e1c4"
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+            {hit.Path.map((v: any) => (
+              <div key={v.Day} className="uRow">
+                <span>{v.Day}</span>
+                <b>{num(v.Price)}</b>
+                <span>
+                  {v.Day === hit.Day ? "事件 " : ""}
+                  {v.Trigger ? "觸發 " : ""}
+                  {v.Exit ? "離場 " : ""}
+                  {v.Control ? "對照" : ""}
+                </span>
+                <small>
+                  {Object.entries<number>(v.Indicators ?? {})
+                    .map(([k, z]) => k + " " + num(z))
+                    .join("　")}
+                </small>
+              </div>
+            ))}
+          </section>
+        )}
       </>
     );
   }
@@ -207,7 +275,21 @@ export function Analysis({ rows }: { rows: any[] }) {
                 <td>
                   {pct(((day.Held[id] ?? 0) * day.Marks[id]) / day.Equity)}
                 </td>
-                <td>{num(day.Held[id] ?? 0)}</td>
+                <td>
+                  {num(day.Held[id] ?? 0)}
+                  <details>
+                    <summary>指標</summary>
+                    {Object.entries<Record<string, number>>(
+                      day.Signals ?? {},
+                    ).map(([k, x]) =>
+                      x[id] != null ? (
+                        <p key={k}>
+                          {k} {num(x[id])}
+                        </p>
+                      ) : null,
+                    )}
+                  </details>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -222,6 +304,7 @@ export function Analysis({ rows }: { rows: any[] }) {
               <th>價格</th>
               <th>成本</th>
               <th>差額</th>
+              <th>原因</th>
             </tr>
           </thead>
           <tbody>
@@ -232,6 +315,7 @@ export function Analysis({ rows }: { rows: any[] }) {
                 <td>{num(f.Price)}</td>
                 <td>{num(f.Fee)}</td>
                 <td>{num(f.Remaining)}</td>
+                <td>{f.Reason || "—"}</td>
               </tr>
             ))}
           </tbody>

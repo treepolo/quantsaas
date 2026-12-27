@@ -202,7 +202,54 @@ function Graph({
               />
             </div>
           ))}
-          {"sma ema rsi return change slope lag sum sd peak trough drawdown percentile correlation cov beta residual then"
+          <Field
+            label="成員條件"
+            choices={{
+              "": "不限制",
+              ...options(nodes.filter((_, i) => i !== active)),
+            }}
+            value={selected.Filter ?? ""}
+            set={(v) => change((n) => (n.Filter = v))}
+          />
+          {[
+            "avg",
+            "median",
+            "quantile",
+            "weighted",
+            "count",
+            "dispersion",
+            "largest",
+            "smallest",
+            "rank",
+            "pct",
+            "z",
+          ].includes(selected.Op) && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!selected.SameMarket}
+                  onChange={(e) =>
+                    change((n) => (n.SameMarket = e.target.checked))
+                  }
+                />
+                同市場
+              </label>
+              {!["rank", "pct", "z"].includes(selected.Op) && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!selected.ExcludeSelf}
+                    onChange={(e) =>
+                      change((n) => (n.ExcludeSelf = e.target.checked))
+                    }
+                  />
+                  排除自身
+                </label>
+              )}
+            </>
+          )}
+          {"sma ema emaFirst rsi return change slope lag sum sd peak trough drawdown percentile correlation cov beta residual then"
             .split(" ")
             .includes(selected.Op) && (
             <Field
@@ -269,7 +316,7 @@ export function Editor({
         key={path}
         label={label}
         choices={choices}
-        value={parent(spec)[key]}
+        value={parent(spec)[key] ?? (choices ? "" : 0)}
         set={(v) => edit((s) => (parent(s)[key] = v))}
       />
     );
@@ -317,7 +364,40 @@ export function Editor({
         <section>
           <h3>事件定義</h3>
           <div className="uFields">
+            {field("事件", ev + "Kind", {
+              pivot: "高低點",
+              move: "重大漲跌",
+              breakout: "突破",
+              reversal: "反轉",
+              acceleration: "加速",
+              slowdown: "減速",
+              trigger: "所有觸發",
+            })}
+            {["breakout", "reversal", "acceleration", "slowdown"].includes(
+              spec.Trial.Event.Kind,
+            ) && field("回看天數", ev + "Lookback")}
             {field("觸發條件", ev + "Trigger", refs)}
+            {field("離場對照", ev + "Exit", { "": "不指定", ...refs })}
+            <label>
+              案例觀察指標
+              <select
+                multiple
+                value={spec.Trial.Event.Inspect ?? []}
+                onChange={(e) =>
+                  edit(
+                    (s) =>
+                      (s.Trial.Event.Inspect = Array.from(
+                        e.target.selectedOptions,
+                        (o) => o.value,
+                      )),
+                  )
+                }
+              >
+                {plan.Nodes.map((n) => (
+                  <option key={n.ID}>{n.ID}</option>
+                ))}
+              </select>
+            </label>
             {field("方向", ev + "Direction", { up: "上漲", down: "下跌" })}
             {field("漲跌幅（1 = 100%）", ev + "Threshold")}
             {field("觀察天數", ev + "Horizon")}
@@ -488,6 +568,12 @@ export function Editor({
               {field("費率", prefix + "Cost")}
               {field("滑價率", prefix + "Slippage")}
               {field("交易單位", prefix + "Lot")}
+              {field("成交", prefix + "Execution", {
+                open: "下一可交易日開盤",
+                close: "下一可交易日收盤",
+              })}
+              {field("換匯費率", prefix + "FXCost")}
+              {field("歸因前 N 檔", prefix + "TopN")}
               {field("基準", prefix + "Benchmark")}
             </div>
           </section>
@@ -496,6 +582,7 @@ export function Editor({
       <section>
         <header>
           <h3>操縱變因</h3>
+          <b>{space(spec).toLocaleString()} 組</b>
           <button
             onClick={() =>
               edit((s) =>
@@ -509,6 +596,80 @@ export function Editor({
             ＋ 變因
           </button>
         </header>
+        <details>
+          <summary>依結構分開搜尋</summary>
+          {(spec.Search.Branches ?? []).map((branch, i) => (
+            <article key={i}>
+              <header>
+                分支 {i + 1}
+                <button
+                  onClick={() => edit((s) => s.Search.Branches.splice(i, 1))}
+                >
+                  移除分支
+                </button>
+              </header>
+              {branch.map((axis, j) => (
+                <div key={j} className="uFields">
+                  <Field
+                    label="變因"
+                    choices={Object.fromEntries([
+                      ...plan.Nodes.flatMap((n, k) => [
+                        ["Plan.Nodes." + k + ".N", n.ID + " 週期"],
+                        ["Plan.Nodes." + k + ".Value", n.ID + " 數值"],
+                      ]),
+                      ["Plan.Allocation.Schedule", "調整時機"],
+                      ["Plan.Allocation.Event", "調整事件"],
+                      ["Plan.Allocation.Limit", "檔數"],
+                      ["Event.Kind", "事件類型"],
+                      ["Event.Horizon", "觀察天數"],
+                      ["Event.Lookback", "回看天數"],
+                    ])}
+                    value={axis.Path}
+                    set={(v) => edit((s) => (s.Search.Branches[i][j].Path = v))}
+                  />
+                  <label>
+                    候選值
+                    <input
+                      defaultValue={axis.Values.join(",")}
+                      onBlur={(e) =>
+                        edit(
+                          (s) =>
+                            (s.Search.Branches[i][j].Values = list(
+                              e.target.value,
+                            ).map((x) => (Number.isFinite(+x) ? +x : x))),
+                        )
+                      }
+                    />
+                  </label>
+                  <button
+                    onClick={() =>
+                      edit((s) => s.Search.Branches[i].splice(j, 1))
+                    }
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+              <button
+                onClick={() =>
+                  edit((s) =>
+                    s.Search.Branches[i].push({
+                      Path: "Plan.Allocation.Limit",
+                      Values: [],
+                    }),
+                  )
+                }
+              >
+                新增變因
+              </button>
+            </article>
+          ))}
+          <button
+            onClick={() => edit((s) => (s.Search.Branches ??= []).push([]))}
+          >
+            新增分支
+          </button>
+        </details>
         {spec.Search.Axes.map((a, i) => (
           <div className="uFields" key={i}>
             {field(
@@ -579,5 +740,15 @@ export function Editor({
         </div>
       </section>
     </>
+  );
+}
+
+export function space(s: Spec) {
+  const size = (axes: Spec["Search"]["Axes"]) =>
+    axes.reduce((n, a) => n * BigInt(a.Values.length), 1n);
+  const branches = s.Search.Branches;
+  return (
+    size(s.Search.Axes) *
+    (branches?.length ? branches.reduce((n, a) => n + size(a), 0n) : 1n)
   );
 }

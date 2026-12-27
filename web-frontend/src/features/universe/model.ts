@@ -5,6 +5,11 @@ export const request = <T>(path: string, body?: unknown) =>
     body === undefined ? {} : { method: "POST", body: JSON.stringify(body) },
   );
 export type Run = {
+  Space?: number;
+  Method?: string;
+  Changed?: string[];
+  Versions?: number;
+  Symbols?: number;
   ID: number;
   Kind: string;
   Status: string;
@@ -67,6 +72,9 @@ export const methods: Record<string, string> = {
   custom: "指定候選",
 };
 export type NodeDef = {
+  Filter?: string;
+  SameMarket?: boolean;
+  ExcludeSelf?: boolean;
   ID: string;
   Op: string;
   N: number;
@@ -82,6 +90,7 @@ export const operators: Record<string, string> = {
   constant: "固定值",
   sma: "均線",
   ema: "指數均線",
+  emaFirst: "指數均線（首價初始化）",
   rsi: "RSI",
   return: "報酬率",
   change: "變化量",
@@ -157,6 +166,11 @@ export function initial() {
     node("單位", "constant"),
   ];
   return {
+    History: {},
+    Calendar: {},
+    References: {},
+    LegacyID: 0,
+    LegacyDigest: "",
     Manifests: [] as string[],
     Members: {} as Record<string, string>,
     Start: "",
@@ -170,6 +184,10 @@ export function initial() {
         Nodes,
         Trade: [] as string[],
         Capital: 1000000,
+        Execution: "open",
+        TopN: 10,
+        FXCost: 0,
+        Lots: {},
         Benchmark: "",
         Cost: 0,
         Slippage: 0,
@@ -208,6 +226,10 @@ export function initial() {
       },
       Event: {
         Trigger: "突破",
+        Kind: "pivot",
+        Lookback: 20,
+        Exit: "",
+        Inspect: [] as string[],
         Direction: "up",
         Threshold: 1,
         Horizon: 250,
@@ -217,6 +239,7 @@ export function initial() {
     },
     Search: {
       Method: "full",
+      Branches: [] as { Path: string; Values: unknown[] }[][],
       Axes: [] as { Path: string; Values: unknown[] }[],
       Seed: 1,
       Budget: 0,

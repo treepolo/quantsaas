@@ -32,3 +32,13 @@ test("trade results expose trace and account",()=>{
  const html=render(m.Analysis,{rows:[{Day:"2024-01-03",Equity:123,Marks:{"TW/X":10},Held:{},Cash:123,Benchmark:100,Drawdown:0}]});
  for(const t of ["資產走勢","持股演變","報酬歸因","強勢股捕捉","交易追蹤","123"])assert.ok(html.includes(t));
 });
+
+test("structure branches add instead of cross multiplying unrelated axes",()=>{
+ const s=m.initial(); const a={Path:"Plan.Cost",Values:[0,1]}
+ s.Search.Axes=[a];s.Search.Branches=[[a],[a,a]]
+ assert.equal(m.space(s),12n)
+})
+test("case traces keep zero execution bias and random control separate",()=>{
+ const html=render(m.Analysis,{rows:[{Day:"2021-01-01",Symbol:"A",Lag:0,ExecutionError:0,Control:true,Capture:.4,Move:.2,Adverse:0}]})
+ for(const word of ["40.00%","0.00%","同頻對照","開盤偏差"])assert.ok(html.includes(word))
+})

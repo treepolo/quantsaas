@@ -64,6 +64,44 @@ function Performance({ s }: { s: any }) {
         <span>
           成交<strong>{p.Trades}</strong>
         </span>
+        {Object.entries<any>(p.References ?? {}).map(([k, x]) => (
+          <span key={k}>
+            {k} 年化 {pct(x.Annual)}
+            <strong>超額 {pct(x.Excess, " pp")}</strong>
+          </span>
+        ))}
+        {p.Stats && (
+          <details>
+            <summary>配置與貢獻</summary>
+            <p>
+              {p.First} — {p.Last}　持股 {p.Stats.MinHoldings}–
+              {p.Stats.MaxHoldings} 檔　平均 {p.Stats.MeanHoldings.toFixed(2)}{" "}
+              檔　現金 {pct(p.Stats.MeanCash)}　平均持有{" "}
+              {p.Stats.MeanHoldingDays.toFixed(2)} 日
+            </p>
+            <p>
+              最大單股 {pct(p.Stats.MaxWeight)}　前列合計{" "}
+              {pct(p.Stats.TopWeight)}　周轉 {pct(p.Turnover)}　換匯費{" "}
+              {p.Stats.FXFees.toFixed(2)}　調倉成本{" "}
+              {p.Stats.ResizeCost.toFixed(2)}　替換成本{" "}
+              {p.Stats.ReplaceCost.toFixed(2)}
+            </p>
+            {Object.entries<any>(p.Stats.Groups ?? {}).map(([k, x]) => (
+              <p key={k}>
+                {k}　曾持有 {x.Held} / {x.Count}　覆蓋 {pct(x.Coverage)}　損益{" "}
+                {x.Profit.toFixed(2)}
+              </p>
+            ))}
+            {[...(p.Stats.Winners ?? []), ...(p.Stats.Losers ?? [])].map(
+              (x) => (
+                <p key={x.Symbol}>
+                  {x.Symbol}　{x.Profit.toFixed(2)}　持有 {x.HeldDays}{" "}
+                  日　上漲期間平均配置 {pct(x.MeanUpWeight)}
+                </p>
+              ),
+            )}
+          </details>
+        )}
       </div>
     );
   if (s?.Events)
@@ -130,6 +168,7 @@ export function Universe() {
     id = Number(url.get("run")),
     step = url.has("step") ? Number(url.get("step")) : undefined,
     offset = Number(url.get("offset")) || 0;
+  const [legacy, legacyID] = useState(0);
   const [axis, setAxis] = useState("");
   const [spec, setSpec] = useState(initial),
     [err, error] = useState(""),
@@ -145,6 +184,8 @@ export function Universe() {
   const [method, windowSpec] = useState({
     Source: 0,
     Selection: "excess",
+    Fixed: undefined as number | undefined,
+    Decisions: [] as string[],
     Windows: [
       {
         TrainStart: "",
@@ -227,7 +268,7 @@ export function Universe() {
       setBase(id);
       go({ tab: r!.Kind });
     });
-  const useSignal = () =>
+  const useSignal = (dest: string) =>
     act(async () => {
       const src = await request<{ input: Spec }>(path + "?input=1");
       const next = src.input;
@@ -240,11 +281,26 @@ export function Universe() {
         ...next.Search,
         Method: "full",
         Axes: [],
+        Branches: [],
         Custom: [],
         Budget: 0,
       };
-      next.Trial.Plan.Routes[0].Model.Engines[0].Factors[0].Entry =
-        next.Trial.Event.Trigger;
+      const plan = next.Trial.Plan,
+        signal = next.Trial.Event.Trigger;
+      const f = plan.Routes[0]?.Model.Engines[0]?.Factors[0];
+      if (!f) throw Error("需要可編輯的交易方案");
+      if (dest === "進場") f.Entry = signal;
+      else if (dest === "出場") f.Exit = signal;
+      else if (dest === "調度") plan.Routes[0].When = signal;
+      else if (dest === "配置") plan.Allocation.Score = signal;
+      else {
+        next.Trial.Event.Kind = "trigger";
+        next.Trial.Event.Radius = 0;
+        setSpec(next);
+        setBase(id);
+        go({ tab: "events" });
+        return;
+      }
       next.Role = "train";
       setSpec(next);
       setBase(0);
@@ -559,8 +615,107 @@ export function Universe() {
               </button>
             </div>
           </section>
+          <details>
+            <summary>歷史名冊、公司行動與對照基準</summary>
+            <div className="uFields">
+              {(
+                [
+                  "History",
+                  "Calendar",
+                  "Actions",
+                  "References",
+                  "Lots",
+                ] as const
+              ).map((k) => (
+                <label key={k}>
+                  {
+                    {
+                      History: "歷史名冊",
+                      Calendar: "交易日曆",
+                      Actions: "權息與匯率",
+                      References: "其他基準",
+                      Lots: "各市場交易單位",
+                    }[k]
+                  }{" "}
+                  ·{" "}
+                  {
+                    Object.keys(
+                      (k === "Lots" ? spec.Trial.Plan.Lots : spec[k]) ?? {},
+                    ).length
+                  }
+                  <input
+                    type="file"
+                    accept=".json"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file)
+                        act(async () => {
+                          const data = JSON.parse(await file.text());
+                          if (
+                            !data ||
+                            typeof data !== "object" ||
+                            Array.isArray(data)
+                          )
+                            throw Error("請選擇對應的 JSON 物件");
+                          const s = structuredClone(spec);
+                          if (k === "Lots") s.Trial.Plan.Lots = data;
+                          else s[k] = data;
+                          setSpec(s);
+                        });
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          </details>
+          {tab === "portfolio" && (
+            <details>
+              <summary>引用舊工作台邏輯</summary>
+              <div className="uFields">
+                <Field label="舊成品編號" value={legacy} set={legacyID} />
+                <button
+                  disabled={!legacy || busy}
+                  onClick={() =>
+                    act(async () => {
+                      const a = await request<{
+                        signals: Pick<
+                          Spec["Trial"]["Plan"],
+                          "Nodes" | "Routes"
+                        >;
+                        digest: string;
+                      }>("/legacy/" + legacy);
+                      const s = structuredClone(spec),
+                        p = s.Trial.Plan;
+                      if (
+                        p.Nodes.some((n) =>
+                          a.signals.Nodes.some((m) => m.ID === n.ID),
+                        )
+                      )
+                        throw Error("來源名稱重疊，請從新設定匯入");
+                      p.Nodes.push(...a.signals.Nodes);
+                      p.Routes = a.signals.Routes;
+                      s.LegacyID = legacy;
+                      s.LegacyDigest = a.digest;
+                      p.Allocation.Score = "";
+                      p.Allocation.Weight = "";
+                      p.Allocation.Exposure = "";
+                      s.Search = initial().Search;
+                      setSpec(s);
+                      setBase(0);
+                    })
+                  }
+                >
+                  替換草稿交易邏輯
+                </button>
+              </div>
+              <p>
+                只引用訊號。請重新指定缺值規則、資金配置和交易成本。原成品保持不變。
+              </p>
+            </details>
+          )}
+          {spec.LegacyID > 0 && <p>來源 · 舊成品 #{spec.LegacyID}</p>}
           <Editor
-            key={base}
+            key={base + "-" + spec.LegacyID}
             spec={spec}
             set={setSpec}
             events={tab === "events"}
@@ -593,11 +748,40 @@ export function Universe() {
             />
             <Field
               label="選法"
-              choices={{ excess: "超額年化", drawdown: "最大回撤" }}
+              choices={{
+                excess: "超額年化",
+                drawdown: "最大回撤",
+                fixed: "固定成品重測",
+              }}
               value={method.Selection}
-              set={(v) => windowSpec({ ...method, Selection: v })}
+              set={(v) =>
+                windowSpec({
+                  ...method,
+                  Selection: v,
+                  Fixed: v === "fixed" ? 0 : undefined,
+                })
+              }
             />
           </div>
+          {method.Selection === "fixed" && (
+            <Field
+              label="完整空間索引"
+              value={method.Fixed ?? 0}
+              set={(v) => windowSpec({ ...method, Fixed: v })}
+            />
+          )}
+          <label>
+            人工介入紀錄
+            <input
+              defaultValue={method.Decisions.join("，")}
+              onBlur={(e) =>
+                windowSpec({
+                  ...method,
+                  Decisions: [e.target.value].filter(Boolean),
+                })
+              }
+            />
+          </label>
           {method.Windows.map((w, i) => (
             <article key={i} className="uFields">
               {Object.entries(w).map(([k, v], j) => (
@@ -773,7 +957,14 @@ export function Universe() {
                 <div className="uActions">
                   <button onClick={fork}>帶入這組候選</button>
                   {r.Kind === "events" && (
-                    <button onClick={useSignal}>引用觸發條件作為進場</button>
+                    <>
+                      {" "}
+                      {["進場", "出場", "調度", "配置", "全部觸發"].map((d) => (
+                        <button key={d} onClick={() => useSignal(d)}>
+                          {d === "全部觸發" ? "查看全部觸發設定" : "帶入" + d}
+                        </button>
+                      ))}{" "}
+                    </>
                   )}
                 </div>
               )}
@@ -887,6 +1078,12 @@ export function Universe() {
       {quote && (
         <footer>
           <b>{title(quote)}</b>
+          {quote.Method && (
+            <span>
+              本次 {quote.Total} / 全部 {quote.Space}　{quote.Symbols || 0} 檔　
+              {quote.Versions || 0} 份行情
+            </span>
+          )}
           {quote.Status === "estimated" ? (
             <button
               className="chosen"
