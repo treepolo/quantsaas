@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
@@ -87,6 +88,14 @@ func (t *fetchUniverse) Step(i int) (string, any, any, error) {
 	}
 	if e != nil {
 		return "", nil, nil, e
+	}
+	if r.Symbol != "" && len(b.Quotes) > 0 {
+		a, err := universefeed.Actions(context.Background(), b.Quotes[0].Market+"/"+r.Symbol, r.Date, time.Now())
+		if err == nil {
+			b.Corporate = &a
+		} else {
+			b.Gaps = append(b.Gaps, universefeed.Gap{Date: r.Date, Symbol: r.Symbol, Reason: "權息未取得：" + err.Error()})
+		}
 	}
 	hash, e := t.archive.Save(r, b)
 	if e != nil {

@@ -55,6 +55,7 @@ type Gap struct {
 	Held                bool
 }
 
+func (b *Book) Markets(ms map[string]bool) { b.d.ev.markets = ms }
 func (b *Book) checkGaps(f Frame) {
 	seen, open := map[string]bool{}, map[string]bool{}
 	for _, p := range f.Bars {
@@ -75,7 +76,7 @@ func (b *Book) checkGaps(f Frame) {
 			continue
 		}
 		q, known := b.d.ev.quotes[id]
-		if !known || !open[m] && (q.Last == "" || q.Last >= f.Day) {
+		if !known || !open[m] && !b.d.ev.markets[m] && (q.Last == "" || q.Last >= f.Day) {
 			continue
 		}
 		if q.Last != "" && q.Last < f.Day && b.positions[id] == 0 {
@@ -94,6 +95,9 @@ func (b *Book) warmCheck(f Frame) {
 	depth := map[string]int{}
 	for _, n := range b.d.ev.nodes {
 		d := 1
+		if n.Filter != "" {
+			d = max(d, depth[n.Filter])
+		}
 		for _, a := range n.Args {
 			d = max(d, depth[a])
 		}

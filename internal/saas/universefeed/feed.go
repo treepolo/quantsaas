@@ -26,6 +26,7 @@ type Gap struct{ Date, Symbol, Reason string }
 var ErrNoQuotes = errors.New("行情零列，無法確認覆蓋")
 
 type Batch struct {
+	Corporate   *Corporate
 	Quotes      []Quote
 	Gaps        []Gap
 	RetrievedMS int64

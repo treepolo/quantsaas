@@ -588,7 +588,26 @@ export function Editor({
                 field("事件", alloc + "Event", refs)}
               {field("起始資金", prefix + "Capital")}
               {field("幣別", "BaseCurrency", { USD: "美元", TWD: "新台幣" })}
-              {field("費率", prefix + "Cost")}
+              {field("共用費率（0.001 = 0.1%）", prefix + "Cost")}
+              {(["TW","US"] as const).map(market => (
+                <div key={market}>
+                  <label>
+                    <input type="checkbox" checked={!!plan.Rates?.[market]}
+                      onChange={e => edit(s => {
+                        const p=s.Trial.Plan;
+                        p.Rates ??= {};
+                        if(e.target.checked) p.Rates[market]={Buy:p.Cost,Sell:p.Cost,Tax:0};
+                        else delete p.Rates[market];
+                      })} />
+                    {market==="TW"?"台股":"美股"}自訂費率
+                  </label>
+                  {plan.Rates?.[market] && <>
+                    {field("買進費率", prefix+"Rates."+market+".Buy")}
+                    {field("賣出費率", prefix+"Rates."+market+".Sell")}
+                    {field("賣出稅率", prefix+"Rates."+market+".Tax")}
+                  </>}
+                </div>
+              ))}
               {field("滑價率", prefix + "Slippage")}
               {field("交易單位", prefix + "Lot")}
               {field("成交", prefix + "Execution", {

@@ -56,11 +56,24 @@ type Summary = {
   best?: any;
   remaining: number;
 };
+function Quality({ s }: {s:any}) {
+  const p=s?.Performance;
+  const gaps=p?.Gaps??[], issues=s?.Warnings??[];
+  return <>
+    {p?.WarmDays!=null && <span>暖機<strong>{p.WarmDays} 日</strong></span>}
+    {(issues.length>0 || gaps.length>0) && <details>
+      <summary style={{color:"#fbbf24"}}>資料待核 · {issues.length+gaps.length} 項</summary>
+      {issues.map((w:string)=><p key={w}>{w}</p>)}
+      {gaps.map((g:any)=><p key={g.Symbol+g.First}>{g.Symbol}　{g.First}～{g.Last}　{g.Held?"缺報持倉沿用末價，績效未確定":"缺報，暫停排名"}</p>)}
+    </details>}
+  </>;
+}
 function Performance({ s }: { s: any }) {
   const p = s?.Performance;
   if (p)
     return (
       <div className="uMetrics">
+        <Quality s={s} />
         <span>
           超額年化<strong>{pct(p.Excess, " pp")}</strong>
         </span>
@@ -119,6 +132,7 @@ function Performance({ s }: { s: any }) {
   if (s?.Events)
     return (
       <div className="uMetrics">
+        <Quality s={s} />
         {Object.entries({
           觸發: s.Events.Triggers,
           事件: s.Events.Opportunities,
@@ -627,10 +641,14 @@ export function Universe() {
               >
                 帶入行情
               </button>
+              {Object.keys(spec.Members??{}).length>0 && <span>權息來源 {Object.keys(spec.Corporate??{}).length} / {new Set([...Object.keys(spec.Members),...(spec.ReferenceKey?[spec.ReferenceKey]:[])]).size} 檔</span>}
             </div>
           </section>
           <details>
             <summary>歷史名冊、公司行動與對照基準</summary>
+            {Object.entries(spec.Corporate??{}).map(([key,a])=>
+              <p key={key}>{key}　{a.Source}　{a.First}～{a.Last}　{a.Events?.length??0} 筆權息</p>
+            )}
             <div className="uFields">
               {(
                 [
@@ -1019,7 +1037,7 @@ export function Universe() {
                               </td>
                               <td>{a.summary.Period}</td>
                               <td>{roles[a.summary.Role]}</td>
-                              <td>{p.Benchmark}</td>
+                              <td>{p.Benchmark}{(p.Gaps?.length || a.summary.Warnings?.length) ? " · 資料待核" : ""}</td>
                               <td>{pct(p.Excess, " pp")}</td>
                               <td>{pct(p.Drawdown)}</td>
                               <td>{p.Trades}</td>

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"quantsaas/internal/saas/store"
+	feed "quantsaas/internal/saas/universefeed"
+	"sort"
 	"time"
 )
 
@@ -42,7 +44,10 @@ func (q *universeQueue) dataset(c *gin.Context) {
 	for _, s := range spec.Symbols {
 		expected[s] = true
 	}
+	corporate := map[string]feed.Corporate{}
+	ranges := map[string][2]string{}
 	bmk := map[string]float64{}
+	vintages := map[string]string{}
 	first, last := "", ""
 	var hashes []string
 	for _, id := range spec.Runs {
@@ -79,12 +84,26 @@ func (q *universeQueue) dataset(c *gin.Context) {
 				}
 				for _, p := range bars {
 					k := p.Market + "/" + p.Symbol
+					if expected[k] || k == spec.Benchmark {
+						r := ranges[k]
+						if r[0] == "" || p.Date < r[0] {
+							r[0] = p.Date
+						}
+						r[1] = max(r[1], p.Date)
+						ranges[k] = r
+						if m.Corporate != nil && m.Corporate.AsOf >= corporate[k].AsOf {
+							corporate[k] = *m.Corporate
+						}
+					}
 					if k == spec.Benchmark {
 						if _, found := bmk[p.Date]; found {
 							c.JSON(409, gin.H{"error": "基準日期重複"})
 							return
 						}
 						bmk[p.Date] = p.Close
+						if p.Basis != "raw" {
+							vintages[p.Date] = time.UnixMilli(m.RetrievedMS).UTC().Format(time.DateOnly)
+						}
 					}
 					if !expected[k] {
 						continue
@@ -113,7 +132,46 @@ func (q *universeQueue) dataset(c *gin.Context) {
 		c.JSON(422, gin.H{"error": fmt.Sprintf("缺少 %d 個指定標的或基準，請補齊行情。%v", len(missing), missing[:min(5, len(missing))]), "missing": missing})
 		return
 	}
-	c.JSON(200, gin.H{"Manifests": hashes, "Members": members, "Benchmark": bmk, "Start": first, "End": last})
+	// Daily batches and archives predating action snapshots are enriched only for selected symbols.
+	var keys []string
+	for k := range ranges {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		r := ranges[k]
+		a := corporate[k]
+		if a.Source != "" && a.First <= r[0] && a.Last >= r[1] {
+			continue
+		}
+		if c.Request.Context().Err() != nil {
+			return
+		}
+		if snap, err := feed.Actions(c.Request.Context(), k, r[0], time.Now()); err == nil {
+			corporate[k] = snap
+		}
+	}
+	// Preview is in the benchmark currency. The engine independently rebuilds
+	// from frozen raw quotes, manual overrides and account FX, never from this preview.
+	var dates []string
+	for d := range bmk {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+	prev := ""
+	scale := 1.
+	a := corporate[spec.Benchmark]
+	for _, d := range dates {
+		split, div, mul := a.At(prev, d, vintages[d])
+		px := bmk[d] * mul
+		if split > 0 {
+			scale *= split
+		}
+		scale *= 1 + div/px
+		bmk[d] = px * scale
+		prev = d
+	}
+	c.JSON(200, gin.H{"Corporate": corporate, "ReferenceKey": spec.Benchmark, "Manifests": hashes, "Members": members, "Benchmark": bmk, "Start": first, "End": last})
 }
 
 func (q *universeQueue) summary(c *gin.Context) {

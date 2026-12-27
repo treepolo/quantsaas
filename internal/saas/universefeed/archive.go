@@ -23,6 +23,7 @@ type Partition struct {
 	Rows   int
 }
 type Manifest struct {
+	Corporate   *Corporate `json:",omitempty"`
 	Request     Request
 	RetrievedMS int64
 	Parts       []Partition
@@ -84,7 +85,7 @@ func (a Archive) Save(req Request, b Batch) (string, error) {
 	if e := req.Validate(); e != nil {
 		return "", e
 	}
-	m := Manifest{Request: req, RetrievedMS: b.RetrievedMS, Gaps: b.Gaps}
+	m := Manifest{Request: req, RetrievedMS: b.RetrievedMS, Gaps: b.Gaps, Corporate: b.Corporate}
 	parts := map[int][]Quote{}
 	for _, q := range b.Quotes {
 		d, e := timeDate(q.Date)

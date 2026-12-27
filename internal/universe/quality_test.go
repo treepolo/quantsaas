@@ -76,3 +76,30 @@ func TestStaleAndRetry(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestReopenAndNewWeight(t *testing.T) {
+	p := fixture()
+	p.Allocation.Schedule = "weekly"
+	p.Rates = map[string]Rates{"TW": {Buy: .01}}
+	p.Nodes = append(p.Nodes, Expr{ID: "baseline", Op: "constant", Value: 10}, Expr{ID: "w", Op: "div", Args: []string{"baseline", "c"}})
+	p.Allocation.Exposure = "w"
+	b, e := NewBook(p, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	x := bar("A", 11)
+	x.Upper = 11
+	y := bar("A", 12.1)
+	y.Low = 12
+	y.Upper = 12.1
+	for _, f := range []Frame{{"2020-01-06", []Price{bar("A", 10)}}, {"2020-01-07", []Price{x}}, {"2020-01-08", []Price{y}}} {
+		if e = b.Step(f, 1); e != nil {
+			t.Fatal(e)
+		}
+	}
+	l := b.Result().Ledger
+	o := l[2].Orders[0]
+	if !o.Intraday || l[1].Held["A"] != 0 || math.Abs(o.Change*o.Price-100*10./11) > 1e-7 || math.Abs(o.Fee-10./11) > 1e-7 {
+		t.Fatal(o)
+	}
+}

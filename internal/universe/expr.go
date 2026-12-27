@@ -42,6 +42,7 @@ type history struct {
 	Age  int
 }
 type evaluator struct {
+	markets  map[string]bool
 	nodes    []Expr
 	memory   map[string]map[string]*history
 	quotes   map[string]Price
@@ -151,6 +152,10 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 	values := map[string]vector{}
 	fresh := map[string]bool{}
 	open := map[string]bool{}
+	for k, v := range e.markets {
+		open[k] = v
+	}
+	e.markets = nil
 	for _, p := range frame.Bars {
 		open[p.Market] = true
 		fresh[p.Symbol] = true
@@ -161,7 +166,6 @@ func (e *evaluator) next(frame Frame) map[string]vector {
 		}
 	}
 	for _, p := range frame.Bars {
-		fresh[p.Symbol] = true
 		e.quotes[p.Symbol] = p
 	}
 	for _, n := range e.nodes {

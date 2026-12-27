@@ -182,6 +182,9 @@ export function initial() {
     End: "",
     Role: "train",
     Benchmark: {},
+    ReferenceKey: "",
+    Corporate: {} as Record<string,{Source:string;First:string;Last:string;Events?:unknown[]}>,
+
     Actions: {},
     BaseCurrency: "TWD",
     Trial: {
@@ -195,6 +198,7 @@ export function initial() {
         Lots: {},
         Benchmark: "",
         Cost: 0,
+        Rates: {} as Record<string,{Buy:number; Sell:number; Tax:number}>,
         Slippage: 0,
         Lot: 1,
         Overlap: "reject",

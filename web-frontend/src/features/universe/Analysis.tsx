@@ -361,10 +361,10 @@ export function Analysis({
                 </td>
                 <td>{num(f.Change)}</td>
                 <td>{num(f.Price)}</td>
-                <td>{num(f.Fee)}</td>
+                <td>{num(f.Fee)}{f.Tax>0 && <small>（含稅 {num(f.Tax)}）</small>}</td>
                 <td>{num(f.Remaining)}</td>
                 <td>
-                  {f.Reason || "—"}{" "}
+                  {f.Intraday ? "盤中開板成交 " : ""}{f.Reason || (f.Intraday ? "" : "—")}{" "}
                   <button onClick={() => show("持股演變")}>查指標</button>
                   {compare && (
                     <button onClick={() => compare(day.Day, f.Symbol)}>

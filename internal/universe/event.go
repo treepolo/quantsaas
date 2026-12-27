@@ -61,6 +61,7 @@ func validFrame(f Frame, prior string) error {
 
 // Explore is passed training frames only. No labels enter the evaluator.
 type EventScan struct {
+	Start    string
 	Detail   bool
 	scale    vector
 	spec     EventSpec
@@ -118,6 +119,9 @@ func (scan *EventScan) Add(training []Frame) error {
 			adjusted.Bars[i] = p
 		}
 		values := scan.ev.next(adjusted)
+		if f.Day < scan.Start {
+			continue
+		}
 		signals := values[scan.spec.Trigger]
 		for barIndex, p := range adjusted.Bars {
 			on := signals[p.Symbol] != 0

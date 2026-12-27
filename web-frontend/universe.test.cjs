@@ -60,3 +60,11 @@ test("event and portfolio fields round trip without modifying the source",()=>{
   assert.equal(find(m.Editor({spec:saved,events,set:()=>{}}),label).props.value,37);
  }
 });
+
+test("market fees are optional, independent and expose sell tax",()=>{
+ const spec=m.initial();
+ spec.Trial.Plan.Rates.TW={Buy:0.001,Sell:0.002,Tax:0.003};
+ const html=render(m.Editor,{spec,events:false,set:()=>{}});
+ for(const label of ["台股自訂費率","美股自訂費率","買進費率","賣出費率","賣出稅率","0.003"]) assert.ok(html.includes(label),label);
+ assert.equal((html.match(/賣出稅率/g)||[]).length,1)
+});
