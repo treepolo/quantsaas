@@ -26,3 +26,9 @@ PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登�
 - run -Id 預估編號才提交。summary -Id 研究編號取狀態、範圍及首選，compare 加 -Other 第二個編號。result 分頁、trace -Offset 候選編號取已存明細。replay 和 product 建立重播與成品預估，另用 run 執行。查詢不重算。
 - notes、note 讀寫研究脈絡，保留 Author（AI 或 human）、Kind、Body、Evidence、Candidate、Symbol、Date。跨對話先讀摘要及必要筆記。
 - CLI 不提供行情授權。缺金鑰不得改抓不同市場冒充原工作。尚無正式版驗收，禁止憑此文件宣稱已可用。
+
+## 全市場資料接續
+
+- quant.ps1 daily 查本帳戶排程。明確要求更新時才使用 daily -Json '{"Source":"twse","Enabled":true}'。支援 twse、tpex、massive，關閉用 false。台北 20:00、美東 20:25，啟動時補查最近工作日。休市或過期回應不替換原快照。失敗工作查原因後以 resume 接續。
+- GET /api/v1/lab/universe/directory/{twse|tpex|nasdaq} 取當期名冊，Unclassified 保留待辨識項。歷史逐股零列列入 gaps，dataset 缺指定標的會回 missing，禁止自行刪除。逐股匯入、單次更新、研究分開排隊。
+- 每日美股需要本機來源授權，與 QuantSaaS 登入分開。事件可用拆股調整價，成交模擬另需 Actions[日期][股票識別碼].RawMultiplier 還原原價，非本位幣需 FX。

@@ -102,6 +102,7 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&ResearchBatch{},
 		&ResearchJob{},
 		&UniverseRun{}, &UniverseResult{}, &UniverseNote{},
+		&UniverseSchedule{},
 		&ResearchProduct{},
 		&User{},
 		&StrategyTemplate{},

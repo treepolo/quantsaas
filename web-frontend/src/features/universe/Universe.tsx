@@ -101,9 +101,11 @@ function Performance({ s }: { s: any }) {
     <p>
       {s?.Error ??
         s?.error ??
-        (s?.manifest
-          ? s.source + " · " + s.rows + " 列 · " + s.gaps + " 缺口"
-          : s?.symbol)}
+        (s?.reason && s?.rows === 0
+          ? s.symbol + " · " + s.reason
+          : s?.manifest
+            ? s.source + " · " + s.rows + " 列 · " + s.gaps + " 缺口"
+            : s?.symbol)}
     </p>
   );
 }
@@ -158,6 +160,13 @@ export function Universe() {
     [kind, tag] = useState("假設");
   const [quote, estimate] = useState<Run>();
   const [revision, refresh] = useState(0);
+  const [directory, setDirectory] = useState("");
+  const daily = useQuery({
+    queryKey: ["universe-daily", revision],
+    queryFn: () => request<{ Source: string; Enabled: boolean }[]>("/daily"),
+    enabled: tab === "home",
+    retry: false,
+  });
   const before = url.get("before") || "";
   const history = useQuery({
     queryKey: ["universe", revision, before, tab],
@@ -371,6 +380,80 @@ export function Universe() {
           </div>
           <section>
             <h3>取得行情</h3>
+            <div className="uActions">
+              {(["twse", "tpex", "nasdaq"] as const).map((src) => (
+                <button
+                  disabled={busy}
+                  key={src}
+                  onClick={() =>
+                    act(async () => {
+                      const d = await request<{
+                        Source: string;
+                        Market: string;
+                        Date: string;
+                        Symbols: string[];
+                        Unclassified?: string[];
+                      }>("/directory/" + src);
+                      setDirectory(
+                        d.Source +
+                          " " +
+                          d.Date +
+                          " 固定名冊 · " +
+                          d.Symbols.length +
+                          " 檔 · 待辨識 " +
+                          (d.Unclassified?.length ?? 0) +
+                          " 檔 · 含倖存者偏差",
+                      );
+                      setFeed({
+                        ...feed,
+                        Source: d.Market === "US" ? "finmind-us" : "finmind-tw",
+                        Symbol: d.Symbols.join(","),
+                      });
+                      choose({
+                        ...dataset,
+                        Symbols: d.Symbols.map((x) => d.Market + "/" + x).join(
+                          ",",
+                        ),
+                      });
+                    })
+                  }
+                >
+                  帶入
+                  {src === "twse"
+                    ? "上市"
+                    : src === "tpex"
+                      ? "上櫃"
+                      : "美股普通股名稱匹配"}
+                  名冊
+                </button>
+              ))}
+            </div>
+            {directory && <p>{directory}</p>}
+            <div className="uActions">
+              {(["twse", "tpex", "massive"] as const).map((source) => {
+                const enabled = daily.data?.some(
+                  (x) => x.Source === source && x.Enabled,
+                );
+                return (
+                  <button
+                    key={source}
+                    disabled={busy || !daily.data}
+                    aria-pressed={!!enabled}
+                    className={enabled ? "chosen" : ""}
+                    onClick={() =>
+                      act(async () => {
+                        await request("/daily", {
+                          Source: source,
+                          Enabled: !enabled,
+                        });
+                      })
+                    }
+                  >
+                    {sourceNames[source]} · 每日更新{enabled ? "已開" : "已關"}
+                  </button>
+                );
+              })}
+            </div>
             <div className="uFields">
               <Field
                 label="來源"
@@ -409,6 +492,7 @@ export function Universe() {
                 disabled={busy}
                 onClick={() =>
                   preview("fetch", {
+                    Directory: directory,
                     Requests: ["finmind-us", "finmind-tw", "alpaca"].includes(
                       feed.Source,
                     )

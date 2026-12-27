@@ -24,7 +24,7 @@ func TestUniverseIsolation(t *testing.T) {
 	if e = db.AutoMigrate(&store.UniverseRun{}, &store.UniverseResult{}, &store.UniverseNote{}); e != nil {
 		t.Fatal(e)
 	}
-	q := &universeQueue{db: db, active: true, builders: map[string]universeBuilder{"inventory": func(uint, json.RawMessage) (universeTask, error) {
+	q := &universeQueue{db: db, active: true, feeds: [2]bool{true, true}, builders: map[string]universeBuilder{"inventory": func(uint, json.RawMessage) (universeTask, error) {
 		return universeInventory{{Symbol: "a"}, {Symbol: "b"}}, nil
 	}}}
 	router := gin.New()

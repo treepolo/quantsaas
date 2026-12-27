@@ -8,6 +8,7 @@ import (
 	"log"
 	"quantsaas/internal/saas/store"
 	"sync"
+	"time"
 )
 
 type universeTask interface {
@@ -20,6 +21,7 @@ type universeQueue struct {
 	builders map[string]universeBuilder
 	mu       sync.Mutex
 	active   bool
+	feeds    [2]bool
 }
 
 const universeVersion = "universe-1"
@@ -40,6 +42,14 @@ func (q *universeQueue) recover() error {
 func (q *universeQueue) kick() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	// A multi-day initial import must not prevent a daily close snapshot
+	// or block the compute worker while waiting for a free API quota.
+	for i := range q.feeds {
+		if !q.feeds[i] {
+			q.feeds[i] = true
+			go q.lane(&q.feeds[i], i+1)
+		}
+	}
 	if q.active {
 		return
 	}
@@ -47,10 +57,22 @@ func (q *universeQueue) kick() {
 	go q.drain()
 }
 func (q *universeQueue) drain() {
+	q.lane(&q.active, 0)
+}
+func (q *universeQueue) lane(active *bool, kind int) {
 	for {
 		q.mu.Lock()
 		var r store.UniverseRun
-		res := q.db.Where("status = ?", "queued").Order("id").Limit(1).Find(&r)
+		query := q.db.Where("status = ?", "queued")
+		switch kind {
+		case 1:
+			query = query.Where("kind = ? AND total = ?", "fetch", 1)
+		case 2:
+			query = query.Where("kind = ? AND total > ?", "fetch", 1)
+		default:
+			query = query.Where("kind <> ?", "fetch")
+		}
+		res := query.Order("id").Limit(1).Find(&r)
 		if res.Error == nil && res.RowsAffected != 0 {
 			res = q.db.Model(&r).Where("status = ?", "queued").Update("status", "running")
 			if res.Error == nil && res.RowsAffected == 0 {
@@ -58,12 +80,12 @@ func (q *universeQueue) drain() {
 				continue
 			}
 		} else if res.Error == nil {
-			q.active = false
+			*active = false
 			q.mu.Unlock()
 			return
 		}
 		if res.Error != nil {
-			q.active = false
+			*active = false
 			q.mu.Unlock()
 			log.Printf("全市場排程讀取失敗 %v", res.Error)
 			return
@@ -109,6 +131,9 @@ func (q *universeQueue) run(r store.UniverseRun) {
 		}
 	}
 	for r.Done < r.Total {
+		if limited, ok := task.(interface{ wait(int) time.Duration }); ok {
+			time.Sleep(limited.wait(r.Done))
+		}
 		var live store.UniverseRun
 		if err = q.db.Select("status").First(&live, r.ID).Error; err != nil {
 			q.fail(r.ID, err)

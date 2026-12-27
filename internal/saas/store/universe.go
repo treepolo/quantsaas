@@ -2,6 +2,15 @@ package store
 
 import "time"
 
+type UniverseSchedule struct {
+	ID        uint
+	Owner     uint   `gorm:"uniqueIndex:ux_universe_schedule" json:"-"`
+	Source    string `gorm:"uniqueIndex:ux_universe_schedule;size:20"`
+	Enabled   bool
+	LastDay   string
+	UpdatedAt time.Time
+}
+
 // UniverseRun is isolated from Studio's per-instrument queue. A preview is
 // immutable. Only the cursor, state and diagnostic change after submission.
 type UniverseRun struct {

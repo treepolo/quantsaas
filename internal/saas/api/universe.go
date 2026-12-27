@@ -22,6 +22,7 @@ func registerUniverse(g *gin.RouterGroup, db *gorm.DB) {
 	if err := q.recover(); err != nil {
 		log.Printf("全市場研究接續失敗，原工作未刪除: %v", err)
 	}
+	q.schedule(g)
 }
 func (q *universeQueue) routes(g *gin.RouterGroup) {
 	g.Use(func(c *gin.Context) {
@@ -31,6 +32,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	})
 	g.POST("/estimate", q.estimate)
 	g.GET("/sources", q.sources)
+	g.GET("/directory/:source", universeDirectory)
 	g.POST("/dataset", q.dataset)
 	g.GET("/runs", func(c *gin.Context) {
 		var rows []store.UniverseRun

@@ -18,6 +18,7 @@ type Expr struct {
 	Value  float64
 }
 type Price struct {
+	OpenMS, KnownMS        int64
 	Symbol, Market         string
 	Open, High, Low, Close float64
 	FX, Split, Dividend    float64

@@ -16,6 +16,8 @@ import (
 
 type action struct {
 	FX, Split, Dividend float64
+	RawMultiplier       float64
+	KnownMS             int64
 	Blocked             bool
 }
 type universeSpec struct {
@@ -118,10 +120,18 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			if id == "" {
 				continue
 			}
-			if q.Basis != "raw" && s.kind != "events" {
-				return nil, errors.New("回測需原始成交價，不可直接混用還原價")
-			}
 			act := s.spec.Actions[q.Date][id]
+			if q.Basis != "raw" {
+				if act.RawMultiplier <= 0 && s.kind != "events" {
+					return nil, errors.New("需有依據的原價換算係數，不可直接混用拆股調整價")
+				}
+				if act.RawMultiplier > 0 {
+					q.Open *= act.RawMultiplier
+					q.High *= act.RawMultiplier
+					q.Low *= act.RawMultiplier
+					q.Close *= act.RawMultiplier
+				}
+			}
 			if s.kind == "events" || q.Market == "TW" && s.spec.BaseCurrency == "TWD" || q.Market == "US" && s.spec.BaseCurrency == "USD" {
 				act.FX = 1
 			}
@@ -131,7 +141,11 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			if days[q.Date] == nil {
 				dates = append(dates, q.Date)
 			}
-			days[q.Date] = append(days[q.Date], u.Price{Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
+			open, known, e := sessionTimes(q)
+			if e != nil {
+				return nil, e
+			}
+			days[q.Date] = append(days[q.Date], u.Price{OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
 		}
 	}
 	sort.Strings(dates)
@@ -191,18 +205,25 @@ func (s *studyTask) evaluate(idx int, detail bool) (string, any, any, error) {
 	}
 	var trace any
 	if s.kind == "events" {
-		var frames []u.Frame
+		scan, err := u.NewEventScan(trial.Plan.Nodes, trial.Event)
+		if err != nil {
+			return invalid(err)
+		}
+		n := 0
 		for _, year := range s.years {
 			chunk, e := s.load(year)
 			if e != nil {
 				return "", nil, nil, e
 			}
-			frames = append(frames, chunk...)
+			if err = scan.Add(chunk); err != nil {
+				return invalid(err)
+			}
+			n += len(chunk)
 		}
-		if len(frames) == 0 {
+		if n == 0 {
 			return "", nil, nil, errors.New("觀察範圍無行情")
 		}
-		result, e := u.Explore(trial.Plan.Nodes, trial.Event, frames)
+		result, e := scan.Result()
 		if e != nil {
 			return invalid(e)
 		}

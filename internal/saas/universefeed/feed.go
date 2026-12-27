@@ -22,6 +22,9 @@ type Quote struct {
 	AvailableMS                         int64
 }
 type Gap struct{ Date, Symbol, Reason string }
+
+var ErrNoQuotes = errors.New("行情零列，無法確認覆蓋")
+
 type Batch struct {
 	Quotes      []Quote
 	Gaps        []Gap
@@ -207,7 +210,7 @@ func Decode(r Request, body io.Reader, retrieved time.Time) (Batch, error) {
 		return b, errors.New("無法解析完整行情回應")
 	}
 	if len(rows) == 0 {
-		return b, errors.New("行情零列，無法確認覆蓋")
+		return b, ErrNoQuotes
 	}
 	seen := map[string]bool{}
 	east, _ := time.LoadLocation("America/New_York")
@@ -244,7 +247,7 @@ func Decode(r Request, body io.Reader, retrieved time.Time) (Batch, error) {
 		b.Quotes = append(b.Quotes, q)
 	}
 	if len(b.Quotes) == 0 {
-		return b, errors.New("無有效日線")
+		return b, ErrNoQuotes
 	}
 	return b, nil
 }

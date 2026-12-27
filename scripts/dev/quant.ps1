@@ -1,5 +1,5 @@
 param(
- [ValidateSet('help','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product')]
+ [ValidateSet('help','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product','daily')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
@@ -15,9 +15,10 @@ if ($Action -eq 'help') {
  'pause/resume/notes -Id N | note -Id N -Json {author:AI,kind,body,evidence?,candidate?,symbol?,date?}'
  'data | dataset -Json {Runs,Symbols,Benchmark} | summary -Id N | compare -Id N -Other N'
  'replay/product -Id N -Offset candidate creates estimate only. run -Id estimateId to submit.'
+ 'daily [-Json {Source:twse|tpex|massive,Enabled:boolean}]'
  return
 }
-if ($Action -notin 'list','estimate','data','dataset' -and !$Id) { throw 'Missing -Id' }
+if ($Action -notin 'list','estimate','data','dataset','daily' -and !$Id) { throw 'Missing -Id' }
 if ($Action -eq 'compare' -and !$Other) {throw 'Missing -Other'}
 if ($Action -in 'replay','product') {
  $Json=@{Kind=$Action;Input=@{Run=$Id;Candidate=$Offset}}|ConvertTo-Json -Compress
@@ -29,6 +30,7 @@ $method='GET'
 switch($Action) {
  'estimate' { $route='/estimate'; $method='POST' }
  'data' { $route='/sources' }
+ 'daily' { $route='/daily'; if($Json){ $method='POST' } }
  'dataset' { $route='/dataset'; $method='POST' }
  'summary' { $route+='/summary' }
  'compare' { $route+='/summary' }
@@ -42,7 +44,7 @@ switch($Action) {
  default { $route+="/$Action"; $method='POST' }
 }
 $params=@{ Uri=$base+$route; Method=$method; MaximumRedirection=0; UseBasicParsing=$true }
-if($Action -in 'note','estimate','dataset') {
+if($Action -in 'note','estimate','dataset' -or ($Action -eq 'daily' -and $Json)) {
  if(!$Json){throw 'Missing -Json'}
  $params.Body=[Text.Encoding]::UTF8.GetBytes($Json)
  $params.ContentType='application/json; charset=utf-8'

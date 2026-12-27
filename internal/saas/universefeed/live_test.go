@@ -46,3 +46,16 @@ func TestPublicFeeds(t *testing.T) {
 		})
 	}
 }
+func TestPublicDirectory(t *testing.T) {
+	if os.Getenv("QUANT_UNIVERSE_SNAPSHOT") == "" {
+		t.Skip("network disabled")
+	}
+	for _, s := range []string{"twse", "tpex", "nasdaq"} {
+		d, e := DirectorySnapshot(s)
+		if e != nil {
+			t.Errorf("%s %v", s, e)
+			continue
+		}
+		t.Logf("%s %d symbols %d unknown %s", s, len(d.Symbols), len(d.Unclassified), d.Date)
+	}
+}

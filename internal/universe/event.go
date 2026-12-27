@@ -26,7 +26,7 @@ type Events struct {
 }
 type point struct {
 	day     string
-	price   Price
+	price   float64
 	trigger bool
 }
 
@@ -45,31 +45,54 @@ func validFrame(f Frame, prior string) error {
 }
 
 // Explore is passed training frames only. No labels enter the evaluator.
-func Explore(nodes []Expr, s EventSpec, training []Frame) (Events, error) {
-	var out Events
-	ev, err := compile(nodes)
-	if err != nil {
-		return out, err
+type EventScan struct {
+	spec     EventSpec
+	ev       *evaluator
+	prior    string
+	paths    map[string][]point
+	triggers int
+}
+
+func NewEventScan(nodes []Expr, s EventSpec) (*EventScan, error) {
+	ev, e := compile(nodes)
+	if e != nil {
+		return nil, e
 	}
 	if ev.memory[s.Trigger] == nil || s.Horizon <= 0 || s.Radius < 0 || s.Threshold < 0 || s.Direction != "up" && s.Direction != "down" {
-		return out, errors.New("無效的事件定義")
+		return nil, errors.New("無效的事件定義")
 	}
-	paths := map[string][]point{}
-	prior := ""
+	return &EventScan{spec: s, ev: ev, paths: map[string][]point{}}, nil
+}
+func (scan *EventScan) Add(training []Frame) error {
 	for _, f := range training {
-		if err = validFrame(f, prior); err != nil {
-			return out, err
+		if e := validFrame(f, scan.prior); e != nil {
+			return e
 		}
-		prior = f.Day
-		signals := ev.next(f)[s.Trigger]
+		scan.prior = f.Day
+		signals := scan.ev.next(f)[scan.spec.Trigger]
 		for _, p := range f.Bars {
 			on := signals[p.Symbol] != 0
 			if on {
-				out.Triggers++
+				scan.triggers++
 			}
-			paths[p.Symbol] = append(paths[p.Symbol], point{f.Day, p, on})
+			scan.paths[p.Symbol] = append(scan.paths[p.Symbol], point{f.Day, p.Close, on})
 		}
 	}
+	return nil
+}
+func Explore(nodes []Expr, s EventSpec, training []Frame) (Events, error) {
+	scan, e := NewEventScan(nodes, s)
+	if e != nil {
+		return Events{}, e
+	}
+	if e = scan.Add(training); e != nil {
+		return Events{}, e
+	}
+	return scan.Result()
+}
+func (scan *EventScan) Result() (Events, error) {
+	paths, s := scan.paths, scan.spec
+	out := Events{Triggers: scan.triggers}
 	var ids []string
 	for id := range paths {
 		ids = append(ids, id)
@@ -90,18 +113,36 @@ func Explore(nodes []Expr, s EventSpec, training []Frame) (Events, error) {
 			}
 		}
 		rng.Shuffle(len(control), func(i, j int) { control[i], control[j] = control[j], control[i] })
+		high, low := []int{}, []int{}
+		next := 1
 		for i, p := range path {
 			if s.Horizon >= len(path)-i {
 				out.Incomplete++
 				continue
 			}
-			pivot := p.price.Close
+			pivot := p.price
 			hit := Hit{Symbol: id, Day: p.day}
-			for _, q := range path[i+1 : i+s.Horizon+1] {
-				change := sign * (q.price.Close/pivot - 1)
-				hit.Move = math.Max(hit.Move, change)
-				hit.Adverse = math.Min(hit.Adverse, change)
+			// Two monotone queues give both extrema in linear time per symbol.
+			for len(high) > 0 && high[0] <= i {
+				high = high[1:]
 			}
+			for len(low) > 0 && low[0] <= i {
+				low = low[1:]
+			}
+			for ; next <= i+s.Horizon; next++ {
+				v := path[next].price
+				for len(high) > 0 && path[high[len(high)-1]].price <= v {
+					high = high[:len(high)-1]
+				}
+				for len(low) > 0 && path[low[len(low)-1]].price >= v {
+					low = low[:len(low)-1]
+				}
+				high = append(high, next)
+				low = append(low, next)
+			}
+			a, b := sign*(path[high[0]].price/pivot-1), sign*(path[low[0]].price/pivot-1)
+			hit.Move = math.Max(0, math.Max(a, b))
+			hit.Adverse = math.Min(0, math.Min(a, b))
 			if hit.Move < s.Threshold {
 				continue
 			}
@@ -110,7 +151,7 @@ func Explore(nodes []Expr, s EventSpec, training []Frame) (Events, error) {
 			left, right := i-min(i, s.Radius), i+min(len(path)-1-i, s.Radius)
 			for j := left; j <= right; j++ {
 				q := path[j]
-				if sign*(q.price.Close-pivot) < 0 {
+				if sign*(q.price-pivot) < 0 {
 					local = false
 					break
 				}
@@ -119,7 +160,7 @@ func Explore(nodes []Expr, s EventSpec, training []Frame) (Events, error) {
 				if q.trigger && (hit.Lag == nil || math.Abs(float64(lag)) < math.Abs(float64(*hit.Lag))) {
 					hit.Lag = &lag
 					hit.TriggerDay = q.day
-					hit.PriceError = q.price.Close/pivot - 1
+					hit.PriceError = q.price/pivot - 1
 				}
 			}
 			if !local {

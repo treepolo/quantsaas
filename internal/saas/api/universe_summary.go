@@ -51,7 +51,7 @@ func (q *universeQueue) dataset(c *gin.Context) {
 			return
 		}
 		var rows []store.UniverseResult
-		if q.db.Select("summary").Where("run_id = ?", id).Order("step").Find(&rows).Error != nil {
+		if q.db.Select("state", "summary").Where("run_id = ?", id).Order("step").Find(&rows).Error != nil {
 			c.Status(500)
 			return
 		}
@@ -60,6 +60,9 @@ func (q *universeQueue) dataset(c *gin.Context) {
 			if json.Unmarshal(row.Summary, &rec) != nil {
 				c.Status(409)
 				return
+			}
+			if rec.Manifest == "" && row.State == "gaps" {
+				continue
 			}
 			m, e := archive.Open(rec.Manifest)
 			if e != nil {
@@ -97,7 +100,16 @@ func (q *universeQueue) dataset(c *gin.Context) {
 		}
 	}
 	if len(members) != len(expected) || spec.Benchmark != "" && len(bmk) == 0 {
-		c.JSON(422, gin.H{"error": "有指定標的或基準未包含在資料內"})
+		var missing []string
+		for _, k := range spec.Symbols {
+			if members[k] == "" {
+				missing = append(missing, k)
+			}
+		}
+		if spec.Benchmark != "" && len(bmk) == 0 {
+			missing = append(missing, spec.Benchmark)
+		}
+		c.JSON(422, gin.H{"error": fmt.Sprintf("缺少 %d 個指定標的或基準，請補齊行情。%v", len(missing), missing[:min(5, len(missing))]), "missing": missing})
 		return
 	}
 	c.JSON(200, gin.H{"Manifests": hashes, "Members": members, "Benchmark": bmk, "Start": first, "End": last})

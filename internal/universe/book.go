@@ -29,12 +29,18 @@ type Report struct {
 	Ledger                                                      []Ledger `json:",omitempty"`
 }
 type Book struct {
+	deferred                         []decisionOrder
+	markets                          map[string]string
 	d                                *decision
 	cash, high                       float64
 	positions, marks, pending, scale vector
 	firstBenchmark                   float64
 	report                           Report
 	detail                           bool
+}
+type decisionOrder struct {
+	at      int64
+	weights vector
 }
 
 func NewBook(p Plan, detail bool) (*Book, error) {
@@ -79,7 +85,13 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	// Openings are separate cash events. An American sale cannot fund
 	// an earlier Taiwan buy, nor can the US open mark a Taiwan order.
 	sessions := map[string][]Price{}
+	if b.markets == nil {
+		b.markets = map[string]string{}
+	}
+	var ready int64
 	for _, x := range rows {
+		b.markets[x.Symbol] = x.Market
+		ready = max(ready, x.KnownMS)
 		if x.Market != "TW" && x.Market != "US" {
 			return errors.New("未知交易市場")
 		}
@@ -87,6 +99,21 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 	}
 	for _, market := range []string{"TW", "US"} {
 		if len(sessions[market]) > 0 {
+			open := sessions[market][0].OpenMS
+			for _, order := range b.deferred {
+				if order.at != 0 && order.at >= open {
+					continue
+				}
+				if b.pending == nil {
+					b.pending = vector{}
+				}
+				for id, w := range order.weights {
+					if b.markets[id] == market {
+						b.pending[id] = w
+						delete(order.weights, id)
+					}
+				}
+			}
 			if err := b.execute(sessions[market], &line); err != nil {
 				return err
 			}
@@ -121,15 +148,21 @@ func (b *Book) Step(f Frame, benchmark float64) error {
 		return e
 	}
 	if adjust {
-		b.pending = cloneVector(target)
-		for id, n := range b.positions {
-			if n > 0 {
-				if _, ok := b.pending[id]; !ok {
-					b.pending[id] = 0
-				}
+		w := cloneVector(target)
+		for id := range b.markets {
+			if _, ok := w[id]; !ok {
+				w[id] = 0
 			}
 		}
+		b.deferred = append(b.deferred, decisionOrder{ready, w})
 	}
+	kept := b.deferred[:0]
+	for _, order := range b.deferred {
+		if len(order.weights) > 0 {
+			kept = append(kept, order)
+		}
+	}
+	b.deferred = kept
 	eq := b.value()
 	b.high = math.Max(b.high, eq)
 	if b.report.Days == 0 {
