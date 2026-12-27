@@ -1,6 +1,6 @@
 # AI 操作與資訊取得
 
-2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，c74cf61 已通過本機正式登入及部分 API 驗證。其他模組仍依各自規劃。
+2026-12-27｜全軟體設計要求已確認。全市場研究介面方案已確認，已有 API 與 CLI，bb0e59a 已通過本機正式登入及部分 API 驗證。其他模組仍依各自規劃。
 
 ## 已確認
 
@@ -34,3 +34,8 @@ universe-2 使用 capabilities 查能力，legacy -Id 舊成品編號 只轉換�
 - quant.ps1 daily 查本帳戶排程。明確要求更新時才使用 daily -Json '{"Source":"twse","Enabled":true}'。支援 twse、tpex、massive，關閉用 false。台北 20:00、美東 20:25，啟動時補查最近工作日。休市或過期回應不替換原快照。失敗工作查原因後以 resume 接續。
 - GET /api/v1/lab/universe/directory/{twse|tpex|nasdaq} 取當期名冊，Unclassified 保留待辨識項。歷史逐股零列列入 gaps，dataset 缺指定標的會回 missing，禁止自行刪除。逐股匯入、單次更新、研究分開排隊。
 - 每日美股需要本機來源授權，與 QuantSaaS 登入分開。事件可用拆股調整價，成交模擬另需 Actions[日期][股票識別碼].RawMultiplier 還原原價，非本位幣需 FX。
+
+### 全市場操作驗收（bb0e59a 起）
+
+- batch 逐筆 POST 已預估的工作編號。重送前可先 inspect，保留已啟動的工作。compare 與 trace 只讀。trace 同時傳入 Symbol、Date，命中時回傳含日期與股票的網址，交接需保留井字號後的內容。
+- scripts/dev/quant-contract.ps1 使用替身驗證命令，不登入、不中斷工作。web-frontend/universe.dom.cjs 需要 jsdom 26，從專案根目錄以 `$env:NODE_PATH="$PWD\.cache\universe-render\node_modules"` 指向已安裝模組後執行 `node web-frontend/universe.dom.cjs`。只驗證隔離 DOM，沒有實際發送研究。

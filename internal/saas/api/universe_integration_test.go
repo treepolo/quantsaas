@@ -46,33 +46,7 @@ func TestUniverseReplayChain(t *testing.T) {
 	}
 	s.Benchmark = benchmark
 	s.Manifests = []string{h}
-	run := func(kind string, v any, id uint) store.UniverseRun {
-		data, e := json.Marshal(v)
-		if e != nil {
-			t.Fatal(e)
-		}
-		q := universeQueue{db: db, builders: universeBuilders(db)}
-		task, e := q.builders[kind](1, data)
-		if e != nil {
-			t.Fatal(e)
-		}
-		r := store.UniverseRun{Owner: 1, Input: data, Kind: kind, Version: universeVersion, Digest: fmt.Sprint(kind, id), Status: "running", Total: task.Count(), CreatedAt: time.Now()}
-		if e = db.Create(&r).Error; e != nil {
-			t.Fatal(e)
-		}
-		q.run(r)
-		if db.First(&r, r.ID).Error != nil || r.Status != "completed" || r.ID != id {
-			t.Fatal(kind, r.Status, r.Message)
-		}
-		var row store.UniverseResult
-		if db.Where("run_id = ?", r.ID).First(&row).Error != nil || row.State != "valid" && row.State != "verified" {
-			t.Fatal(string(row.Summary))
-		}
-		if kind == "product" && len(row.Detail) == 0 {
-			t.Fatal("no ledger")
-		}
-		return r
-	}
+	run := func(kind string, v any, id uint) store.UniverseRun { return runFixture(t, db, kind, v, id) }
 	run("portfolio", s, 1)
 	run("product", map[string]int{"Run": 1, "Candidate": 0}, 2)
 	run("method", methodSpec{Source: 1, Selection: "excess", Windows: []methodWindow{{"2020-01-01", "2020-01-03", "2020-01-04", "2020-01-06", "2020-01-07", "2020-01-09"}}}, 3)
@@ -218,5 +192,57 @@ func TestUniverseReplayChain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Same input, three outcomes. Never merge an unevaluable candidate with an invalid definition.
+	s.Search = u.Search{Method: "full", Axes: []u.Axis{{Path: "Plan.Allocation.Limit", Values: []json.RawMessage{[]byte("1"), []byte("-1")}}}}
+	run("portfolio", s, 15)
+	check("15/summary", "", "\"conflict\":1")
+	check("15/summary", "", "\"valid\":1")
+	check("15/summary", "", "\"remaining\":0")
+	s.Benchmark = map[string]float64{}
+	payload, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := studyBuilder("portfolio")(1, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, v, _, err := task.Step(0)
+	if err != nil || status != "failed" || v.(studySummary).Error == "" || v.(studySummary).Score != nil {
+		t.Fatal("missing data was ranked", err, status)
+	}
+	s.Search.Budget = 1
+	payload, _ = json.Marshal(s)
+	if _, err := studyBuilder("portfolio")(1, payload); err == nil {
+		t.Fatal("truncated full search accepted")
+	}
 	t.Logf("handoff calls=%d response bytes=%d", calls, size)
+}
+
+func runFixture(t *testing.T, db *gorm.DB, kind string, v any, id uint) store.UniverseRun {
+	data, e := json.Marshal(v)
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := universeQueue{db: db, builders: universeBuilders(db)}
+	task, e := q.builders[kind](1, data)
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := store.UniverseRun{Owner: 1, Input: data, Kind: kind, Version: universeVersion, Digest: fmt.Sprint(kind, id), Status: "running", Total: task.Count(), CreatedAt: time.Now()}
+	if e = db.Create(&r).Error; e != nil {
+		t.Fatal(e)
+	}
+	q.run(r)
+	if db.First(&r, r.ID).Error != nil || r.Status != "completed" || r.ID != id {
+		t.Fatal(kind, r.Status, r.Message)
+	}
+	var row store.UniverseResult
+	if db.Where("run_id = ?", r.ID).First(&row).Error != nil || row.State != "valid" && row.State != "verified" {
+		t.Fatal(string(row.Summary))
+	}
+	if kind == "product" && len(row.Detail) == 0 {
+		t.Fatal("no ledger")
+	}
+	return r
 }
