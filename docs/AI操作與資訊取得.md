@@ -27,13 +27,13 @@ PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登�
 - notes、note 讀寫研究脈絡，保留 Author（AI 或 human）、Kind、Body、Evidence、Candidate、Symbol、Date。跨對話先讀摘要及必要筆記。
 - CLI 不提供行情授權。缺金鑰不得改抓不同市場冒充原工作。正式驗收涵蓋範圍見[整合紀錄](全市場個股研究軟體規劃.md)，不含全市場全量回測。
 
-universe-2 使用 capabilities 查能力，legacy -Id 舊成品編號 只轉換受支援的訊號，batch -Json '[12,15]' 依序提交既有預估。trace -Id 研究編號 -Offset 候選編號 可加 -Symbol、-Date、-From、-Limit 分頁查已存明細。估算的 Changed 是相對父設定的頂層變動，Space 為母體，Total 為本次覆蓋量。
+universe-3 使用 capabilities 查能力，legacy -Id 舊成品編號 只轉換受支援的訊號，batch -Json '[12,15]' 依序提交既有預估。trace -Id 研究編號 -Offset 候選編號 可加 -Symbol、-Date、-From、-Limit 分頁查已存明細。估算的 Changed 是相對父設定的頂層變動，Space 為母體，Total 為本次覆蓋量。
 
 ## 全市場資料接續
 
 - quant.ps1 daily 查本帳戶排程。明確要求更新時才使用 daily -Json '{"Source":"twse","Enabled":true}'。支援 twse、tpex、massive，關閉用 false。台北 20:00、美東 20:25，啟動時補查最近工作日。休市或過期回應不替換原快照。失敗工作查原因後以 resume 接續。
 - GET /api/v1/lab/universe/directory/{twse|tpex|nasdaq} 取當期名冊，Unclassified 保留待辨識項。歷史逐股零列列入 gaps，dataset 缺指定標的會回 missing，禁止自行刪除。逐股匯入、單次更新、研究分開排隊。
-- 每日美股需要本機來源授權，與 QuantSaaS 登入分開。事件可用拆股調整價，成交模擬另需 Actions[日期][股票識別碼].RawMultiplier 還原原價，非本位幣需 FX。
+- 每日美股需要本機來源授權，與 QuantSaaS 登入分開。先以 dataset 取得 Corporate、ReferenceKey 與行情版本，整組帶入，不要只複製收盤價。非本位幣需 FX。先查 summary、result 中的 Warnings、Performance.Gaps、ColdStarts，再解讀排名。原價補正與逐市場費率見[全市場回測可信度](全市場回測可信度.md)。
 
 ### 全市場操作驗收（bb0e59a 起）
 
