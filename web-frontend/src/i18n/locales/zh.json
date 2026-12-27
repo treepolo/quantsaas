@@ -16,9 +16,9 @@
     "settings": "設定"
   },
   "navGroup": {
-    "independentResearch": "獨立研究工具",
+    "technicalAnalysis": "技術分析研究",
+    "eventResearch": "事件研究",
     "dataCenter": "資料中心",
-    "coreStrategy": "核心策略研究",
     "management": "系統管理"
   },
   "common": {

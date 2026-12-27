@@ -16,9 +16,9 @@
     "settings": "Settings"
   },
   "navGroup": {
-    "independentResearch": "Research Tools",
+    "technicalAnalysis": "Technical Analysis",
+    "eventResearch": "Event Studies",
     "dataCenter": "Data Center",
-    "coreStrategy": "Core Strategy Lab",
     "management": "System"
   },
   "common": {
