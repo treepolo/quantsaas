@@ -1,5 +1,5 @@
 param(
- [ValidateSet('help','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','dataset','compare','replay','product','daily')]
+ [ValidateSet('help','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','refill','dataset','compare','replay','product','daily')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
@@ -15,12 +15,13 @@ if ($Action -eq 'help') {
  'estimate -Json {kind,input,parent?} | run -Id N | list [-Offset beforeId]'
  'inspect -Id N [-InputSpec] | result -Id N [-Offset N -Limit 1..200] | trace -Id N -Offset candidate'
  'pause/resume/notes -Id N | note -Id N -Json {author:AI,kind,body,evidence?,candidate?,symbol?,date?}'
+ 'refill -Json {Source:TWT49U,Symbol:1519,Date:2024-07-25}'
  'data | dataset -Json {Runs,Symbols,Benchmark} | summary -Id N | compare -Id N -Other N'
  'replay/product -Id N -Offset candidate creates estimate only. run -Id estimateId to submit.'
  'daily [-Json {Source:twse|tpex|massive,Enabled:boolean}]'
  return
 }
-if ($Action -notin 'capabilities','batch','list','estimate','data','dataset','daily' -and !$Id) { throw 'Missing -Id' }
+if ($Action -notin 'capabilities','batch','list','estimate','data','refill','dataset','daily' -and !$Id) { throw 'Missing -Id' }
 if ($Action -eq 'compare' -and !$Other) {throw 'Missing -Other'}
 if ($Action -in 'replay','product') {
  $Json=@{Kind=$Action;Input=@{Run=$Id;Candidate=$Offset}}|ConvertTo-Json -Compress
@@ -36,6 +37,7 @@ switch($Action) {
  'estimate' { $route='/estimate'; $method='POST' }
  'data' { $route='/sources' }
  'daily' { $route='/daily'; if($Json){ $method='POST' } }
+ 'refill' { $route='/refill'; $method='POST' }
  'dataset' { $route='/dataset'; $method='POST' }
  'summary' { $route+='/summary' }
  'compare' { $route+='/summary' }
@@ -49,7 +51,7 @@ switch($Action) {
  default { $route+="/$Action"; $method='POST' }
 }
 $params=@{ Uri=$base+$route; Method=$method; MaximumRedirection=0; UseBasicParsing=$true }
-if($Action -in 'note','estimate','dataset' -or ($Action -eq 'daily' -and $Json)) {
+if($Action -in 'note','estimate','refill','dataset' -or ($Action -eq 'daily' -and $Json)) {
  if(!$Json){throw 'Missing -Json'}
  $params.Body=[Text.Encoding]::UTF8.GetBytes($Json)
  $params.ContentType='application/json; charset=utf-8'

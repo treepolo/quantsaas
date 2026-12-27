@@ -16,12 +16,17 @@ import (
 
 // Keep events in the work input/manifest. Replay must never contact a provider.
 type Corporate struct {
+	Revision                              int             `json:",omitempty"`
+	Pending                               []PendingAction `json:",omitempty"`
+	sessions                              []int64
 	Audit                                 string   `json:",omitempty"`
 	Notices                               []Notice `json:",omitempty"`
 	Source, First, Last, AsOf, Instrument string
 	Events                                []Distribution
 }
 type Distribution struct {
+	OfficialDay     string `json:",omitempty"`
+	Incomplete      bool   `json:",omitempty"`
 	Upper, Lower    float64
 	Official        string `json:",omitempty"`
 	Day             string
@@ -89,7 +94,7 @@ func chartActions(ctx context.Context, key, first string, now time.Time) (Corpor
 }
 func (c chart) snapshot(now time.Time) (Corporate, error) {
 	dayOf := func(t int64) string { return time.Unix(t, 0).UTC().Format(time.DateOnly) }
-	out := Corporate{Source: "Yahoo Finance/" + c.Meta.Symbol, First: dayOf(c.Timestamp[0]), Last: dayOf(c.Timestamp[len(c.Timestamp)-1]), AsOf: now.UTC().Format(time.DateOnly), Instrument: c.Meta.InstrumentType}
+	out := Corporate{sessions: c.Timestamp, Source: "Yahoo Finance/" + c.Meta.Symbol, First: dayOf(c.Timestamp[0]), Last: dayOf(c.Timestamp[len(c.Timestamp)-1]), AsOf: now.UTC().Format(time.DateOnly), Instrument: c.Meta.InstrumentType}
 	byDay := map[string]Distribution{}
 	for _, r := range c.Events.Splits {
 		if r.Date <= 0 || r.Numerator <= 0 || r.Denominator <= 0 {

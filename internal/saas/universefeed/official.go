@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
+
 	"time"
 )
 
@@ -27,15 +27,7 @@ type exchangeReply struct {
 	reportTable
 	Tables []reportTable
 }
-type yearReport struct {
-	rows  map[string][][]string
-	until time.Time
-}
 
-var reports = struct {
-	sync.Mutex
-	data map[string]yearReport
-}{data: map[string]yearReport{}}
 var tags = regexp.MustCompile("<[^>]+>")
 var digits = regexp.MustCompile("[0-9]+")
 var valueRE = regexp.MustCompile("[0-9]+(?:[.][0-9]+)?")
@@ -84,12 +76,11 @@ func number(raw string) (float64, bool) {
 // Reuse a market-wide list for all symbols. Do not cache network errors as empty reports.
 func report(ctx context.Context, source string, year int) (map[string][][]string, error) {
 	key := source + strconv.Itoa(year)
-	reports.Lock()
-	entry := reports.data[key]
-	reports.Unlock()
-	if entry.until.After(time.Now()) {
-		return entry.rows, nil
-	}
+	return annual.get(ctx, key, func() (map[string][][]string, error) {
+		return loadReport(ctx, source, year)
+	})
+}
+func loadReport(ctx context.Context, source string, year int) (map[string][][]string, error) {
 	var endpoint string
 	switch source {
 	case "TWT49U":
@@ -118,9 +109,6 @@ func report(ctx context.Context, source string, year int) (map[string][][]string
 		k := strings.TrimSpace(r[1])
 		rows[k] = append(rows[k], r)
 	}
-	reports.Lock()
-	reports.data[key] = yearReport{rows, time.Now().Add(time.Hour)}
-	reports.Unlock()
 	return rows, nil
 }
 func officialEvent(ctx context.Context, source string, r []string) (Distribution, bool) {
@@ -145,7 +133,12 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		if len(r) < 12 {
 			return d, false
 		}
-		row := detail(ctx, "exRight/TWT49UDetail", "T1", r[11])
+		row := detail(ctx, "exRight/TWT49UDetail", "T1", r[11], func(row []string) bool {
+			cash, cok := number(row[2])
+			shares, sok := number(row[4])
+			paid, pok := number(row[6])
+			return cok && sok && pok && (paid > 0 || shares > 0 && matchesReference(r, cash, 1+shares/1000))
+		})
 		if len(row) < 7 {
 			return d, false
 		}
@@ -154,7 +147,12 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		}
 		cash, shares = row[2], row[4]
 	case "TWTAUU":
-		row := detail(ctx, "reducation/TWTAVUDetail", "FILE_DATE", r[10])
+		row := detail(ctx, "reducation/TWTAVUDetail", "FILE_DATE", r[10], func(row []string) bool {
+			n, ok := number(row[3])
+			_, cok := number(row[4])
+			_, pok := number(row[6])
+			return ok && n > 0 && cok && pok
+		})
 		if len(row) < 7 {
 			return d, false
 		}
@@ -198,26 +196,42 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 	} else if n > 0 {
 		d.Split = 1 + n/1000
 	}
+	if source == "TWT49U" && !matchesReference(r, d.Dividend, max(1., d.Split)) {
+		return d, false
+	}
 	return d, d.Split > 0 || d.Dividend > 0
 }
-func detail(ctx context.Context, path, dateKey, key string) []string {
+func detail(ctx context.Context, path, dateKey, key string, valid func([]string) bool) []string {
 	id, day, ok := strings.Cut(key, ",")
 	if !ok {
 		return nil
 	}
 	id = strings.TrimSpace(id)
 	args := url.Values{"STK_NO": {id}, dateKey: {strings.TrimSpace(day)}, "response": {"json"}}
-	t, e := exchange(ctx, "https://www.twse.com.tw/rwd/zh/"+path+"?"+args.Encode())
-	if e != nil || len(t.Data) != 1 || len(t.Data[0]) == 0 || strings.TrimSpace(t.Data[0][0]) != id {
+	endpoint := "https://www.twse.com.tw/rwd/zh/" + path + "?" + args.Encode()
+	row, _ := details.get(ctx, endpoint, func() ([]string, error) {
+		t, e := exchange(ctx, endpoint)
+		if e != nil || len(t.Data) != 1 || len(t.Data[0]) < 7 || strings.TrimSpace(t.Data[0][0]) != id || !valid(t.Data[0]) {
+			return nil, errors.New("明細無法核對")
+		}
+		return t.Data[0], nil
+	})
+	if row != nil && !valid(row) {
+		details.drop(endpoint)
 		return nil
 	}
-	return t.Data[0]
+	return row
 }
 func (c *Corporate) mergeOfficial(d Distribution, complete bool) {
+	if !complete {
+		d.Incomplete = true
+		c.Pending = append(c.Pending, PendingAction{d.Official, d.Day, d.Day})
+	}
+	c.alignSession(&d, complete)
 	idx := sort.Search(len(c.Events), func(i int) bool { return c.Events[i].Day >= d.Day })
 	notice := func(reason string) { c.Notices = append(c.Notices, Notice{d.Day, d.Day, d.Official + reason}) }
 	if !complete {
-		notice(" 事件明細未能核對，須確認股數與現金")
+		notice(" 未完成，請單獨補抓 " + firstDate(d) + " 明細或人工核對股數與現金")
 	}
 	if idx < len(c.Events) && c.Events[idx].Day == d.Day {
 		old := c.Events[idx]
@@ -254,6 +268,7 @@ func ActionsThrough(ctx context.Context, key, first, last string, now time.Time)
 		c = Corporate{First: first, Last: last, AsOf: now.UTC().Format(time.DateOnly), Source: "TWSE/TPEx"}
 		c.Notices = append(c.Notices, Notice{first, last, "備援權息無法取得"})
 	}
+	c.Revision = ActionRevision
 	c.Audit = strings.Join(sources, "+")
 	c.Source = c.Audit + " · " + c.Source
 	if e == nil && c.First > first {
@@ -277,7 +292,8 @@ func ActionsThrough(ctx context.Context, key, first, last string, now time.Time)
 			}
 			rows, err := report(ctx, src, y)
 			if err != nil {
-				c.Notices = append(c.Notices, Notice{start, end, src + " 官方報表缺漏或無法核對"})
+				c.Pending = append(c.Pending, PendingAction{src, start, end})
+				c.Notices = append(c.Notices, Notice{start, end, src + " 未完成，請補抓年度報表"})
 				continue
 			}
 			success = true
@@ -291,6 +307,10 @@ func ActionsThrough(ctx context.Context, key, first, last string, now time.Time)
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return Corporate{}, ctx.Err()
+	}
+	c.sessions = nil
 	if !success && e != nil {
 		return Corporate{}, e
 	}

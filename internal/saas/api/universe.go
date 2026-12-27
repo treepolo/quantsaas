@@ -38,6 +38,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	g.GET("/legacy/:product", q.legacy)
 	g.GET("/directory/:source", universeDirectory)
 	g.POST("/dataset", q.dataset)
+	g.POST("/refill", refillAction)
 	g.GET("/runs", func(c *gin.Context) {
 		var rows []store.UniverseRun
 		query := q.db.Omit("input").Where("owner = ?", currentUserID(c))

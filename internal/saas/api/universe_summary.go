@@ -142,7 +142,7 @@ func (q *universeQueue) dataset(c *gin.Context) {
 	for _, k := range keys {
 		r := ranges[k]
 		a := corporate[k]
-		if a.Source != "" && a.First <= r[0] && a.Last >= r[1] && (!strings.HasPrefix(k, "TW/") || a.Audit != "") {
+		if a.Source != "" && a.First <= r[0] && a.Last >= r[1] && (!strings.HasPrefix(k, "TW/") || a.Audit != "" && a.Revision == feed.ActionRevision && len(a.Pending) == 0) {
 			continue
 		}
 		if c.Request.Context().Err() != nil {
@@ -163,6 +163,10 @@ func (q *universeQueue) dataset(c *gin.Context) {
 	scale := 1.
 	a := corporate[spec.Benchmark]
 	for _, d := range dates {
+		if missing := a.MissingRatio(prev, d); missing != "" {
+			c.JSON(422, gin.H{"error": spec.Benchmark + " " + missing + " 配股比例未完成，請補抓明細後重新帶入", "pending": a.Pending})
+			return
+		}
 		split, div, mul := a.At(prev, d, vintages[d])
 		px := bmk[d] * mul
 		if split > 0 {
@@ -269,4 +273,18 @@ func (q *universeQueue) summary(c *gin.Context) {
 		info["best"] = top
 	}
 	c.JSON(200, info)
+}
+
+func refillAction(c *gin.Context) {
+	var req struct{ Source, Symbol, Date string }
+	if c.ShouldBindJSON(&req) != nil {
+		c.JSON(400, gin.H{"error": "請指定報表、代號及官方日期"})
+		return
+	}
+	d, err := feed.Refill(c.Request.Context(), req.Source, req.Symbol, req.Date)
+	if err != nil {
+		c.JSON(422, gin.H{"status": "未完成", "error": err.Error()})
+		return
+	}
+	c.JSON(200, gin.H{"status": "已核對", "event": d})
 }

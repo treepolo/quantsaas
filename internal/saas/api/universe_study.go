@@ -123,7 +123,7 @@ func studyBuilder(kind string) universeBuilder {
 				s.vintage[p.Hash] = time.UnixMilli(m.RetrievedMS).UTC().Format(time.DateOnly)
 				if a := m.Corporate; a != nil && m.Request.Symbol != "" {
 					k := p.Market + "/" + m.Request.Symbol
-					if old := s.spec.Corporate[k]; old.Source == "" || old.First > a.First && old.Last <= a.Last && (a.Audit != "" || old.Audit == "") {
+					if old := s.spec.Corporate[k]; old.Source == "" || old.Revision <= a.Revision && old.First > a.First && old.Last <= a.Last && (a.Audit != "" || old.Audit == "") {
 						s.spec.Corporate[k] = *a
 					}
 				}
@@ -235,6 +235,9 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 		if a.Source == "" || q.Date < a.First || q.Date > a.Last {
 			s.warn("權息未覆蓋 "+key, q.Date)
 		} else {
+			if missing := a.MissingRatio(prior.Date, q.Date); act.Split == 0 && missing != "" {
+				return nil, fmt.Errorf("%s %s 配股比例未完成，請補抓明細後重新帶入", key, missing)
+			}
 			split, dividend, mul := a.At(prior.Date, q.Date, sample.vintage)
 			if act.Split == 0 {
 				act.Split = split
