@@ -16,7 +16,7 @@ func TestStudioJointSnapshot(t *testing.T) {
 	owner := uint(1)
 	db, call := studioFixture(t, &owner)
 	var q research.Request
-	if err := json.Unmarshal([]byte(`{"kind":"strategy","mode":"optimize","instruments":["BTCUSDT"],"joint":{"period":"common","cutoff":1610000000000,"markets":{"BTCUSDT":{"fee":0.0002,"leverage":2,"dividend":0.01}}},"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":5}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":5}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","values":[3,25]}],"budget":2}`), &q); err != nil {
+	if err := json.Unmarshal([]byte(`{"kind":"strategy","mode":"optimize","end_time_ms":1577836799999,"instruments":["BTCUSDT"],"joint":{"period":"common","cutoff":1510000000000,"markets":{"BTCUSDT":{"fee":0.0002,"leverage":2,"dividend":0.01}}},"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":5}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":5}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","values":[3,25]}],"budget":2}`), &q); err != nil {
 		t.Fatal(err)
 	}
 	var preview struct {

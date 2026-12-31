@@ -11,19 +11,22 @@ import (
 )
 
 const lockFirst = "2021-01-01"
-const lockLast = "2025-12-31"
 
-var errSealed = errors.New("驗收二已上鎖：禁止讀取 2021–2025 行情或無法確認期間的研究")
+var errSealed = errors.New("驗收二已上鎖：禁止讀取 2021-01-01 起的行情或無法確認期間的研究")
 
-func sealed(first, last string) bool { return first <= lockLast && last >= lockFirst }
-func sealedMS(a, b int64) bool       { return a <= 0 || b < a || a < 1767225600000 && b >= 1609459200000 }
+func sealed(first, last string) bool { return first >= lockFirst || last >= lockFirst }
+func sealedMS(a, b int64) bool       { return a <= 0 || b < a || b >= 1609459200000 }
 func refuse(c *gin.Context)          { c.AbortWithStatusJSON(403, gin.H{"error": errSealed.Error()}) }
 
 // Legacy handlers with no enforceable bound can load arbitrary histories
 // or previously computed results. Only expose verified paths while sealed.
 func contestLab(c *gin.Context) {
 	p := strings.TrimPrefix(c.FullPath(), "/api/v1")
-	if strings.HasPrefix(p, "/lab/universe/") && !strings.Contains(p, "/legacy/") {
+	if p == "/lab/universe/daily" || p == "/lab/universe/directory/:source" {
+		refuse(c)
+		return
+	}
+	if strings.HasPrefix(p, "/lab/universe/") && !strings.Contains(p, "/legacy/") && !strings.HasSuffix(p, "/cancel") {
 		return
 	}
 	switch p {
@@ -37,11 +40,43 @@ func contestLab(c *gin.Context) {
 			return
 		}
 	}
-	if strings.HasSuffix(p, "/cancel") {
-		return
+	if c.Request.Method == "POST" {
+		switch p {
+		case "/evolution/tasks/:taskID/cancel", "/lab/parameter-research/runs/:id/cancel", "/lab/control-analysis/tasks/:id/cancel", "/kline-inverse/studies/:id/batches/:batchId/cancel", "/compute-tasks/:id/cancel", "/lab/resonance/search/tasks/:id/cancel", "/lab/resonance/futures/search/tasks/:id/cancel":
+			// Suppress legacy JSON descriptors, including completed snapshots.
+			original := c.Writer
+			w := &cancelResponse{ResponseWriter: original}
+			c.Writer = w
+			defer func() { c.Writer = original }()
+			c.Next()
+			c.Writer = original
+			if code := w.Status(); code >= 200 && code < 300 {
+				if w.status == "" {
+					w.status = "ok"
+				}
+				c.JSON(code, gin.H{"status": w.status})
+			} else {
+				c.JSON(code, gin.H{"error": "取消失敗"})
+			}
+			return
+		}
 	}
 	refuse(c)
 }
+
+type cancelResponse struct {
+	gin.ResponseWriter
+	status string
+}
+
+func (w *cancelResponse) Write(data []byte) (int, error) {
+	var dto struct{ Status string }
+	if json.Unmarshal(data, &dto) == nil {
+		w.status = dto.Status
+	}
+	return len(data), nil
+}
+func (w *cancelResponse) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 func sealedJob(raw []byte) bool {
 	var j struct {
 		End int64 `json:"end_time_ms"`
@@ -49,8 +84,16 @@ func sealedJob(raw []byte) bool {
 	return json.Unmarshal(raw, &j) != nil || j.End <= 0 || j.End >= 1609459200000
 }
 func sealedManifest(m feed.Manifest) bool {
+	if sealedFetch(m.Request) {
+		return true
+	}
+	for _, gap := range m.Gaps {
+		if sealed(gap.Date, gap.Date) {
+			return true
+		}
+	}
 	for _, p := range m.Parts {
-		if p.Year >= 2021 && p.Year <= 2025 {
+		if p.Year >= 2021 {
 			return true
 		}
 	}
@@ -82,7 +125,7 @@ func sealedSpec(s universeSpec) bool {
 		}
 	}
 	for k, m := range s.References {
-		if sealed(k, k) {
+		if _, err := time.Parse(time.DateOnly, k); err == nil && sealed(k, k) {
 			return true
 		}
 		for d := range m {
@@ -102,7 +145,7 @@ func sealedFetch(r feed.Request) bool { return sealed(r.Date, max(r.Date, r.End)
 func actionTime(last string) time.Time {
 	now := time.Now()
 	if last < lockFirst {
-		return time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+		return time.Date(2020, 12, 31, 23, 59, 59, 0, time.UTC)
 	}
 	return now
 }

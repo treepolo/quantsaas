@@ -18,6 +18,11 @@ import (
 // Only explicitly enabled accounts may submit daily requests. A stale or
 // holiday response fails validation rather than replacing the last snapshot.
 func (q *universeQueue) schedule(g *gin.RouterGroup) {
+	if sealed(time.Now().UTC().Format(time.DateOnly), "") {
+		g.GET("/daily", refuse)
+		g.POST("/daily", refuse)
+		return
+	}
 	g.GET("/daily", func(c *gin.Context) {
 		var items []store.UniverseSchedule
 		if q.db.Where("owner = ?", currentUserID(c)).Find(&items).Error != nil {
@@ -72,6 +77,9 @@ func dailyDate(source string, now time.Time) string {
 	return t.Format(time.DateOnly)
 }
 func (q *universeQueue) enqueueDaily(now time.Time) {
+	if sealed(now.UTC().Format(time.DateOnly), "") {
+		return
+	}
 	var plans []store.UniverseSchedule
 	if e := q.db.Where("enabled = ?", true).Find(&plans).Error; e != nil {
 		log.Print(e)
@@ -79,6 +87,9 @@ func (q *universeQueue) enqueueDaily(now time.Time) {
 	}
 	for _, p := range plans {
 		day := dailyDate(p.Source, now)
+		if sealed(day, day) {
+			continue
+		}
 		if day == "" || day <= p.LastDay {
 			continue
 		}

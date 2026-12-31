@@ -37,7 +37,7 @@ func studioFixture(t *testing.T, owner *uint) (*gorm.DB, studioCall) {
 	}
 	for i := 0; i < 180; i++ {
 		x := 100 + float64(i%7)
-		b := store.KLine{InstrumentID: "BTCUSDT", Source: marketdata.DataSourceBinance, Symbol: "BTCUSDT", Interval: "1d", OpenTime: 1600000000000 + int64(i)*86400000, Open: x, High: x + 1, Low: x - 1, Close: x}
+		b := store.KLine{InstrumentID: "BTCUSDT", Source: marketdata.DataSourceBinance, Symbol: "BTCUSDT", Interval: "1d", OpenTime: 1500000000000 + int64(i)*86400000, Open: x, High: x + 1, Low: x - 1, Close: x}
 		if e = db.Create(&b).Error; e != nil {
 			t.Fatal(e)
 		}
@@ -77,7 +77,7 @@ func TestStudioFlow(t *testing.T) {
 	db, call := studioFixture(t, &owner)
 	var e error
 	var q research.Request
-	if e = json.Unmarshal([]byte(`{"kind":"factor","mode":"research","instruments":["BTCUSDT"],"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":20}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":20}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","links":["models.0.engines.0.factors.0.exit.right.period"],"values":[]},{"path":"behavior.leverage","values":[]},{"path":"behavior.allocation","values":[]}],"budget":8}`), &q); e != nil {
+	if e = json.Unmarshal([]byte(`{"kind":"factor","mode":"research","end_time_ms":1577836799999,"instruments":["BTCUSDT"],"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":20}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":20}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","links":["models.0.engines.0.factors.0.exit.right.period"],"values":[]},{"path":"behavior.leverage","values":[]},{"path":"behavior.allocation","values":[]}],"budget":8}`), &q); e != nil {
 		t.Fatal(e)
 	}
 	var run research.Report
@@ -141,7 +141,7 @@ func TestStudioFlow(t *testing.T) {
 	if len(list) != 1 || list[0].Plan.Start != point.Plan.Start {
 		t.Fatal("lost snapshot")
 	}
-	if e = db.Model(&store.KLine{}).Where("open_time = ?", 1600000000000).Update("close", 100.5).Error; e != nil {
+	if e = db.Model(&store.KLine{}).Where("open_time = ?", 1500000000000).Update("close", 100.5).Error; e != nil {
 		t.Fatal(e)
 	}
 	call("POST", "point", v, 400, nil)
@@ -162,7 +162,7 @@ func TestStudioLedgerRoundTrip(t *testing.T) {
 	_, call := studioFixture(t, &owner)
 	var q research.Request
 	err := json.Unmarshal([]byte(`{
- "kind":"model","mode":"research","instruments":["BTCUSDT"],
+ "kind":"model","mode":"research","end_time_ms":1577836799999,"instruments":["BTCUSDT"],
  "plan":{"capitalMode":"dynamic","handoff":"reset","conflict":"net",
  "behavior":{"leverage":1,"allocation":1},"feeRate":0.01,"slippage":0.002,
  "models":[{"mode":"or","engines":[
@@ -238,7 +238,7 @@ func TestStudioLifecycle(t *testing.T) {
 	db, call := studioFixture(t, &owner)
 	var e error
 	var q research.Request
-	if e = json.Unmarshal([]byte(`{"kind":"factor","mode":"research","instruments":["BTCUSDT"],"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":20}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":20}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","links":["models.0.engines.0.factors.0.exit.right.period"],"values":[]},{"path":"behavior.leverage","values":[]},{"path":"behavior.allocation","values":[]}],"budget":8}`), &q); e != nil {
+	if e = json.Unmarshal([]byte(`{"kind":"factor","mode":"research","end_time_ms":1577836799999,"instruments":["BTCUSDT"],"plan":{"behavior":{"leverage":1,"allocation":1},"models":[{"engines":[{"factors":[{"entry":{"left":{"kind":"close"},"op":">","right":{"kind":"ema","period":20}},"exit":{"left":{"kind":"close"},"op":"<","right":{"kind":"ema","period":20}}}]}]}]},"axes":[{"path":"models.0.engines.0.factors.0.entry.right.period","links":["models.0.engines.0.factors.0.exit.right.period"],"values":[]},{"path":"behavior.leverage","values":[]},{"path":"behavior.allocation","values":[]}],"budget":8}`), &q); e != nil {
 		t.Fatal(e)
 	}
 

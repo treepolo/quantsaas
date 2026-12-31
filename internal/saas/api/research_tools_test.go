@@ -56,7 +56,7 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 	})
 
 	// Seed 200 synthetic daily bars for BTCUSDT
-	baseDay := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	baseDay := time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC)
 	klines := make([]saasstore.KLine, 200)
 	price := 100.0
 	for i := 0; i < 200; i++ {
@@ -125,10 +125,23 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 		return w
 	}
 
+	// Unbounded legacy routes stay closed even for authenticated callers.
+	// Exercise their original calculations only on this isolated SQLite fixture.
+	for _, path := range []string{"/lab/event-study/analyze", "/lab/resonance/backtest", "/lab/tw-disposition/import-csv", "/lab/tw-disposition/backtest"} {
+		if w := doAuthJSON(http.MethodPost, "/api/v1"+path, nil); w.Code != 403 {
+			t.Fatal(path, w.Code)
+		}
+	}
+	fixture := router.Group("/fixture", jwtMiddleware(authSvc))
+	fixture.POST("/lab/event-study/analyze", NewEventStudyHandler(db.DB, mdSvc).Analyze)
+	fixture.POST("/lab/resonance/backtest", NewResonanceHandler(mdSvc, nil).Backtest)
+	disp := NewTWDispositionHandler(twSvc)
+	fixture.POST("/lab/tw-disposition/import-csv", disp.ImportCSV)
+	fixture.POST("/lab/tw-disposition/backtest", disp.Backtest)
 	// 1) Event study API
-	esW := doAuthJSON(http.MethodPost, "/api/v1/lab/event-study/analyze", map[string]any{
-		"instrument_id": "BTCUSDT",
-		"interval":      "1d",
+	esW := doAuthJSON(http.MethodPost, "/fixture/lab/event-study/analyze", map[string]any{
+		"instrument_id": "BTCUSDT", "start_time_ms": 1, "end_time_ms": 1577836799999,
+		"interval": "1d",
 		"trigger": eventstudy.TriggerCondition{
 			Kind:         eventstudy.TriggerDrawdownFromHigh,
 			WindowBars:   15,
@@ -156,10 +169,10 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 	// 2) Resonance backtest API
 	resParams := resonance.DefaultParams()
 	resParams.StopLossPct = 8
-	rsW := doAuthJSON(http.MethodPost, "/api/v1/lab/resonance/backtest", map[string]any{
-		"instrument_id": "BTCUSDT",
-		"interval":      "1d",
-		"params":        resParams,
+	rsW := doAuthJSON(http.MethodPost, "/fixture/lab/resonance/backtest", map[string]any{
+		"instrument_id": "BTCUSDT", "start_time_ms": 1, "end_time_ms": 1577836799999,
+		"interval": "1d",
+		"params":   resParams,
 	})
 	if rsW.Code != http.StatusOK {
 		t.Fatalf("resonance status=%d body=%s", rsW.Code, rsW.Body.String())
@@ -197,8 +210,8 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 
 	// 3) Taiwan disposition CSV import + seed stock klines + backtest
 	csvData := "編號,公布日期,證券代號,證券名稱,累計,處置條件,處置起迄時間,處置措施,處置內容\n" +
-		"1,115/11/23,2330,台積電,1,連續三次達注意標準,115/11/24～115/11/30,每2分鐘撮合一次,預收款券\n"
-	impW := doAuthJSON(http.MethodPost, "/api/v1/lab/tw-disposition/import-csv", map[string]any{
+		"1,104/11/23,2330,台積電,1,連續三次達注意標準,104/11/24～104/11/30,每2分鐘撮合一次,預收款券\n"
+	impW := doAuthJSON(http.MethodPost, "/fixture/lab/tw-disposition/import-csv", map[string]any{
 		"market":             "TWSE",
 		"csv_content":        csvData,
 		"common_stocks_only": true,
@@ -207,18 +220,18 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 		t.Fatalf("tw-disposition import status=%d body=%s", impW.Code, impW.Body.String())
 	}
 
-	// Seed 2330.TW daily bars covering 2026-11-23..2026-12-03
+	// Seed 2330.TW daily bars covering 2015-11-23..2015-12-03
 	twDays := []struct {
 		d    string
 		o, c float64
 	}{
-		{"2026-11-23", 100, 102},
-		{"2026-11-24", 100, 103},
-		{"2026-11-25", 103, 105},
-		{"2026-11-26", 105, 108},
-		{"2026-11-27", 108, 110},
-		{"2026-11-30", 110, 112},
-		{"2026-12-01", 114, 118},
+		{"2015-11-23", 100, 102},
+		{"2015-11-24", 100, 103},
+		{"2015-11-25", 103, 105},
+		{"2015-11-26", 105, 108},
+		{"2015-11-27", 108, 110},
+		{"2015-11-30", 110, 112},
+		{"2015-12-01", 114, 118},
 	}
 	twLoc := time.FixedZone("Asia/Taipei", 8*3600)
 	twBars := make([]saasstore.KLine, len(twDays))
@@ -241,12 +254,16 @@ func TestNativeSQLiteResearchToolsEndToEnd(t *testing.T) {
 		t.Fatalf("seed 2330.TW failed: %v", err)
 	}
 
-	listW := doAuthJSON(http.MethodGet, "/api/v1/lab/tw-disposition/events", nil)
+	if w := doAuthJSON(http.MethodGet, "/api/v1/lab/tw-disposition/events", nil); w.Code != 403 {
+		t.Fatal("legacy list", w.Code)
+	}
+	fixture.GET("/lab/tw-disposition/events", disp.ListEvents)
+	listW := doAuthJSON(http.MethodGet, "/fixture/lab/tw-disposition/events", nil)
 	if listW.Code != http.StatusOK {
 		t.Fatalf("list events status=%d body=%s", listW.Code, listW.Body.String())
 	}
 
-	btW := doAuthJSON(http.MethodPost, "/api/v1/lab/tw-disposition/backtest", map[string]any{
+	btW := doAuthJSON(http.MethodPost, "/fixture/lab/tw-disposition/backtest", map[string]any{
 		"filter": twdisp.FilterConfig{Market: "all", Regime: "all"},
 		"strategy": twdisp.StrategyConfig{
 			Side:      twdisp.SideLong,

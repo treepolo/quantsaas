@@ -39,7 +39,7 @@ func TestUniverseClockAndSchedule(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	now := time.Date(2026, 12, 24, 21, 0, 0, 0, taipei)
+	now := time.Date(2019, 12, 24, 21, 0, 0, 0, taipei)
 	q.enqueueDaily(now)
 	q.enqueueDaily(now)
 	var n int64

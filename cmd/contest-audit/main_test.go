@@ -8,6 +8,9 @@ import (
 )
 
 func TestContestSynthetic(t *testing.T) {
+	if _, err := daily("2026-01-01", "twse"); err == nil || calendar(2021, 1) != nil {
+		t.Fatal("sealed download")
+	}
 	for _, market := range []string{"twse", "tpex"} {
 		fields := []string{"證券代號", "開盤價", "最高價", "最低價", "收盤價", "成交股數"}
 		if market == "tpex" {

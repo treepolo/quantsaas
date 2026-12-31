@@ -59,6 +59,9 @@ func request(url string, parse func(reply) bool) bool {
 	return false
 }
 func calendar(y, m int) []string {
+	if y >= 2021 {
+		return nil
+	}
 	var days []string
 	prefix := fmt.Sprintf("%04d-%02d-", y, m)
 	request(fmt.Sprintf("https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?date=%04d%02d01&response=json", y, m), func(v reply) bool {
@@ -158,6 +161,9 @@ func save(path string, x any) error {
 	return os.Rename(path+".partial", path)
 }
 func daily(day, market string) (record, error) {
+	if _, err := time.Parse(time.DateOnly, day); err != nil || day >= "2021-01-01" {
+		return record{}, fmt.Errorf("封鎖日期或日期無效")
+	}
 	a := feed.Archive{Root: root + "/archive", Owner: 1}
 	path := root + "/pool/" + market + "-" + day + ".json"
 	var r record
@@ -201,7 +207,7 @@ func check() error {
 	f.Close()
 	defer os.Remove(root + "/running")
 	out := report{Years: map[int]map[string]*counts{}, Missing: []string{"2012 上櫃減資表未涵蓋，暖機缺口", "日報名冊仍需核對證券類別、下市及公司行動明細"}}
-	for y := 2012; y <= 2025; y++ {
+	for y := 2012; y < 2021; y++ {
 		out.Years[y] = map[string]*counts{"twse": {}, "tpex": {}}
 		seen := map[string]map[string]bool{"twse": {}, "tpex": {}}
 		for m := 1; m <= 12; m++ {
