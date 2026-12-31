@@ -103,7 +103,7 @@ func (scan *EventScan) Add(training []Frame) error {
 		scan.prior = f.Day
 		adjusted := Frame{Day: f.Day, Bars: append([]Price(nil), f.Bars...)}
 		for i, p := range adjusted.Bars {
-			factor := p.signalScale(scan.scale[p.Symbol])
+			factor := p.SignalScale(scan.scale[p.Symbol])
 			scan.scale[p.Symbol] = factor
 			p.Close *= factor
 			p.Open *= factor

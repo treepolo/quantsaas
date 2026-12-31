@@ -29,6 +29,12 @@ PowerShell 執行 scripts/dev/quant.ps1 help 查用法。自動使用本機登�
 
 universe-4 使用 capabilities 查能力，legacy -Id 舊成品編號 只轉換受支援的訊號，batch -Json '[12,15]' 依序提交既有預估。trace -Id 研究編號 -Offset 候選編號 可加 -Symbol、-Date、-From、-Limit 分頁查已存明細。估算的 Changed 是相對父設定的頂層變動，Space 為母體，Total 為本次覆蓋量。
 
+### 台股大漲與停滯（segments）
+先檢查 capabilities 的 tasks。正式紀錄編號、來源及證據見[第一階段](台股大漲與停滯第一階段.md)。研究紀錄可依代號定位；這類工作沒有績效首選、重播或成品操作。
+- `summary -Id N` 只取總數。需要代號定位時才加 `-Members`，members 的值為從 0 起算的步號。用 `result -Id N -Offset 步號 -Limit 1` 取該股摘要。
+- `trace -Id N -Offset 步號 -View rallies -Limit 5` 取區間。其他視圖為 pauses、highs、path、flags、actions；positions 加 `-Date YYYY-MM-DD` 取 24 個相對位置。支援 -From、-Limit。path 的 S、O、X、M 分別為上市、上櫃、名冊內缺報、未入名冊，outside 表示期間外。
+- 啟動新研究才使用 `estimate -Json '{"Kind":"segments","Input":{"Source":"已核准的資料雜湊"}}'` 及 `run -Id N`。不接受自訂日期、路徑、縮小股票池或替換分期。已完成的工作直接查詢，禁止重跑。
+
 ## 全市場資料接續
 
 - quant.ps1 daily 查本帳戶排程。明確要求更新時才使用 daily -Json '{"Source":"twse","Enabled":true}'。支援 twse、tpex、massive，關閉用 false。台北 20:00、美東 20:25，啟動時補查最近工作日。休市或過期回應不替換原快照。失敗工作查原因後以 resume 接續。

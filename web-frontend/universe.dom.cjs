@@ -8,7 +8,7 @@ global.ResizeObserver=class{observe(){}disconnect(){}};
 window.HTMLElement.prototype.getBoundingClientRect=()=>({width:800,height:255,x:0,y:0,left:0,top:0,bottom:255,right:800});
 const React=require("react"),{act,createElement:h}=React;
 const root=require("react-dom/client").createRoot(document.querySelector("main"));
-const source=require("esbuild").buildSync({stdin:{contents:["model","Editor","Analysis","Universe"].map(n=>'export * from "./src/features/universe/'+n+'"').join("\n"),resolveDir:__dirname},loader:{".css":"empty"},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text;
+const source=require("esbuild").buildSync({stdin:{contents:["model","Editor","Analysis","Universe","Segments"].map(n=>'export * from "./src/features/universe/'+n+'"').join("\n"),resolveDir:__dirname},loader:{".css":"empty"},platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false}).outputFiles[0].text;
 const lib={};new Function("module","require",source)(lib,require);
 const m=lib.exports;
 let s=m.initial();
@@ -42,7 +42,7 @@ global.fetch=async (path,opt)=>{
  assert.equal(opt.method??"GET","GET");
  calls++;
  const run={ID:7,Kind:"portfolio",Status:"completed",Done:2,Total:2};
- const response=path.endsWith("/summary")?{run,remaining:0,states:{valid:2}}:
+ const response=path.split("?")[0].endsWith("/summary")?{run,remaining:0,states:{valid:2}}:
  path.includes("/results?")?{rows:[0,1].map(candidate=>({candidate,status:"valid",summary:{Period:"2024",Role:"train",Index:candidate,Params:{N:2-candidate},Performance:{Benchmark:"base",Annual:.1,Excess:.05,Drawdown:-.03,Reference:.05,Trades:1}}}))}:
  path.endsWith("?input=1")?{input:s}:[];
  return new Response(JSON.stringify(response),{status:200});
@@ -68,6 +68,19 @@ async function verify(){
  assert.match(document.body.textContent,/候選比較/);
  assert.equal(JSON.stringify(s),before);
  assert.ok(calls>=4);
- console.log("PASS comparison, terrain, candidate zero, return and read-only queries");
+ const data={Symbol:"1234",Calendar:["2013-01-02","2013-01-03","2013-01-04"],Status:"SSX",Close:[5,10,0],Source:"test",Grid:{Rise:[20,30],Drawdown:[5],Days:[5],Continuation:[1],Offsets:[-1,0,1]},Rallies:[{Group:1,Start:0,Peak:1,Missing:0,Cuts:[{Drawdown:5,Levels:2,Confirmed:-1}]}],Pauses:[],Highs:[{At:1,Levels:[2],Windows:[{Best:-1,Observed:0}]}]};
+ act(()=>root.render(h(m.SegmentDetail,{data})));
+ assert.match(document.body.textContent,/尚未確認/);
+ click("2013-01-02");
+ assert.match(document.body.textContent,/期間外/);
+ click("停滯");assert.match(document.body.textContent,/無此類事件/);
+ click("新高");assert.match(document.body.textContent,/僅 0 日/);
+ click("逐日對照");assert.match(document.body.textContent,/缺報/);
+ assert.doesNotMatch(document.body.textContent,/年化|首選/);
+ const totals={WithRallies:1,Stocks:2,Rallies:1,Groups:1,Pauses:0,Highs:1,Checks:63,Reached:0,Stalled:0,Unknown:63,Observed:2,Unquoted:1,GapRallies:0,OpenCuts:1,Available:2,Missing:1,Outside:0,Flags:0};
+ act(()=>root.render(h(MemoryRouter,null,h(m.SegmentTable,{id:8,totals,members:{"1234":0},offset:0,rows:[{candidate:0,status:"valid",summary:{...totals,Symbol:"1234"}}]}))));
+ assert.equal(document.querySelector("a").getAttribute("href"),m.link(8,0));
+ assert.match(document.body.textContent,/觀察不足 63/);
+ console.log("PASS comparison, terrain, candidate zero, return, read-only queries and segments");
 }
 verify().catch(err=>{console.error(err);process.exitCode=1}).finally(()=>{act(()=>root.unmount());client.clear();dom.window.close()});

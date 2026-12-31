@@ -205,6 +205,8 @@ func (q *universeQueue) summary(c *gin.Context) {
 		N, Positive           int
 		Mean, Worst, Drawdown float64
 	}
+	var segments segmentTotals
+	members := map[string]int{}
 	stats := map[int]*periodStats{}
 	picks := map[int]int{}
 	for rows.Next() {
@@ -216,6 +218,20 @@ func (q *universeQueue) summary(c *gin.Context) {
 			return
 		}
 		states[state]++
+		if r.Kind == "segments" {
+			var x segmentSummary
+			if json.Unmarshal(b, &x) != nil || x.Symbol == "" {
+				c.Status(409)
+				return
+			}
+			if _, dupe := members[x.Symbol]; dupe {
+				c.Status(409)
+				return
+			}
+			members[x.Symbol] = step
+			segments.add(x)
+			continue
+		}
 		if r.Kind == "method" && state == "valid" {
 			var result struct {
 				Window methodWindow
@@ -261,6 +277,12 @@ func (q *universeQueue) summary(c *gin.Context) {
 		return
 	}
 	info := gin.H{"run": r, "states": states, "remaining": r.Total - r.Done, "url": fmt.Sprintf("/universe?tab=records&run=%d", r.ID)}
+	if r.Kind == "segments" {
+		info["segments"] = segments
+		if c.Query("members") == "1" {
+			info["members"] = members
+		}
+	}
 	if len(stats) > 0 {
 		info["windows"] = stats
 		info["selections"] = picks

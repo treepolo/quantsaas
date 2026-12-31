@@ -27,12 +27,13 @@ type Entry struct {
 	Symbol, Hash string
 }
 type Index struct {
-	Edition, Origin string
-	Calendar        []string
-	Members         []Entry
-	WarmOnly        int
-	Reports         int
-	Missing         []string
+	Edition, Origin                                                string
+	Calendar                                                       []string
+	Members                                                        []Entry
+	WarmOnly                                                       int
+	Reports                                                        int
+	Missing                                                        []string
+	Actions, OutsidePool, PaidIssues, Reconciled, DuplicateFilings int
 }
 type Bar struct {
 	I          int

@@ -16,6 +16,7 @@ import {
   type Spec,
 } from "./model";
 import { Analysis } from "./Analysis";
+import { SegmentDetail, SegmentTable, type SegmentStats } from "./Segments";
 import { useRouteTabScroll } from "../../shared/lib/keepAlive";
 import "./universe.css";
 
@@ -38,6 +39,8 @@ const sourceNames = {
   alpaca: "美股備援",
 };
 type Summary = {
+  segments?: SegmentStats;
+  members?: Record<string, number>;
   source?: { Run: number; Candidate: number };
   windows?: Record<
     string,
@@ -251,7 +254,7 @@ export function Universe() {
   const path = "/runs/" + id;
   const summary = useQuery({
     queryKey: ["u-summary", id, revision],
-    queryFn: () => request<Summary>(path + "/summary"),
+    queryFn: () => request<Summary>(path + "/summary?members=1"),
     enabled: id > 0,
     retry: false,
   });
@@ -986,7 +989,7 @@ export function Universe() {
                 複製給 AI
               </button>
               {step != null && (
-                <Link to={link(id, undefined, offset)}>返回候選</Link>
+                <Link to={link(id, undefined, offset)}>{r.Kind === "segments" ? "返回股票列表" : "返回候選"}</Link>
               )}
             </div>
             <p>
@@ -1114,7 +1117,13 @@ export function Universe() {
                   )}
                 </div>
               )}
-            {results.data?.rows.map((x) => (
+            {r.Kind === "segments" && step == null && summary.data?.segments && (
+              <SegmentTable key={id} id={id} totals={summary.data.segments} members={summary.data.members ?? {}} rows={results.data?.rows ?? []} offset={offset} />
+            )}
+            {r.Kind === "segments" && step != null && results.data?.rows[0]?.detail?.[0] && (
+              <SegmentDetail key={id + "-" + step} data={results.data.rows[0].detail[0]} />
+            )}
+            {r.Kind !== "segments" && results.data?.rows.map((x) => (
               <article key={x.candidate}>
                 <header>
                   <Link to={link(id, x.candidate, offset)}>

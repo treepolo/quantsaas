@@ -4,7 +4,7 @@ const React = require("react");
 const {renderToStaticMarkup} = require("react-dom/server");
 const {buildSync} = require("esbuild");
 const source = buildSync({
- stdin: {contents:["model","Editor","Analysis"].map(n=>'export * from "./src/features/universe/'+n+'"').join("\n"),resolveDir:__dirname},
+ stdin: {contents:["model","Editor","Analysis","Segments"].map(n=>'export * from "./src/features/universe/'+n+'"').join("\n"),resolveDir:__dirname},
  platform:"node",format:"cjs",bundle:true,packages:"external",jsx:"automatic",write:false
 }).outputFiles[0].text;
 const lib={};

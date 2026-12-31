@@ -25,6 +25,7 @@ func (t universeInventory) Step(i int) (string, any, any, error) {
 func universeBuilders(db *gorm.DB) map[string]universeBuilder {
 	return map[string]universeBuilder{
 		"fetch":     buildUniverseFetch,
+		"segments":  buildSegments,
 		"events":    studyBuilder("events"),
 		"portfolio": studyBuilder("portfolio"),
 		"replay":    buildReplay(db),

@@ -6,13 +6,14 @@ param(
  [int]$Offset=0,
  [int]$Limit=25,
  [switch]$InputSpec,
- [uint32]$Other, [int]$From=0, [string]$Symbol, [string]$Date
+ [uint32]$Other, [int]$From=0, [string]$Symbol, [string]$Date, [string]$View, [switch]$Members
 )
 $ErrorActionPreference='Stop'
 if ($Action -eq 'help') {
  'legacy -Id StudioProductId'
  'capabilities | batch -Json [estimateId,...] | trace -Id N -Offset candidate [-Symbol X -Date YYYY-MM-DD -From 0 -Limit 25]'
  'estimate -Json {kind,input,parent?} | run -Id N | list [-Offset beforeId]'
+ 'segments: summary -Id N [-Members] | trace -Id N -Offset step -View rallies/pauses/highs/path/positions/flags/actions [-Date YYYY-MM-DD]'
  'inspect -Id N [-InputSpec] | result -Id N [-Offset N -Limit 1..200] | trace -Id N -Offset candidate'
  'pause/resume/notes -Id N | note -Id N -Json {author:AI,kind,body,evidence?,candidate?,symbol?,date?}'
  'refill -Json {Source:TWT49U,Symbol:1519,Date:2024-07-25}'
@@ -39,13 +40,13 @@ switch($Action) {
  'daily' { $route='/daily'; if($Json){ $method='POST' } }
  'refill' { $route='/refill'; $method='POST' }
  'dataset' { $route='/dataset'; $method='POST' }
- 'summary' { $route+='/summary' }
+ 'summary' { $route+='/summary'; if($Members){$route+='?members=1'} }
  'compare' { $route+='/summary' }
  'list' { $route='/runs'; if($Offset){$route+="?before=$Offset"} }
  'run' { $route+='/start'; $method='POST' }
  'inspect' { if($InputSpec){ $route+='?input=1' } }
  'result' { $route+="/results?offset=$Offset&limit=$Limit" }
- 'trace' { $route+="/trace/${Offset}?from=$From&limit=$Limit&symbol=$([Uri]::EscapeDataString([string]$Symbol))&date=$([Uri]::EscapeDataString([string]$Date))" }
+ 'trace' { $route+="/trace/${Offset}?from=$From&limit=$Limit&symbol=$([Uri]::EscapeDataString([string]$Symbol))&date=$([Uri]::EscapeDataString([string]$Date))"; if($View){$route+="&view=$([Uri]::EscapeDataString([string]$View))"} }
  'notes' { $route+='/notes'; if($Offset){$route+="?before=$Offset"} }
  'note' { $route+='/notes'; $method='POST' }
  default { $route+="/$Action"; $method='POST' }

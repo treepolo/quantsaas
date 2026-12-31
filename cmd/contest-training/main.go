@@ -78,7 +78,7 @@ func write(path string, v any) error {
 }
 func run() error {
 	if len(os.Args) != 2 {
-		return fmt.Errorf("指定 bars 或 actions")
+		return fmt.Errorf("指定 bars、actions 或 seal")
 	}
 	switch os.Args[1] {
 	case "bars":
@@ -88,6 +88,13 @@ func run() error {
 		}
 		fmt.Println("sessions", len(idx.Calendar), "symbols", len(idx.Members), "warm only", idx.WarmOnly)
 		return write(filepath.Join(root, "bars.json"), id)
+	case "seal":
+		id, idx, e := train.Seal(root)
+		if e != nil {
+			return e
+		}
+		fmt.Printf("sealed %s sessions %d symbols %d reports %d actions %d paid %d reconciled %d duplicate_filings %d outside %d\n", id, len(idx.Calendar), len(idx.Members), idx.Reports, idx.Actions, idx.PaidIssues, idx.Reconciled, idx.DuplicateFilings, idx.OutsidePool)
+		return write(filepath.Join(root, "source.json"), id)
 	case "actions":
 		return actions()
 	default:

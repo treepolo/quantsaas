@@ -119,6 +119,9 @@ func loadReport(ctx context.Context, source string, year int) (map[string][][]st
 	return rows, nil
 }
 func officialEvent(ctx context.Context, source string, r []string) (Distribution, bool) {
+	return eventWithReference(ctx, source, r, matchesReference)
+}
+func eventWithReference(ctx context.Context, source string, r []string, check func([]string, float64, float64) bool) (Distribution, bool) {
 	d := Distribution{Day: rocDay(r[0]), Official: source}
 	hi := 5
 	if source == "TWT49U" {
@@ -144,7 +147,7 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 			cash, cok := number(row[2])
 			shares, sok := number(row[4])
 			paid, pok := number(row[6])
-			return cok && sok && pok && (paid > 0 || shares > 0 && matchesReference(r, cash, 1+shares/1000))
+			return cok && sok && pok && (paid > 0 || shares > 0 && check(r, cash, 1+shares/1000))
 		})
 		if len(row) < 7 {
 			return d, false
@@ -212,7 +215,7 @@ func officialEvent(ctx context.Context, source string, r []string) (Distribution
 		d.SignalFactor = before / ref
 		return d, true
 	}
-	if source == "TWT49U" && !matchesReference(r, d.Dividend, max(1., d.Split)) {
+	if source == "TWT49U" && !check(r, d.Dividend, max(1., d.Split)) {
 		return d, false
 	}
 	return d, d.Split > 0 || d.Dividend > 0

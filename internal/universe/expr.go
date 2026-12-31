@@ -545,7 +545,7 @@ func scalar(n Expr, p Price, o [3]float64, h *history) float64 {
 
 // Paid rights are not cash income. The official ratio already incorporates
 // both the free distribution and the effect of the subscription rights.
-func (p Price) signalScale(scale float64) float64 {
+func (p Price) SignalScale(scale float64) float64 {
 	if scale == 0 {
 		scale = 1
 	}

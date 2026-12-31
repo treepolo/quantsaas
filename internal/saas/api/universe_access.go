@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"net/url"
+	train "quantsaas/internal/saas/contesttrain"
 	"quantsaas/internal/saas/store"
 	"reflect"
 	"sort"
@@ -54,6 +55,9 @@ func describeEstimate(r store.UniverseRun, t universeTask, base map[string]json.
 		v.Currency, v.Benchmark, v.Symbols, v.Versions, v.Seed = s.BaseCurrency, s.Trial.Plan.Benchmark, len(ids), len(s.Manifests), s.Search.Seed
 	}
 	switch task := t.(type) {
+	case *segmentTask:
+		v.Method, v.Role, v.Start, v.End = "full", "train", train.Start, train.End
+		v.Symbols, v.Versions, v.Currency = task.Count(), 1, "TWD"
 	case *studyTask:
 		s := task.spec
 		v.Space, v.Method, v.Role, v.Start, v.End = task.explorer.Space, s.Search.Method, s.Role, s.Start, s.End
@@ -92,6 +96,10 @@ func (q *universeQueue) trace(c *gin.Context) {
 	var item store.UniverseResult
 	if q.db.Where("run_id=? AND step=?", r.ID, step).First(&item).Error != nil {
 		c.Status(404)
+		return
+	}
+	if r.Kind == "segments" {
+		segmentTrace(c, r, item, from, limit)
 		return
 	}
 	var list []json.RawMessage
