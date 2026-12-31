@@ -18,6 +18,9 @@ type matrixPlan struct {
 	Labels, IDs                                           []string
 	Horizon, Width                                        int
 	Delays                                                []int
+	// A single later rule can use its own exit. A blank target is the
+	// shared-exit study and preserves the existing study fingerprint.
+	Target string `json:",omitempty"`
 }
 type sequenceStudy struct {
 	matrixPlan
@@ -45,7 +48,7 @@ func (p matrixPlan) valid() bool {
 		}
 		prev = d
 	}
-	return true
+	return p.Target == "" || slices.Contains(p.IDs, p.Target)
 }
 func loadMatrix(key string) sequenceStudy {
 	var p matrixPlan
@@ -71,10 +74,21 @@ func loadMatrix(key string) sequenceStudy {
 	return m
 }
 
-// In the simultaneous control one triangular half suffices. The opposite
-// cell references that observation; it does not count twice towards coverage.
+func (m sequenceStudy) enabled(then int) bool {
+	return m.Target == "" || m.IDs[then] == m.Target
+}
+
+func (m sequenceStudy) settings() int {
+	n := len(m.IDs)
+	if m.Target != "" {
+		return n * (1 + len(m.Delays))
+	}
+	return n*n*len(m.Delays) + n*(n+1)/2
+}
+
+// Only a shared exit makes simultaneous entries interchangeable.
 func (m sequenceStudy) values(then, prior int) []int {
-	if prior <= then {
+	if m.Target != "" || prior <= then {
 		return append([]int{0}, m.Delays...)
 	}
 	return m.Delays
@@ -113,6 +127,9 @@ func (m sequenceStudy) merge(dst map[string][]s.Axis, proof map[string]string) {
 	rows := make([][]s.Axis, n)
 	count := 0
 	for then, t := range m.terms {
+		if !m.enabled(then) {
+			continue
+		}
 		for from := 0; from < n; from += m.Width {
 			v := verifyBatch(m.batch(then, from))
 			h := r.Hash(jsonBytes(v))
@@ -121,6 +138,9 @@ func (m sequenceStudy) merge(dst map[string][]s.Axis, proof map[string]string) {
 				prior := from + k
 				a := m.terms[prior]
 				axis := s.Axis{Name: a.ID + " · " + a.Name + " → " + t.ID, Parameter: "span", Unit: "交易日", Method: a.Name + " → " + t.Name + "。" + m.Scope, Hash: h}
+				if m.Target != "" {
+					axis.Name += " · 原退出"
+				}
 				vals := m.values(then, prior)
 				assert(len(vals) == len(it.Nearby)+1, "matrix dimensions")
 				for j, d := range vals {
@@ -138,12 +158,15 @@ func (m sequenceStudy) merge(dst map[string][]s.Axis, proof map[string]string) {
 			}
 		}
 	}
-	assert(count == n*n*len(m.Delays)+n*(n+1)/2, "matrix count")
+	assert(count == m.settings(), "matrix count")
 	for j, t := range m.terms {
+		if !m.enabled(j) {
+			continue
+		}
 		assert(len(rows[j]) == n, "matrix width")
 		for i := range rows[j] {
 			x := &rows[j][i]
-			if i > j {
+			if m.Target == "" && i > j {
 				mirror := rows[i][j]
 				x.Points = slices.Insert(x.Points, 0, mirror.Points[0])
 				x.Hash = r.Hash(jsonBytes([]string{x.Hash, mirror.Hash, plan}))

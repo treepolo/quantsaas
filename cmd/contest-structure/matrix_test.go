@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"math"
 	s "quantsaas/internal/saas/structures"
 	u "quantsaas/internal/universe/structure"
@@ -53,8 +54,30 @@ func TestOrderUsesSourceValuesAndNoFuture(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if all != 2*2*2+3 {
+	if all != 2*2*2+3 || all != m.settings() || bytes.Contains(jsonBytes(m.matrixPlan), []byte(`"Target"`)) {
 		t.Fatal(all)
+	}
+}
+
+func TestOrderSpecificExitIncludesBothSides(t *testing.T) {
+	m := exampleMatrix()
+	m.Target = "unknown"
+	if m.valid() {
+		t.Fatal("unlisted target")
+	}
+	m.Target = "a"
+	m.Leave = "(lt c 8)"
+	if !m.valid() || !m.enabled(0) || m.enabled(1) || m.settings() != 6 {
+		t.Fatal("one complete target row required")
+	}
+	_, rules, _, err := m.batch(0, 0).Prepare()
+	if err != nil || len(rules) != m.settings() {
+		t.Fatal(len(rules), err)
+	}
+	for i, z := range rules {
+		if z.Leave != m.Leave || (z.Params["same"] == 1) != (i%3 == 0) {
+			t.Fatal(i, z)
+		}
 	}
 }
 func TestSequenceParameterGuard(t *testing.T) {

@@ -200,6 +200,7 @@ func main() {
 		must(e)
 		study := loadMatrix(argv[1])
 		assert(first >= 0 && end > first && end <= len(study.terms), "matrix range")
+		assert(study.Target == "" || (end == first+1 && study.enabled(first)), "matrix target")
 		size := r.Stocks
 		if argv[0] == "matrix-pilot" {
 			size = 13
