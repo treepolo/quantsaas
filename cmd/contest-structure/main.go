@@ -214,6 +214,13 @@ func main() {
 	case "catalog":
 		assert(len(argv) == 2, "one local archive")
 		catalog(argv[1])
+	case "precision", "precision-pilot":
+		assert(len(argv) > 1, "calendar timing references")
+		size := r.Stocks
+		if argv[0] == "precision-pilot" {
+			size = 13
+		}
+		o.timingControls(size, argv[1:])
 	case "events", "events-pilot":
 		assert(len(argv) > 1, "episode labels")
 		size := r.Stocks
