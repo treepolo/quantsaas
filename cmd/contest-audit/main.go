@@ -244,7 +244,14 @@ func check() error {
 	return nil
 }
 func main() {
-	if check() != nil {
+	work := check
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "-refill" {
+			os.Exit(2)
+		}
+		work = refill
+	}
+	if work() != nil {
 		fmt.Println("未完成，請核對缺口清單或執行鎖")
 		os.Exit(1)
 	}
