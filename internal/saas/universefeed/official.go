@@ -106,6 +106,13 @@ func loadReport(ctx context.Context, source string, year int) (map[string][][]st
 		if len(r) < 11 || !strings.HasPrefix(rocDay(r[0]), strconv.Itoa(year)) {
 			return nil, errors.New("交易所資料格式或期間不符")
 		}
+		// TPEx has published both layouts. In historical tables column 15
+		// is the employee bonus, not a rights issue. Resolve by header.
+		if source == "exDailyQ" {
+			if err := normalizeOTC(t.Fields, r); err != nil {
+				return nil, err
+			}
+		}
 		k := strings.TrimSpace(r[1])
 		rows[k] = append(rows[k], r)
 	}

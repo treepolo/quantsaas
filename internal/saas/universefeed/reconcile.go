@@ -107,7 +107,20 @@ func (c *exchangeCache[T]) get(ctx context.Context, k string, load func() (T, er
 func matchesReference(r []string, cash, ratio float64) bool {
 	before, b := number(r[3])
 	ref, a := number(r[4])
-	return b && a && before > 0 && ref > 0 && math.Abs((before-cash)/ratio-ref) <= 0.005001
+	if !b || !a || before <= 0 || ref <= 0 || ratio <= 0 {
+		return false
+	}
+	expected := (before - cash) / ratio
+	if math.Abs(expected-ref) <= 0.005001 {
+		return true
+	}
+	// Historical TWT49U tables also truncate to cents. Only accept this
+	// alternative when the published total adjustment corroborates the cent.
+	if len(r) < 6 {
+		return false
+	}
+	adj, ok := number(r[5])
+	return ok && adj > 0 && math.Floor(expected*100+1e-7) == math.Round(ref*100) && math.Floor((before-adj)*100+1e-7) == math.Round(ref*100)
 }
 func firstDate(d Distribution) string {
 	if d.OfficialDay != "" {
