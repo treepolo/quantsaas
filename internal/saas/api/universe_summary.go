@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"quantsaas/internal/saas/store"
+	structures "quantsaas/internal/saas/structures"
 	feed "quantsaas/internal/saas/universefeed"
 	"sort"
 	"strings"
@@ -207,6 +208,7 @@ func (q *universeQueue) summary(c *gin.Context) {
 	}
 	var segments segmentTotals
 	var reverse reverseSummary
+	var structure structures.Digest
 	members := map[string]int{}
 	stats := map[int]*periodStats{}
 	picks := map[int]int{}
@@ -219,6 +221,13 @@ func (q *universeQueue) summary(c *gin.Context) {
 			return
 		}
 		states[state]++
+		if r.Kind == "structure" {
+			if step == 0 && (json.Unmarshal(b, &structure) != nil || !structures.Cover(structure.Coverage) || structure.Rules+1 != r.Total) {
+				c.Status(409)
+				return
+			}
+			continue
+		}
 		if r.Kind == "reverse" {
 			if step == 0 && (json.Unmarshal(b, &reverse) != nil || reverse.Coverage == nil) {
 				c.Status(409)
@@ -290,6 +299,9 @@ func (q *universeQueue) summary(c *gin.Context) {
 		if c.Query("members") == "1" {
 			info["members"] = members
 		}
+	}
+	if r.Kind == "structure" && structure.Rules > 0 {
+		info["structure"] = structure
 	}
 	if r.Kind == "reverse" && reverse.Coverage != nil {
 		info["reverse"] = reverse.Coverage

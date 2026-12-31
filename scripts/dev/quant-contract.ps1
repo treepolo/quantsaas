@@ -23,4 +23,6 @@ if((& $client reverse -Id 2 -View column -Column 0 -Way 1 -Role 2 -Detail) -ne '
 if((& $client reverse -Id 2 -View match -Way 0 -Family 35 -From 3000 -Limit 10 -Symbol 2330 -Date 2014-06-03 -Detail) -ne 'GET /runs/2/reverse?view=match&way=0&family=35&symbol=2330&from=3000&limit=10&date=2014-06-03'){throw 'reverse paging'}
 if((& $client reverse -Id 2 -View scale -Period 240 -Detail) -ne 'GET /runs/2/reverse?view=scale&n=240'){throw 'reverse scale'}
 if((& $client reverse -Id 2 -View stalls -Days 20 -Level 5 -Detail) -ne 'GET /runs/2/reverse?view=stalls&days=20&level=5'){throw 'reverse stalls'}
-'PASS batch, compare, trace, replay, positions, members, reverse'
+if((& $client structure -Id 3 -View scale -Offset 2 -Axis 1 -From 200 -Limit 39 -Detail) -ne 'GET /runs/3/structure?view=scale&step=2&axis=1&offset=200&limit=39'){throw 'structure scale'}
+if((& $client structure -Id 3 -View rule -Offset 1) -ne 'GET /runs/3/structure?view=rule&step=1&axis=0&offset=0&limit=25'){throw 'structure definition'}
+'PASS batch, compare, trace, replay, positions, members, reverse, structure'

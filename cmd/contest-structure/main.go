@@ -191,6 +191,11 @@ func main() {
 		for _, v := range argv[1:] {
 			o.study(v, map[string]int{"check": 0, "pilot-batch": 13, "batch": r.Stocks}[argv[0]])
 		}
+	case "match":
+		assert(len(argv) > 1, "missing studies")
+		o.match(argv[1:])
+	case "overlap":
+		overlap(argv[1], argv[2:])
 	case "pilot":
 		o.source(4)
 	case "contrast-pilot":

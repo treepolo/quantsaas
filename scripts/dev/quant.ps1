@@ -1,5 +1,5 @@
 param(
- [ValidateSet('help','reverse','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','refill','dataset','compare','replay','product','daily')]
+ [ValidateSet('help','structure','reverse','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','refill','dataset','compare','replay','product','daily')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
@@ -7,10 +7,11 @@ param(
  [int]$Limit=25,
  [switch]$InputSpec,
  [uint32]$Other, [int]$From=0, [string]$Symbol, [string]$Date, [string]$View, [switch]$Members,
- [int]$Column=495,[int]$Role=0,[int]$Way=0,[int]$Family=-1,[int]$Period=20,[int]$Days=0,[int]$Level=0,[switch]$Detail
+ [int]$Axis=0,[int]$Column=495,[int]$Role=0,[int]$Way=0,[int]$Family=-1,[int]$Period=20,[int]$Days=0,[int]$Level=0,[switch]$Detail
 )
 $ErrorActionPreference='Stop'
 if ($Action -eq 'help') {
+ 'structure -Id N [-Offset step] [-View report|sources|rule|nearby|scale|pairs] [-Axis 0 -From 0 -Limit 25 -Detail]'
  'reverse -Id N -View column|trace|match|scale|stalls|family [-Column 495 -Role 0 -Way 0 -Symbol 2330 -Date yyyy-mm-dd -Period 20 -Family 9 -Detail]'
  'legacy -Id StudioProductId'
  'capabilities | batch -Json [estimateId,...] | trace -Id N -Offset candidate [-Symbol X -Date YYYY-MM-DD -From 0 -Limit 25]'
@@ -34,6 +35,11 @@ $base='http://127.0.0.1:8080/api/v1/lab/universe'
 $route="/runs/$Id"
 $method='GET'
 switch($Action) {
+ 'structure' {
+  if(!$View){$View='report'}
+  if($View -notin 'report','rule','sources','nearby','pairs','scale'){throw 'Unknown structure view'}
+  $route+="/structure?view=$View&step=$Offset&axis=$Axis&offset=$From&limit=$Limit"
+ }
  'reverse' {
   if(!$View){$View='column'}
   $p=[ordered]@{view=$View}
@@ -91,6 +97,23 @@ if($Action -eq 'batch') {
  return
 }
 $result=(Invoke-WebRequest @params).Content
+if($Action -eq 'structure' -and !$Detail -and $View -ne 'rule'){
+ $a=$result|ConvertFrom-Json
+ if($View -eq 'report' -and $Offset){
+  $brief=[ordered]@{step=$Offset;result=$a.head;hypothesis=$a.rule.Idea;notes=@($a.notes | ForEach-Object { $_.Observation });axes=@($a.axes | Select-Object name,count)}
+ }else{
+  $compact=switch($View){
+   'nearby' { $a.rows | ForEach-Object { [ordered]@{setting=$_.Setting;count=$_.Total.Trades.Closed;sum=$_.Total.Trades.Return;group=$_.Catch.EqualGroups} } }
+   'pairs' { $a.rows | Select-Object B,Both,AOnly,BOnly,Common,AtOdds }
+   'scale' { $a.rows | Select-Object Value,Entries,Closed,PnL,Matched,Up,Down,Group }
+   'sources' { $a.rows | Select-Object Round,Label,Parent }
+   default { $a.rows | Select-Object Section,Title,Observation }
+  }
+  $brief=[ordered]@{offset=$a.offset;total=$a.total;rows=@($compact)}
+ }
+ ConvertTo-Json -Depth 10 -Compress -InputObject $brief
+ return
+}
 if($Action -eq 'reverse' -and !$Detail){
  $data=$result|ConvertFrom-Json
  $brief=switch($View){
