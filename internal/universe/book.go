@@ -278,6 +278,7 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 	if b.pending != nil {
 		nav := b.value()
 		delta, requested := vector{}, vector{}
+		limited := map[string]bool{}
 		need := 0.
 		for _, x := range rows {
 			id := x.Symbol
@@ -286,6 +287,12 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 			}
 			requested[id] = nav*b.pending[id]/b.marks[id] - b.positions[id]
 			delta[id] = units(nav*b.pending[id]/b.marks[id], lotFor(p, x)) - b.positions[id]
+			// One net order per symbol and session. validFrame rejects duplicates.
+			capShares := units(float64(max(x.Volume, 0))/10, lotFor(p, x))
+			if math.Abs(delta[id]) > capShares {
+				limited[id] = true
+				delta[id] = math.Copysign(capShares, delta[id])
+			}
 			if x.Tradable && !x.NoBuy && !x.ObserveOnly && x.Settlement == nil && delta[id] > 0 && (p.Execution != "close" || !p.blocked(x, delta[id])) {
 				rate, _ := p.charge(x, true)
 				need += delta[id] * b.marks[id] * (1 + p.Slippage) * (1 + rate + fxRate(p, x))
@@ -334,6 +341,8 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 				reason := ""
 				if p.blocked(x, want) {
 					reason = "交易受限"
+				} else if limited[id] {
+					reason = "每日成交量上限"
 				} else if want != dx {
 					reason = "可用資金或交易單位"
 				} else if want != requested[id] {
@@ -342,10 +351,9 @@ func (b *Book) execute(rows []Price, line *Ledger) error {
 				line.Orders = append(line.Orders, Fill{Intraday: intraday, Tax: math.Abs(dx) * px * tax, Symbol: id, Change: dx, Price: px, Fee: fee, FXFee: fx, Slippage: math.Abs(dx) * math.Abs(px-b.marks[id]), Requested: requested[id], Remaining: requested[id] - dx, Reason: reason})
 			}
 		}
-		// A cost- or lot-limited fill is final. Only a closed market or
-		// non-tradable instrument keeps an outstanding target between reviews.
+		// Blocked or volume-limited targets are reconsidered at the next decision.
 		for _, x := range rows {
-			if !p.blocked(x, delta[x.Symbol]) || delta[x.Symbol] == 0 {
+			if !limited[x.Symbol] && (!p.blocked(x, delta[x.Symbol]) || delta[x.Symbol] == 0) {
 				delete(b.pending, x.Symbol)
 			}
 		}

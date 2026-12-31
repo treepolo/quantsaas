@@ -3,7 +3,7 @@ package universe
 import "testing"
 
 func bar(id string, p float64) Price {
-	return Price{Symbol: id, Market: "TW", Open: p, Low: p, High: p, Close: p, FX: 1, Tradable: true}
+	return Price{Volume: 1000000, Symbol: id, Market: "TW", Open: p, Low: p, High: p, Close: p, FX: 1, Tradable: true}
 }
 func TestObservation(t *testing.T) {
 	nodes := []Expr{{ID: "top", Op: "rank", Args: []string{"c"}}, {ID: "c", Op: "close"}, {ID: "lag", Op: "lag", Args: []string{"top"}, N: 1}, {ID: "after", Op: "then", Args: []string{"c", "c"}, N: 1}}

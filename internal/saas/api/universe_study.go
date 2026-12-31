@@ -327,6 +327,9 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			continue
 		}
 
+		if q.Volume <= 0 {
+			s.warn("成交量缺失或零，禁止成交 "+key, q.Date)
+		}
 		if q.Market == "TW" && !act.NoLimit && act.Upper == 0 && act.Lower == 0 {
 			ratio := act.Split
 			if ratio == 0 {
@@ -341,7 +344,7 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 				act.Lower = 0
 			}
 		}
-		days[q.Date] = append(days[q.Date], u.Price{SignalFactor: signalFactor, Upper: act.Upper, Lower: act.Lower, Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly || s.observe[id], NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
+		days[q.Date] = append(days[q.Date], u.Price{Volume: q.Volume, SignalFactor: signalFactor, Upper: act.Upper, Lower: act.Lower, Groups: span.Groups, Last: span.Last, ObserveOnly: span.ObserveOnly || s.observe[id], NoBuy: act.NoBuy, NoSell: act.NoSell, Lot: act.Lot, Settlement: act.Settlement, Foreign: q.Market == "TW" && s.spec.BaseCurrency == "USD" || q.Market == "US" && s.spec.BaseCurrency == "TWD", OpenMS: open, KnownMS: max(known, act.KnownMS), Symbol: id, Market: q.Market, Tradable: !act.Blocked, Open: q.Open, Close: q.Close, High: q.High, Low: q.Low, FX: act.FX, Split: act.Split, Dividend: act.Dividend})
 	}
 	needed := map[string]bool{}
 	for k := range s.spec.Members {

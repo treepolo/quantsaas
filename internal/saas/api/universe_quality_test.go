@@ -31,7 +31,7 @@ func TestUniverseCorporateWindow(t *testing.T) {
 		if i == 2 {
 			p = 24
 		}
-		b.Quotes = append(b.Quotes, feed.Quote{Date: d, Market: "TW", Symbol: "X", Source: "finmind-tw", Basis: "raw", Open: p, High: p, Low: p, Close: p})
+		b.Quotes = append(b.Quotes, feed.Quote{Volume: 1000000, Date: d, Market: "TW", Symbol: "X", Source: "finmind-tw", Basis: "raw", Open: p, High: p, Low: p, Close: p})
 	}
 	h, err := universeArchive(1).Save(feed.Request{Source: "finmind-tw", Symbol: "X", Date: a.First, End: a.Last}, b)
 	if err != nil {
@@ -174,7 +174,7 @@ func TestUniversePaidRights(t *testing.T) {
 	for _, closePx := range []float64{381.8, 394} {
 		b := feed.Batch{Corporate: &a}
 		for i, r := range [][4]float64{{403, 404.5, 392.5, 403}, {404, 404, 394, 397}, {390, 403.5, math.Min(closePx, 390), closePx}} {
-			b.Quotes = append(b.Quotes, feed.Quote{Market: "TW", Symbol: "8478", Source: "finmind-tw", Basis: "raw", Date: []string{s.Start, "2019-07-09", s.End}[i], Open: r[0], High: r[1], Low: r[2], Close: r[3]})
+			b.Quotes = append(b.Quotes, feed.Quote{Volume: 1000000, Market: "TW", Symbol: "8478", Source: "finmind-tw", Basis: "raw", Date: []string{s.Start, "2019-07-09", s.End}[i], Open: r[0], High: r[1], Low: r[2], Close: r[3]})
 		}
 		h, err := universeArchive(1).Save(feed.Request{Source: "finmind-tw", Symbol: "8478", Date: s.Start, End: s.End}, b)
 		if err != nil {

@@ -17,6 +17,7 @@ import (
 )
 
 type Quote struct {
+	Volume                              int64
 	Date, Market, Symbol, Source, Basis string
 	Open, High, Low, Close              float64
 	AvailableMS                         int64
@@ -244,6 +245,10 @@ func Decode(r Request, body io.Reader, retrieved time.Time) (Batch, error) {
 		seen[d+s] = true
 		q := Quote{Market: r.market(), Date: d, Source: r.Source, Basis: basis, Symbol: s, AvailableMS: b.RetrievedMS,
 			Open: price(field(row, "Open", "open", "OpeningPrice", "o")), High: price(field(row, "High", "max", "HighestPrice", "h")), Low: price(field(row, "Low", "min", "LowestPrice", "l")), Close: price(field(row, "Close", "close", "ClosingPrice", "c"))}
+		vol := price(field(row, "TradeVolume", "TradingShares", "TradingVolume", "Trading_Volume", "volume", "Volume", "v", "成交股數"))
+		if vol > 0 && vol < math.MaxInt64 && math.Trunc(vol) == vol {
+			q.Volume = int64(vol)
+		}
 		if q.Low <= 0 || q.High < q.Low || q.Open < q.Low || q.Close < q.Low || q.Open > q.High || q.Close > q.High {
 			b.Gaps = append(b.Gaps, Gap{d, s, "開高低收缺值或超出區間"})
 			continue

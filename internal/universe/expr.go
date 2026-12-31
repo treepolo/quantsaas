@@ -20,6 +20,7 @@ type Expr struct {
 	Value                   float64
 }
 type Price struct {
+	Volume                                        int64   `json:"-"`
 	SignalFactor                                  float64 `json:",omitempty"`
 	Upper, Lower                                  float64
 	OpenMS, KnownMS                               int64

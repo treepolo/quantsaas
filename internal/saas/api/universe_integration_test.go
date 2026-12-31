@@ -34,7 +34,7 @@ func TestUniverseReplayChain(t *testing.T) {
 		day := fmt.Sprintf("2020-01-%02d", i)
 		benchmark[day] = 100
 		v := 100 + float64(i)
-		b.Quotes = append(b.Quotes, universefeed.Quote{Date: day, Market: "TW", Symbol: "X", Source: "finmind-tw", Basis: "raw", Open: v, High: v, Low: v, Close: v})
+		b.Quotes = append(b.Quotes, universefeed.Quote{Volume: 1000000, Date: day, Market: "TW", Symbol: "X", Source: "finmind-tw", Basis: "raw", Open: v, High: v, Low: v, Close: v})
 	}
 	h, e := universeArchive(1).Save(universefeed.Request{Source: "finmind-tw", Date: "2020-01-01", End: "2020-01-09", Symbol: "X"}, b)
 	if e != nil {
