@@ -213,6 +213,20 @@ func main() {
 	case "catalog":
 		assert(len(argv) == 2, "one local archive")
 		catalog(argv[1])
+	case "events", "events-pilot":
+		assert(len(argv) > 1, "episode labels")
+		size := r.Stocks
+		if argv[0] == "events-pilot" {
+			size = 13
+		}
+		o.events(size, argv[1:])
+	case "duel", "duel-pilot":
+		assert(len(argv) == 2, "contrast name")
+		size := r.Stocks
+		if argv[0] == "duel-pilot" {
+			size = 13
+		}
+		o.duels(argv[1], size)
 	case "paths", "paths-pilot":
 		size := r.Stocks
 		if argv[0] == "paths-pilot" {
