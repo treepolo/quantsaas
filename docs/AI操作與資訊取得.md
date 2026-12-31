@@ -35,6 +35,21 @@ universe-4 使用 capabilities 查能力，legacy -Id 舊成品編號 只轉換�
 - `trace -Id N -Offset 步號 -View rallies -Limit 5` 取區間。其他視圖為 pauses、highs、path、flags、actions；positions 加 `-Date YYYY-MM-DD` 取 24 個相對位置。支援 -From、-Limit。path 的 S、O、X、M 分別為上市、上櫃、名冊內缺報、未入名冊，outside 表示期間外。
 - 啟動新研究才使用 `estimate -Json '{"Kind":"segments","Input":{"Source":"已核准的資料雜湊"}}'` 及 `run -Id N`。不接受自訂日期、路徑、縮小股票池或替換分期。已完成的工作直接查詢，禁止重跑。
 
+## 台股大漲與停滯第二階段
+
+[研究證據與限制](台股大漲與停滯第二階段.md)記錄正式工作編號和資料指紋。從研究紀錄進入，或以 `& .\scripts\dev\quant.ps1 reverse -Id N` 加以下選項。預設摘要，必要時才加 `-Detail`。所有日期限 2013–2017，工作只接續 #1 的授權帳戶。這些工作不評績效，不轉成交易成品。
+
+| 選項 | 內容 |
+|---|---|
+| `-View column -Column 495 -Role 0 -Way 0` | RSI(20) 上穿 50。角色 0 起漲低點、1 波段峰值、2 停滯首日。方向 0 轉為成立、1 轉為不成立。詳細版有 24 個位置、近鄰、案例及反例。 |
+| `-View family -Family 9` | 整組週期的雙向統計。家族編號從 0 起，在工作 summary 的 reverse.Names 取名稱。 |
+| `-View trace -Symbol 2330 -Date 2016-01-04 -Column 495 -Limit 5` | 該股該欄的觸發流水及指定日附近資料。可省略日期只取流水。 |
+| `-View match -Symbol 2330 -Date 2016-01-04 -Limit 5` | 反查一天全部轉換，依實體欄號排列。可選家族及方向。與 trace 同樣用 -From、-Limit 翻頁。 |
+| `-View scale -Period 20` | 2–240 的共同條件與先後。詳細版含逐年、兩端配對與完整 60 日對照。 |
+| `-View stalls -Days 20 -Level 5` | 新高後 20 日未漲 5% 的確認與後續。詳細版含分組，省略天數或幅度可查多組。 |
+
+API 為 `GET /api/v1/lab/universe/runs/:id/reverse?view=...`，週期用 n，其餘同名小寫。欄號 0–5 固定，單期為家族 + 27 × (N−2)。雙線從 6459 起，每對依慢線、快線遞增占 480 欄。前兩欄為 SMA 差、DIF，其餘為每個 G 的 MACD 訊號線、柱體。帶入指定訊號日查 match，比事後挑極值更適合找反例。
+
 ## 全市場資料接續
 
 - quant.ps1 daily 查本帳戶排程。明確要求更新時才使用 daily -Json '{"Source":"twse","Enabled":true}'。支援 twse、tpex、massive，關閉用 false。台北 20:00、美東 20:25，啟動時補查最近工作日。休市或過期回應不替換原快照。失敗工作查原因後以 resume 接續。

@@ -328,6 +328,26 @@ func main() {
 	defer finish()
 	require(len(os.Args) == 2, "指定作業")
 	switch os.Args[1] {
+	case "relations-pilot":
+		relations(true)
+	case "relations":
+		relations(false)
+	case "audit-windows":
+		auditWindows()
+	case "check-single":
+		replay(true)
+	case "check-pairs":
+		replay(false)
+	case "counts-pilot":
+		counts(true)
+	case "counts":
+		counts(false)
+	case "seal":
+		seal()
+	case "shapes-pilot":
+		runProfiles(true)
+	case "shapes":
+		runProfiles(false)
 	case "prepare":
 		prepare(false)
 	case "pilot":

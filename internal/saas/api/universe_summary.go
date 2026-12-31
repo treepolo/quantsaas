@@ -206,6 +206,7 @@ func (q *universeQueue) summary(c *gin.Context) {
 		Mean, Worst, Drawdown float64
 	}
 	var segments segmentTotals
+	var reverse reverseSummary
 	members := map[string]int{}
 	stats := map[int]*periodStats{}
 	picks := map[int]int{}
@@ -218,6 +219,13 @@ func (q *universeQueue) summary(c *gin.Context) {
 			return
 		}
 		states[state]++
+		if r.Kind == "reverse" {
+			if step == 0 && (json.Unmarshal(b, &reverse) != nil || reverse.Coverage == nil) {
+				c.Status(409)
+				return
+			}
+			continue
+		}
 		if r.Kind == "segments" {
 			var x segmentSummary
 			if json.Unmarshal(b, &x) != nil || x.Symbol == "" {
@@ -282,6 +290,9 @@ func (q *universeQueue) summary(c *gin.Context) {
 		if c.Query("members") == "1" {
 			info["members"] = members
 		}
+	}
+	if r.Kind == "reverse" && reverse.Coverage != nil {
+		info["reverse"] = reverse.Coverage
 	}
 	if len(stats) > 0 {
 		info["windows"] = stats

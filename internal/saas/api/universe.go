@@ -32,7 +32,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	})
 	g.POST("/estimate", q.estimate)
 	g.GET("/capabilities", func(c *gin.Context) {
-		c.JSON(200, gin.H{"version": universeVersion, "accounting": []string{"corporate", "warmup", "gaps", "total_return_reference", "limit_reopen", "market_rates", "volume_cap_10pct", "holdout_from_2021"}, "tasks": []string{"inventory", "fetch", "events", "segments", "portfolio", "method", "product", "replay"}, "search": []string{"full", "region", "custom", "adaptive", "uniform", "random"}, "page": 200, "event_role": "train"})
+		c.JSON(200, gin.H{"version": universeVersion, "accounting": []string{"corporate", "warmup", "gaps", "total_return_reference", "limit_reopen", "market_rates", "volume_cap_10pct", "holdout_from_2021"}, "tasks": []string{"inventory", "fetch", "events", "segments", "reverse", "portfolio", "method", "product", "replay"}, "search": []string{"full", "region", "custom", "adaptive", "uniform", "random"}, "page": 200, "event_role": "train"})
 	})
 	g.GET("/sources", q.sources)
 	g.GET("/legacy/:product", q.legacy)
@@ -90,6 +90,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	runs.GET("/results", q.results)
 	runs.GET("/summary", q.summary)
 	runs.GET("/trace/:step", q.trace)
+	runs.GET("/reverse", q.reverse)
 	runs.GET("/notes", func(c *gin.Context) {
 		var notes []store.UniverseNote
 		query := q.db.Where("run_id = ?", getUniverse(c).ID)

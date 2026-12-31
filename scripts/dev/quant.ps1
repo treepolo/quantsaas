@@ -1,15 +1,17 @@
 param(
- [ValidateSet('help','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','refill','dataset','compare','replay','product','daily')]
+ [ValidateSet('help','reverse','legacy','capabilities','batch','estimate','run','list','inspect','result','summary','trace','pause','resume','notes','note','data','refill','dataset','compare','replay','product','daily')]
  [string]$Action='help',
  [uint32]$Id,
  [string]$Json,
  [int]$Offset=0,
  [int]$Limit=25,
  [switch]$InputSpec,
- [uint32]$Other, [int]$From=0, [string]$Symbol, [string]$Date, [string]$View, [switch]$Members
+ [uint32]$Other, [int]$From=0, [string]$Symbol, [string]$Date, [string]$View, [switch]$Members,
+ [int]$Column=495,[int]$Role=0,[int]$Way=0,[int]$Family=-1,[int]$Period=20,[int]$Days=0,[int]$Level=0,[switch]$Detail
 )
 $ErrorActionPreference='Stop'
 if ($Action -eq 'help') {
+ 'reverse -Id N -View column|trace|match|scale|stalls|family [-Column 495 -Role 0 -Way 0 -Symbol 2330 -Date yyyy-mm-dd -Period 20 -Family 9 -Detail]'
  'legacy -Id StudioProductId'
  'capabilities | batch -Json [estimateId,...] | trace -Id N -Offset candidate [-Symbol X -Date YYYY-MM-DD -From 0 -Limit 25]'
  'estimate -Json {kind,input,parent?} | run -Id N | list [-Offset beforeId]'
@@ -32,6 +34,24 @@ $base='http://127.0.0.1:8080/api/v1/lab/universe'
 $route="/runs/$Id"
 $method='GET'
 switch($Action) {
+ 'reverse' {
+  if(!$View){$View='column'}
+  $p=[ordered]@{view=$View}
+  switch($View) {
+   'family' {$p.family=if($Family -ge 0){$Family}else{9}}
+   'scale' {$p.n=$Period}
+   'stalls' {if($Days){$p.days=$Days};if($Level){$p.level=$Level}}
+   'match' {$p.way=$Way; if($Family -ge 0){$p.family=$Family}}
+   'column' {$p.column=$Column;$p.role=$Role;$p.way=$Way}
+   'trace' {$p.column=$Column;$p.role=$Role;$p.way=$Way}
+   default {throw 'Unknown reverse view'}
+  }
+  if($View -in 'trace','match'){
+   $p.symbol=$Symbol;$p.from=$From;$p.limit=$Limit
+   if($Date){$p.date=$Date}
+  }
+  $route+='/reverse?'+(($p.GetEnumerator() | ForEach-Object { $_.Key+'='+[Uri]::EscapeDataString([string]$_.Value) }) -join '&')
+ }
  'legacy' { $route="/legacy/$Id" }
  'batch' { $method='POST' }
  'capabilities' { $route='/capabilities' }
@@ -70,7 +90,21 @@ if($Action -eq 'batch') {
  }
  return
 }
-(Invoke-WebRequest @params).Content
+$result=(Invoke-WebRequest @params).Content
+if($Action -eq 'reverse' -and !$Detail){
+ $data=$result|ConvertFrom-Json
+ $brief=switch($View){
+  'column' {[ordered]@{feature=$data.Feature;trigger=$data.Probe.Total;known=$data.Probe.Known;hit=$data.Probe.Hit[$Role];expected=$data.Probe.Expected[$Role];tickers=$data.Probe.Stocks[$Role];early=$data.Probe.Early[$Role];same=$data.Probe.Same[$Role];late=$data.Probe.Late[$Role];fate=$data.Probe.Fate;examples=@($data.Cases|Select-Object Symbol,Signal,At,FillDistance);counter=$data.Counter.Signal}}
+  'trace' {[ordered]@{stock=$data.Symbol;anchor=$data.Anchor;total=$data.Total;near=@($data.Positions|Where-Object { $_.Offset -in -1,0,1 });events=@($data.Events|Select-Object Signal,At,NextRole)}}
+  'match' {[ordered]@{stock=$data.Symbol;date=$data.Date;total=$data.Total;columns=@($data.Rows|ForEach-Object {$_.Column})}}
+  'family' {[ordered]@{name=$data.Profile.Name;directions=@($data.Statistics.Directions|Select-Object Columns,Empty,Signals,Eligible,Hits,Expected)}}
+  'scale' {for($j=0;$j -lt $data.shapes.Count;$j++){$v=$data.scale.Rows[$j];[ordered]@{name=$data.shapes[$j];N=$v.N;future=$v.Future;randomUp=$v.RandomUp;randomDown=$v.RandomDown}}}
+  'stalls' {$data|Select-Object Days,Level,Breakout,Stall,Unknown}
+ }
+ ConvertTo-Json -Depth 9 -Compress -InputObject $brief
+ return
+}
+$result
 if($Action -eq 'compare') {
  $params.Uri="$base/runs/$Other/summary"
  (Invoke-WebRequest @params).Content

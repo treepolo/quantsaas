@@ -81,6 +81,76 @@ async function verify(){
  act(()=>root.render(h(MemoryRouter,null,h(m.SegmentTable,{id:8,totals,members:{"1234":0},offset:0,rows:[{candidate:0,status:"valid",summary:{...totals,Symbol:"1234"}}]}))));
  assert.equal(document.querySelector("a").getAttribute("href"),m.link(8,0));
  assert.match(document.body.textContent,/觀察不足 63/);
+ // Reverse research is read-only. Exercise the full route with synthetic dates.
+ global.FormData=window.FormData
+ const run2={ID:9,Kind:"reverse",Status:"completed",Done:39,Total:39}
+ const names=Array.from({length:37},(_,i)=>"指標"+i)
+ names[9]="RSI";names[36]="MACD 柱體";
+ const c={SourceRun:1,From:"2013-01-02",To:"2017-12-29",Quoted:4,Names:names,Stocks:1,Roles:[1,2,3],Columns:13658139,Parameters:6860740}
+ const a={Column:495,Family:9,Name:"RSI",N:20,State:"高於 50"}
+ const y={Symbol:"1234",Signal:"2013-01-03",At:"2013-01-04",NextRole:1,Fill:"2013-01-04",Raw:10,SignalDistance:.01,FillDistance:.01,High:null,Low:null,After:null}
+ const queries=[]
+ global.fetch=async (path,opt)=>{
+  assert.equal(opt.method??"GET","GET")
+  const {pathname,searchParams:p}=new URL(path,"http://localhost")
+  let v=[]
+  if(pathname.endsWith("/summary"))v={run:run2,remaining:0,states:{valid:39},reverse:c}
+  else if(pathname.endsWith("/results"))v={rows:[{candidate:0,status:"valid",summary:{Name:"欄位"}}]}
+  else if(pathname.endsWith("/reverse")){
+   queries.push(p)
+   switch(p.get("view")){
+    case "column":
+     v={Feature:a,Role:0,Way:0,Background:{},Profile:[{Z:0,Offset:0,N:3,Positive:1}],Probe:{Total:2,Known:1,Full5:0,Hit:[1],Early:[0],Same:[0],Late:[0],Stocks:[1],Expected:[.3],Years:[[1]]},Nearby:null,Cases:[y],Counter:null}
+     break
+    case "trace":
+     v={Symbol:"1234",Anchor:"2013-01-04",Step:0,Total:1,From:0,Events:[y],Positions:[{Offset:0,Status:"observed",Price:10,Trigger:1,Date:"2013-01-04",Role:1}]}
+     break
+    case "match":
+     v={Symbol:"1234",Date:p.get("date"),Count:[[1,0,1,0]],Rows:[a],Total:26,From:+p.get("from"),Step:0}
+     break
+    case "scale":
+     v={shapes:["同口徑全部股日"],scale:{Period:20,Controls:[{Counts:[1,0,1],StockYear:[1,0,1],Date:[.5,.5,1],Years:[]}],Rows:[{N:2,Stocks:1,Future:[1,0,0,1],ByYear:[[1,0,0,1]],RandomUp:.5,RandomDown:0,Hits:[1],Expected:[1]}],Captures:[]}}
+     break
+    case "stalls":
+     v=[{Days:20,Level:5,Highs:2,Breakout:1,Stall:1,Unknown:0,Outcome:[[1,0,0,0]]}]
+     break
+   }
+  }
+  return new Response(JSON.stringify(v),{status:200})
+ }
+ const goTo=async(label)=>{
+  const a=[...document.querySelectorAll("a")].find(x=>x.textContent===label)
+  assert.ok(a,label)
+  await act(async()=>a.click());await flush()
+ }
+ const route=m.link(9)
+ window.history.replaceState(null,"",route)
+ await act(async()=>root.render(h(QueryClientProvider,{client},h(MemoryRouter,{initialEntries:[route],future:{v7_startTransition:true,v7_relativeSplatPath:true}},h(m.Universe)))))
+ await flush();await flush()
+ assert.match(document.body.textContent,/跨股精準案例/)
+ assert.doesNotMatch(document.body.textContent,/首選|候選比較/)
+ await goTo("1234")
+ assert.match(document.body.textContent,/1234 全期轉為成立/)
+ assert.equal(queries.at(-1).get("date"),y.At)
+ await goTo("2013-01-03")
+ assert.equal(queries.at(-1).get("view"),"match")
+ assert.equal(queries.at(-1).get("date"),y.Signal)
+ await goTo("下一頁")
+ assert.equal(queries.at(-1).get("from"),"25")
+ await goTo("RSI 20")
+ const select=document.querySelector(".rx form select")
+ act(()=>{select.value="36";select.dispatchEvent(new window.Event("change",{bubbles:true}))})
+ const form=select.form
+ for(const [k,n] of Object.entries({f:239,l:240,g:240}))form.elements[k].value=n
+ await act(async()=>form.requestSubmit())
+ await flush()
+ assert.ok(queries.some(p=>p.get("column")==="13658138"))
+ await goTo("共同條件與先後")
+ assert.match(document.body.textContent,/同口徑全部股日/)
+ assert.match(document.body.textContent,/訊號年/)
+ await goTo("停滯後續")
+ assert.match(document.body.textContent,/均線上、排名上半/)
+ console.log("PASS reverse, trace, inversion, page, last MACD, scale, stalls");
  console.log("PASS comparison, terrain, candidate zero, return, read-only queries and segments");
 }
 verify().catch(err=>{console.error(err);process.exitCode=1}).finally(()=>{act(()=>root.unmount());client.clear();dom.window.close()});

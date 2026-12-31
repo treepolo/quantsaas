@@ -43,6 +43,7 @@ export const kinds: Record<string, string> = {
   portfolio: "交易方案研究",
   events: "價格事件探索",
   segments: "台股大漲與停滯",
+  reverse: "台股大漲與停滯 · 指標反查",
   product: "邏輯成品",
   replay: "獨立回測",
   inventory: "行情版本",

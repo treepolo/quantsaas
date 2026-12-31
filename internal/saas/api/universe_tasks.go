@@ -26,6 +26,7 @@ func universeBuilders(db *gorm.DB) map[string]universeBuilder {
 	return map[string]universeBuilder{
 		"fetch":     buildUniverseFetch,
 		"segments":  buildSegments,
+		"reverse":   buildReverse(db),
 		"events":    studyBuilder("events"),
 		"portfolio": studyBuilder("portfolio"),
 		"replay":    buildReplay(db),

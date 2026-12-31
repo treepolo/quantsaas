@@ -16,6 +16,7 @@ import {
   type Spec,
 } from "./model";
 import { Analysis } from "./Analysis";
+import { Reverse, type Coverage } from "./Reverse";
 import { SegmentDetail, SegmentTable, type SegmentStats } from "./Segments";
 import { useRouteTabScroll } from "../../shared/lib/keepAlive";
 import "./universe.css";
@@ -40,6 +41,7 @@ const sourceNames = {
 };
 type Summary = {
   segments?: SegmentStats;
+  reverse?: Coverage;
   members?: Record<string, number>;
   source?: { Run: number; Candidate: number };
   windows?: Record<
@@ -981,7 +983,8 @@ export function Universe() {
                     navigator.clipboard.writeText(
                       "QuantSaaS /universe R" +
                         id +
-                        (step != null ? "/C" + step : ""),
+                        (step != null ? "/C" + step : "") +
+                        (r.Kind === "reverse" ? " /universe?" + url.toString() : ""),
                     ),
                   )
                 }
@@ -1123,7 +1126,10 @@ export function Universe() {
             {r.Kind === "segments" && step != null && results.data?.rows[0]?.detail?.[0] && (
               <SegmentDetail key={id + "-" + step} data={results.data.rows[0].detail[0]} />
             )}
-            {r.Kind !== "segments" && results.data?.rows.map((x) => (
+            {r.Kind === "reverse" && summary.data?.reverse && (
+              <Reverse id={id} coverage={summary.data.reverse} />
+            )}
+            {r.Kind !== "segments" && r.Kind !== "reverse" && results.data?.rows.map((x) => (
               <article key={x.candidate}>
                 <header>
                   <Link to={link(id, x.candidate, offset)}>
@@ -1202,7 +1208,7 @@ export function Universe() {
                 )}
               </article>
             ))}
-            {step == null && (
+            {step == null && r.Kind !== "reverse" && (
               <div className="uActions">
                 {offset > 0 && (
                   <Link to={link(id, undefined, offset - 25)}>上一頁</Link>

@@ -55,6 +55,9 @@ func describeEstimate(r store.UniverseRun, t universeTask, base map[string]json.
 		v.Currency, v.Benchmark, v.Symbols, v.Versions, v.Seed = s.BaseCurrency, s.Trial.Plan.Benchmark, len(ids), len(s.Manifests), s.Search.Seed
 	}
 	switch task := t.(type) {
+	case *reverseTask:
+		v.Space, v.Method, v.Role, v.Start, v.End = task.coverage.Parameters, "full", "train", train.Start, train.End
+		v.Symbols, v.Versions, v.Currency = task.coverage.Stocks, 1, "TWD"
 	case *segmentTask:
 		v.Method, v.Role, v.Start, v.End = "full", "train", train.Start, train.End
 		v.Symbols, v.Versions, v.Currency = task.Count(), 1, "TWD"
