@@ -60,3 +60,12 @@ API 為 `GET /api/v1/lab/universe/runs/:id/reverse?view=...`，週期用 n，其
 
 - batch 逐筆 POST 已預估的工作編號。重送前可先 inspect，保留已啟動的工作。compare 與 trace 只讀。trace 同時傳入 Symbol、Date，命中時回傳含日期與股票的網址，交接需保留井字號後的內容。
 - scripts/dev/quant-contract.ps1 使用替身驗證命令，不登入、不中斷工作。web-frontend/universe.dom.cjs 需要 jsdom 26，從專案根目錄以 `$env:NODE_PATH="$PWD\.cache\universe-render\node_modules"` 指向已安裝模組後執行 `node web-frontend/universe.dom.cjs`。只驗證隔離 DOM，沒有實際發送研究。
+
+## 台股交易結構第三階段
+
+[第三階段檢核與進度](台股交易結構第三階段.md)記錄本機正式替換與驗證狀態。只有正式版 capabilities 含 `structure` 時才可使用。查既有工作不用重跑。只讀已驗證的 #2 後續訓練研究，沒有組合年化、績效首選或驗收成績。移機保留原資料庫及整個 `data/contest-training/1/`，私人研究庫不可推上 GitHub。
+
+- `& .\scripts\dev\quant.ps1 structure -Id N` 查整體判斷。加 `-View sources` 查批次來源。以 `result -Id N -Offset 1 -Limit 10` 查結構清單，步號從 1 起算，0 是總報告。
+- `structure -Id N -Offset K` 查一件。搭配 `-View rule` 取得可解析設定，`-View nearby` 查鄰近設定，`-View pairs` 查與其餘結構的重疊。預設精簡，查完整統計、反例及個別定義才加 `-Detail`。
+- `structure -Id N -Offset K -View scale -Axis 0 -From 0 -Limit 10` 查指定尺度，編號依單件報告 axes 順序，從 0 起算。尺度與鄰點是變動後的獨立重播。先漲差、先跌差以比例儲存，顯示成百分點。單件摘要的對照排除了當日有目標的股票，尺度對照僅扣除本人，不能混用。
+- 單股完成路徑從下一開盤依成交限制起算，含手續費、交易稅與滑價。群組擷取比較同段調整價的價差參與比例，未扣費，未參與記零，可能為負或大於一。事後區間只能用於診斷。

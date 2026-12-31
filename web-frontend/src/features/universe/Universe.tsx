@@ -16,6 +16,7 @@ import {
   type Spec,
 } from "./model";
 import { Analysis } from "./Analysis";
+import { Structure, type StructureCoverage } from "./Structure";
 import { Reverse, type Coverage } from "./Reverse";
 import { SegmentDetail, SegmentTable, type SegmentStats } from "./Segments";
 import { useRouteTabScroll } from "../../shared/lib/keepAlive";
@@ -42,6 +43,7 @@ const sourceNames = {
 type Summary = {
   segments?: SegmentStats;
   reverse?: Coverage;
+  structure?: StructureCoverage;
   members?: Record<string, number>;
   source?: { Run: number; Candidate: number };
   windows?: Record<
@@ -270,7 +272,7 @@ export function Universe() {
             ? "offset=" + offset
             : "detail=1&limit=1&offset=" + step),
       ),
-    enabled: id > 0,
+    enabled: id > 0 && summary.data?.run.Kind !== "structure",
     retry: false,
   });
   const notes = useQuery({
@@ -984,14 +986,14 @@ export function Universe() {
                       "QuantSaaS /universe R" +
                         id +
                         (step != null ? "/C" + step : "") +
-                        (r.Kind === "reverse" ? " /universe?" + url.toString() : ""),
+                        (["reverse","structure"].includes(r.Kind) ? " /universe?" + url.toString() : ""),
                     ),
                   )
                 }
               >
                 複製給 AI
               </button>
-              {step != null && (
+              {step != null && r.Kind !== "structure" && (
                 <Link to={link(id, undefined, offset)}>{r.Kind === "segments" ? "返回股票列表" : "返回候選"}</Link>
               )}
             </div>
@@ -1129,7 +1131,10 @@ export function Universe() {
             {r.Kind === "reverse" && summary.data?.reverse && (
               <Reverse id={id} coverage={summary.data.reverse} />
             )}
-            {r.Kind !== "segments" && r.Kind !== "reverse" && results.data?.rows.map((x) => (
+            {r.Kind === "structure" && r.Status === "completed" && summary.data?.structure && (
+              <Structure key={id} id={id} coverage={summary.data.structure} />
+            )}
+            {r.Kind !== "segments" && r.Kind !== "reverse" && r.Kind !== "structure" && results.data?.rows.map((x) => (
               <article key={x.candidate}>
                 <header>
                   <Link to={link(id, x.candidate, offset)}>
@@ -1208,7 +1213,7 @@ export function Universe() {
                 )}
               </article>
             ))}
-            {step == null && r.Kind !== "reverse" && (
+            {step == null && r.Kind !== "reverse" && r.Kind !== "structure" && (
               <div className="uActions">
                 {offset > 0 && (
                   <Link to={link(id, undefined, offset - 25)}>上一頁</Link>

@@ -39,6 +39,7 @@ type Projection struct {
 	PnL, Up, Down, Group                                              float64
 }
 type Axis struct {
+	Additional                          int
 	Name, Parameter, Unit, Method, Hash string
 	Points                              []Projection
 }
@@ -67,7 +68,7 @@ func (d Sheet) Head() Header {
 	b, q, c := x.Total.Trades, x.Total.Observations, x.Catch
 	tests := len(d.Item.Nearby) + 1
 	for _, axis := range d.Axes {
-		tests += len(axis.Points)
+		tests += axis.Additional
 	}
 	return Header{Batch: d.Label, Family: z.Family, Name: z.Name, ID: z.ID, Signals: q.Detections, Conflicts: q.Conflict, Entries: q.Starts, Trades: b.Closed, Years: x.YearWins, Matched: m.N, Groups: c.GroupsTouched, Both: c.NearBoth, Tests: tests, Mean: Fraction(b.Return, b.Closed), Time: Fraction(float64(b.Days), q.Eligible), Group: c.EqualGroups, Up: Fraction(float64(m.Observed[0])-m.Expected[0], m.N), Down: Fraction(float64(m.Observed[1])-m.Expected[1], m.N)}
 }
@@ -209,7 +210,7 @@ func (l Library) ValidPage(index int, d *Sheet) error {
 		}
 	}
 	for _, axis := range d.Axes {
-		if !r.ManifestID(axis.Hash) || axis.Name == "" || len(axis.Points) == 0 {
+		if !r.ManifestID(axis.Hash) || axis.Name == "" || len(axis.Points) == 0 || axis.Additional < 0 || axis.Additional > len(axis.Points) {
 			return Err
 		}
 		last := -1

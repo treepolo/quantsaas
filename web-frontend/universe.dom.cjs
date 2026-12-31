@@ -51,7 +51,15 @@ async function verify(){
  window.history.replaceState(null,"",m.link(7));
  const app=h(QueryClientProvider,{client},h(MemoryRouter,{initialEntries:[m.link(7)],future:{v7_startTransition:true,v7_relativeSplatPath:true}},h(m.Universe)));
  await act(async()=>root.render(app));
- const flush=()=>act(async()=>{await new Promise(done=>setTimeout(done,12))});
+ // A query can schedule a second render (summary -> detail). Flush both
+ // React and the Query notification queue, including chained requests.
+ const flush=async()=>{
+  for(let pass=0;pass<8;pass++){
+   await act(async()=>{await new Promise(done=>setTimeout(done,6))});
+   if(pass>=1 && client.isFetching()===0)return;
+  }
+  assert.equal(client.isFetching(),0,"mock queries did not settle");
+ };
  await flush();
  const headings=[...document.querySelectorAll("h3")];
  const links=label=>[...headings.find(x=>x.textContent.startsWith(label)).closest("article").querySelectorAll("a")];
@@ -150,6 +158,53 @@ async function verify(){
  assert.match(document.body.textContent,/訊號年/)
  await goTo("停滯後續")
  assert.match(document.body.textContent,/均線上、排名上半/)
+// Private structure research. Every URL remains a read of a saved training job.
+ const run3={ID:10,Kind:"structure",Status:"completed",Total:3,Done:3};
+ const headers=[1,2].map(n=>({ID:"check"+n,Batch:"test",Family:"方向",Name:"結構"+n,Signals:10,Entries:2,Conflicts:0,Trades:n-1,Years:1,Matched:0,Groups:1,Both:0,Tests:1,Group:.6,Time:.1,Mean:.1,Up:0,Down:0}));
+ const period={Trades:{Buys:1,Closed:0,Profit:0,Loss:0,Return:0,Days:1,NoFill:0,Deferred:0,Fees:0,Open:1,OpenMark:.5,EndGap:1,Pending:0,Missing:1,Uncertain:0,Cancelled:0,Clean:0,CleanReturn:0,OffRally:1,OffLosses:0,Partial:0,OffReturn:0},
+ Observations:{Starts:1,Stops:0,Eligible:1,Unknown:0,Active:1,Resolved:[0,0,0,1],Full:[0,0,0]}};
+ const match0={N:0,Dates:0,Months:0,Stocks:0,Observed:[0,0,0],Expected:[0,0,0],NoControl:1,Day:[0,0,0],Month:[0,0,0],Stock:[0,0,0],Years:[0],Edges:[[0,0]],Low:[0,0],High:[0,0],Lost:0,Blocks:0};
+ const sums={Rules:2,Tests:2,Stocks:1,From:"2013-01-02",To:"2017-12-29",Pairs:1,Run:2}
+ const find0={Section:"訓練",Title:"舉例判讀",Observation:"來源完整",Evidence:"合成資料"};
+ const taps=[]
+ global.fetch=async (path,opt)=>{
+  assert.equal(opt.method??"GET","GET")
+  const {pathname,searchParams:p}=new URL(path,"http://localhost")
+  let v=[]
+  if(pathname.endsWith("/summary"))v={run:run3,remaining:0,states:{valid:3},structure:sums}
+  else if(pathname.endsWith("/results"))v={rows:headers.map((summary,i)=>({candidate:i+1,status:"valid",summary}))}
+  else if(pathname.endsWith("/structure")){
+   taps.push(p)
+   let k=Number(p.get("step"))
+   if(!k)v={total:1,rows:p.get("view")==="report"?[find0]:[{Label:"測試組",Round:"test",Parent:"1",Notes:"觀察",Coverage:sums}]}
+   else if(p.get("view")==="report")v={head:headers[k-1],notes:[find0],rule:{Idea:"先觀察再判斷",Enter:"0",Leave:"0",Params:{}},result:{Setting:"原設定",Total:period,Years:[period],Trading:1,Catch:{Observed:2,Spans:3,Groups:1,GroupsSeen:1,GroupsTouched:1,Participated:1,Missed:1,NearBoth:0,EqualGroups:.6}},match:{Broad:match0,Joint:match0,Context:match0,UnknownRisk:0,UnknownBreakout:0,Full:1,TriggerDates:1,FirstTenN:1,EffectiveDays:1},axes:[{name:"持續時間",count:201,method:"縮放",parameter:"N"}]}
+   else if(p.get("view")==="pairs")v={total:1,rows:[{B:"check2",Known:3,Both:1,Common:1,AOnly:0,BOnly:0,Enters:1,AtOdds:1,FlipAB:0,FlipBA:0,ActiveA:2,ActiveB:3}]}
+   else if(p.get("view")==="scale"){
+    const off=Number(p.get("offset"))
+    v={total:201,rows:Array.from({length:off?1:200},(_,i)=>({Value:off+i+1,Entries:1,Closed:0,Group:0,PnL:0,Matched:0,Up:0,Down:0}))}
+   }else v={total:0,rows:null}
+  }
+  return new Response(JSON.stringify(v),{status:200})
+ }
+ window.history.replaceState(null,"",m.link(10))
+ await act(async()=>root.render(h(QueryClientProvider,{client},h(MemoryRouter,{key:'structure',initialEntries:[m.link(10)],future:{v7_startTransition:true,v7_relativeSplatPath:true}},h(m.Universe)))))
+ await flush();await flush()
+ await goTo("結構1")
+ assert.match(document.body.textContent,/先觀察再判斷/)
+ await goTo("成交與配對")
+ assert.match(document.body.textContent,/觸發後 60 個交易日/)
+ assert.doesNotMatch(document.querySelector(".st").textContent,/NaN|Infinity|undefined/)
+ await goTo("個股與反例");assert.match(document.body.textContent,/沒有符合的紀錄/)
+ await goTo("鄰近設定");assert.match(document.body.textContent,/原設定/)
+ await goTo("尺度檢查");await flush()
+ assert.ok(taps.some(p=>p.get("offset")==="200"))
+ await goTo("重疊與互補")
+ await goTo("結構2");assert.ok(taps.some(p=>p.get("step")==="2"))
+ await goTo("← 返回結構清單")
+ await goTo("研究判斷");assert.match(document.body.textContent,/舉例判讀/)
+ await goTo("批次與來源");await goTo("測試組")
+ assert.equal(document.querySelectorAll(".stGrid tbody tr").length,2)
+ console.log("PASS structure settings, controls, examples, paged axes, pair links, sources");
  console.log("PASS reverse, trace, inversion, page, last MACD, scale, stalls");
  console.log("PASS comparison, terrain, candidate zero, return, read-only queries and segments");
 }
