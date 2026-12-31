@@ -177,7 +177,7 @@ async function verify(){
    taps.push(p)
    let k=Number(p.get("step"))
    if(!k)v={total:1,rows:p.get("view")==="report"?[find0]:[{Label:"測試組",Round:"test",Parent:"1",Notes:"觀察",Coverage:sums}]}
-   else if(p.get("view")==="report")v={head:headers[k-1],notes:[find0],rule:{Idea:"先觀察再判斷",Enter:"0",Leave:"0",Params:{}},result:{Setting:"原設定",Total:period,Years:[period],Trading:1,Catch:{Observed:2,Spans:3,Groups:1,GroupsSeen:1,GroupsTouched:1,Participated:1,Missed:1,NearBoth:0,EqualGroups:.6}},match:{Broad:match0,Joint:match0,Context:match0,UnknownRisk:0,UnknownBreakout:0,Full:1,TriggerDates:1,FirstTenN:1,EffectiveDays:1},axes:[{name:"持續時間",count:201,method:"縮放",parameter:"N"}]}
+   else if(p.get("view")==="report")v={head:headers[k-1],notes:[find0],rule:{Idea:"先觀察再判斷",Enter:"0",Leave:"0",Params:{}},result:{Setting:"原設定",Total:period,Years:[period],Trading:1,Catch:{Observed:2,Spans:3,Groups:1,GroupsSeen:1,GroupsTouched:1,Participated:1,Missed:1,NearBoth:0,EqualGroups:.6}},match:{Broad:match0,Joint:match0,Context:match0,UnknownRisk:0,UnknownBreakout:0,Full:1,TriggerDates:1,FirstTenN:1,EffectiveDays:1},axes:Array.from({length:8},(_,j)=>({name:j?"先行"+j:"持續時間",count:201,method:"縮放",parameter:"N"}))}
    else if(p.get("view")==="pairs")v={total:1,rows:[{B:"check2",Known:3,Both:1,Common:1,AOnly:0,BOnly:0,Enters:1,AtOdds:1,FlipAB:0,FlipBA:0,ActiveA:2,ActiveB:3}]}
    else if(p.get("view")==="scale"){
     const off=Number(p.get("offset"))
@@ -198,6 +198,11 @@ async function verify(){
  await goTo("鄰近設定");assert.match(document.body.textContent,/原設定/)
  await goTo("尺度檢查");await flush()
  assert.ok(taps.some(p=>p.get("offset")==="200"))
+ const axis=document.querySelector('select[aria-label="比較尺度與先行條件"]')
+ assert.equal(axis.options.length,8)
+ await act(async()=>{axis.value="7";axis.dispatchEvent(new window.Event("change",{bubbles:true}))})
+ await flush()
+ assert.ok(taps.some(p=>p.get("axis")==="7"&&p.get("offset")==="200"))
  await goTo("重疊與互補")
  await goTo("結構2");assert.ok(taps.some(p=>p.get("step")==="2"))
  await goTo("← 返回結構清單")

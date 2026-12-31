@@ -22,6 +22,7 @@ type delivery struct {
 	Judgements         map[string][]s.Finding
 	Studies            map[string][]scaleRef
 	Extra              []string
+	Matrices           []string
 }
 type scaleRef struct{ Code, Parameter, Name, Unit, Method string }
 
@@ -87,8 +88,12 @@ func orient(x s.Overlap, code string) s.Overlap {
 }
 func roundContent(label string) s.Partition {
 	var b s.Batch
-	var x s.Partition
 	read("batch-"+label+".json", &b)
+	return verifyBatch(b)
+}
+func verifyBatch(b s.Batch) s.Partition {
+	label := b.Round
+	var x s.Partition
 	read("result-"+label+".json", &x)
 	assert(s.Cover(x.Metadata.Coverage) && x.Metadata.Round == label && x.SourceHash == r.Hash(jsonBytes(b)) && x.Metadata.Coverage.Rules == len(x.Items), "source hash")
 	count := 0
@@ -127,6 +132,15 @@ func catalog(label string) {
 		proof[key] = r.Hash(b)
 	}
 	var n, tests, extra int
+	sequenced := map[string][]s.Axis{}
+	for _, key := range in.Matrices {
+		m := loadMatrix(key)
+		for _, v := range m.terms {
+			_, exists := lookup[v.ID]
+			assert(exists, "matrix parent missing")
+		}
+		m.merge(sequenced, proof)
+	}
 	for _, label := range in.Labels {
 		x := roundContent(label)
 		article.Lineage = append(article.Lineage, x.Metadata)
@@ -146,6 +160,10 @@ func catalog(label string) {
 				a.Additional = k
 				extra += k
 				d.Axes = append(d.Axes, a)
+			}
+			for _, a := range sequenced[id] {
+				d.Axes = append(d.Axes, a)
+				extra += a.Additional
 			}
 			l.Rules = append(l.Rules, s.Reference{ID: id, Hash: libraryStore(d)})
 			n++
@@ -170,5 +188,5 @@ func catalog(label string) {
 		}
 	}
 	save("library-"+label+".json", sealed.Source)
-	fmt.Printf("training records=%d studies=%d single-axis additional=%d relations=%d digest=%s\n", n, tests, extra, len(overlap.Pairs), sha)
+	fmt.Printf("training records=%d studies=%d auxiliary settings=%d relations=%d digest=%s\n", n, tests, extra, len(overlap.Pairs), sha)
 }

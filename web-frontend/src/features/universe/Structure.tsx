@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { link, request } from "./model";
 import "./structure.css";
 
@@ -659,6 +659,7 @@ function RuleView({
   show: string;
   axis: number;
 }) {
+  const navigate = useNavigate();
   const q = useQuery({
     queryKey: ["structure-rule", path],
     queryFn: () => request<Sheet>(path + "&view=report"),
@@ -783,15 +784,29 @@ function RuleView({
         (ax ? (
           <>
             <div className="uActions">
-              {d.axes.map((t, i) => (
-                <Link
-                  key={i}
-                  className={t === ax ? "chosen" : ""}
-                  to={to({ ax: i })}
+              {d.axes.length > 6 ? (
+                <select
+                  aria-label="比較尺度與先行條件"
+                  value={d.axes.indexOf(ax)}
+                  onChange={(e) => navigate(to({ ax: Number(e.target.value) }))}
                 >
-                  {t.name}
-                </Link>
-              ))}
+                  {d.axes.map((t, i) => (
+                    <option key={i} value={i}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                d.axes.map((t, i) => (
+                  <Link
+                    key={i}
+                    className={t === ax ? "chosen" : ""}
+                    to={to({ ax: i })}
+                  >
+                    {t.name}
+                  </Link>
+                ))
+              )}
             </div>
             <p>
               {ax.method}　{ax.parameter} · {ax.count} 個設定

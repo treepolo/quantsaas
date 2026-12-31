@@ -21,11 +21,15 @@ func (a *accumulator) writeMasks(batch string) {
 	save(name+".json", section{name + ".bin", r.Hash(b.Bytes()), b.Len()})
 }
 func (o *origin) study(label string, size int) {
-	start := time.Now()
 	assert(s.Code.MatchString(label), "label")
 	var batch s.Batch
 	read("batch-"+label+".json", &batch)
 	assert(batch.Round == label, "batch")
+	o.evaluate(batch, size, true)
+}
+func (o *origin) evaluate(batch s.Batch, size int, keepMasks bool) {
+	start := time.Now()
+	label := batch.Round
 	part, rules, dst, err := batch.Prepare()
 	must(err)
 	part.SourceHash = r.Hash(jsonBytes(batch))
@@ -56,7 +60,7 @@ func (o *origin) study(label string, size int) {
 	data := make([]accumulator, len(dst))
 	for j, v := range dst {
 		data[j].Result = *v
-		if full && v.Setting == "原設定" {
+		if full && keepMasks && v.Setting == "原設定" {
 			data[j].masks(r.AllBars)
 		}
 	}

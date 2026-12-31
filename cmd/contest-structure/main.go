@@ -14,6 +14,7 @@ import (
 	s "quantsaas/internal/saas/structures"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -190,6 +191,24 @@ func main() {
 		assert(len(argv) > 1, "batch code required")
 		for _, v := range argv[1:] {
 			o.study(v, map[string]int{"check": 0, "pilot-batch": 13, "batch": r.Stocks}[argv[0]])
+		}
+	case "matrix-pilot", "matrix":
+		assert(len(argv) == 4, "matrix name, first and end (exclusive)")
+		first, e := strconv.Atoi(argv[2])
+		must(e)
+		end, e := strconv.Atoi(argv[3])
+		must(e)
+		study := loadMatrix(argv[1])
+		assert(first >= 0 && end > first && end <= len(study.terms), "matrix range")
+		size := r.Stocks
+		if argv[0] == "matrix-pilot" {
+			size = 13
+		}
+		for then := first; then < end; then++ {
+			for from := 0; from < len(study.terms); from += study.Width {
+				b := study.batch(then, from)
+				o.evaluate(b, size, false)
+			}
 		}
 	case "catalog":
 		assert(len(argv) == 2, "one local archive")

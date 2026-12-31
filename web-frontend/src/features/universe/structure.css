@@ -119,3 +119,9 @@
     padding: 0.5rem 0.6rem;
   }
 }
+
+.universe .st .uActions select {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
