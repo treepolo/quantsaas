@@ -213,6 +213,12 @@ func main() {
 	case "catalog":
 		assert(len(argv) == 2, "one local archive")
 		catalog(argv[1])
+	case "paths", "paths-pilot":
+		size := r.Stocks
+		if argv[0] == "paths-pilot" {
+			size = 13
+		}
+		o.forward(argv[1:], size)
 	case "match":
 		assert(len(argv) > 1, "missing studies")
 		o.match(argv[1:])
