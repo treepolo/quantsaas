@@ -34,7 +34,7 @@ struct Data {
     f.read((char *)pair, sizeof(pair));
   }
 };
-inline void stock(const Stock &s, const Trend &t, int n, Summary *to, Summary *fixed) {
+template <class Emit> inline void stockValues(const Stock &s, const Trend &t, int n, Emit emit) {
   double a[22][N], candles[5][N];
   double sum = 0, sq = 0, ema = 0, plus = 0, minus = 0, atr = 0, sr = 0, sr2 = 0, neg = 0;
   const auto &c = s.c;
@@ -120,17 +120,22 @@ inline void stock(const Stock &s, const Trend &t, int n, Summary *to, Summary *f
   }
   if (n == 2)
     for (int k = 0; k < 5; k++)
-      record(s, k == 4, candles[k], fixed[k].data());
+      emit(k, int(k == 4), candles[k]);
   for (int k = 0; k < 22; k++) {
     bool lag = k == 2 || k == 3 || (k >= 8 && k <= 12) || k == 15 || k == 18 || k == 19;
-    record(s, n - 1 + int(lag), a[k], to[k].data());
+    emit(6 + k, n - 1 + int(lag), a[k]);
   }
+}
+inline void stock(const Stock &s, const Trend &t, int n, Summary *to, Summary *fixed) {
+  stockValues(s, t, n, [&](int k, int first, const double *x) {
+    record(s, first, x, (k < 6 ? fixed[k] : to[k - 6]).data());
+  });
 }
 struct Entry {
   double ret;
   int id;
 };
-void breadth(const Data &data, int n, Summary *to, Summary &up) {
+template <class Emit> void breadthValues(const Data &data, int n, Emit emit) {
   double num[4][N]{}, den[4][N]{}, v[6][N];
   int ns = stocks.size();
   vector<double> ranks(ns * N, NAN);
@@ -202,10 +207,15 @@ void breadth(const Data &data, int n, Summary *to, Summary &up) {
         v[5][j] = v[3][j] - v[3][j - 1];
     }
     if (n == 2)
-      record(s, 0, v[0], up.data());
+      emit(i, 5, 0, v[0]);
     for (int j = 1; j < 6; j++)
-      record(s, j < 3 ? 0 : n + (j == 5), v[j], to[j - 1].data());
+      emit(i, 27 + j, j < 3 ? 0 : n + (j == 5), v[j]);
   }
+}
+void breadth(const Data &data, int n, Summary *to, Summary &up) {
+  breadthValues(data, n, [&](int i, int k, int first, const double *x) {
+    record(stocks[i], first, x, (k == 5 ? up : to[k - 28]).data());
+  });
 }
 void compare(const Summary *a, const Summary *b, int n) {
   for (int i = 0; i < n; i++)

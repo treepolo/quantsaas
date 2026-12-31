@@ -17,12 +17,12 @@ struct Gpu {
     if (status < 0 || !SetEvent(event))
       fail("GPU completion");
   }
-  Gpu() {
+  explicit Gpu(const string &extension = {}, int pageLimit = 380000) {
     ifstream file("cmd/contest-training/capacity/signs.cl");
     if (!file)
       fail("missing OpenCL source");
     string s((istreambuf_iterator<char>(file)), {});
-    cl::init(s);
+    cl::init(s + "\n" + extension);
     classify = cl::kernel("classify");
     certify = cl::kernel("certify");
     partial = cl::kernel("partial");
@@ -34,14 +34,14 @@ struct Gpu {
       vector<unsigned> idx;
       vector<array<unsigned, 2>> seg;
       vector<int> start;
-      while (h < stocks.size() && ptr.back() + stocks[h].n < 380000) {
+      while (h < stocks.size() && ptr.back() + stocks[h].n < pageLimit) {
         ptr.push_back(ptr.back() + stocks[h].n);
         h++;
       }
       vector<int> from;
       for (int i = l; i < h; i++)
         from.push_back(ptr[i - l] + stocks[i].start);
-      for (int b = 0; b < 73; b++) {
+      for (int b = 0; b < 73 && extension.empty(); b++) {
         start.push_back(seg.size());
         size_t at = idx.size();
         for (int i = l; i < h; i++) {
@@ -57,7 +57,14 @@ struct Gpu {
         for (size_t j = at; j < idx.size(); j += 512)
           seg.push_back({(unsigned)j, (unsigned)min(idx.size(), j + 512)});
       }
+      start.resize(73, 0);
       start.push_back(seg.size());
+      // Tiny training batches can have no anchors. Keep a non-empty device
+      // allocation with zero observations for those empty buckets.
+      if (idx.empty())
+        idx.push_back(0);
+      if (seg.empty())
+        seg.push_back({0, 0});
       pages.push_back({l, h, offset, ptr.back(), (int)seg.size(), cl::upload(ptr), cl::upload(idx),
                        cl::upload(seg), cl::upload(start), cl::upload(from)});
       maxbars = max(maxbars, ptr.back());
@@ -77,17 +84,21 @@ struct Gpu {
     parts = cl::buf(maxpiece * 240 * 4);
     total = cl::buf(sizeof(Counts));
   }
+  void signs(const Page &p, int slow, const vector<double> &d, const vector<float> &eps) {
+    int count = p.high - p.low;
+    cl::ok(cl::EnqueueWriteBuffer(cl::queue, input, 0, 0, p.n * 8, d.data() + p.offset, 0, 0, 0));
+    cl::ok(cl::EnqueueWriteBuffer(cl::queue, bounds, 0, 0, count * 4, eps.data() + p.low, 0, 0, 0));
+    cl::ok(cl::EnqueueWriteBuffer(cl::queue, uncertain, 0, 0, 4, &zero, 0, 0, 0));
+    cl::run(splitInput, (p.n + 127) & ~127, 128, input, split, p.n);
+    cl::run(classify, count * 256, 128, input, p.ptr, bounds, flags, uncertain, slow, split, p.from,
+            ctrl);
+    cl::run(certify, 16384, 128, input, p.ptr, flags, uncertain, slow, p.from, ctrl);
+  }
   void run(int slow, const vector<double> &d, const vector<float> &eps, Counts &out) {
     int add = 0;
     for (auto &p : pages) {
       int count = p.high - p.low;
-      cl::ok(cl::EnqueueWriteBuffer(cl::queue, input, 0, 0, p.n * 8, d.data() + p.offset, 0, 0, 0));
-      cl::ok(cl::EnqueueWriteBuffer(cl::queue, bounds, 0, 0, count * 4, eps.data() + p.low, 0, 0, 0));
-      cl::ok(cl::EnqueueWriteBuffer(cl::queue, uncertain, 0, 0, 4, &zero, 0, 0, 0));
-      cl::run(splitInput, (p.n + 127) & ~127, 128, input, split, p.n);
-      cl::run(classify, count * 256, 128, input, p.ptr, bounds, flags, uncertain, slow, split, p.from,
-              ctrl);
-      cl::run(certify, 16384, 128, input, p.ptr, flags, uncertain, slow, p.from, ctrl);
+      signs(p, slow, d, eps);
       cl::run(partial, p.pieces * 256, 128, flags, p.idx, p.seg, parts, slow);
       cl::run(finish, 73 * 256, 128, parts, p.start, total, add, ctrl, count);
       add = 1;
