@@ -68,6 +68,9 @@ func studyBuilder(kind string) universeBuilder {
 		if e := decodeUniverse(input, &s.spec); e != nil {
 			return nil, e
 		}
+		if sealedSpec(s.spec) {
+			return nil, errSealed
+		}
 		if e := s.spec.validateCalendar(); e != nil {
 			return nil, e
 		}
@@ -118,6 +121,9 @@ func studyBuilder(kind string) universeBuilder {
 			m, e := s.archive.Open(id)
 			if e != nil {
 				return nil, e
+			}
+			if sealedManifest(m) {
+				return nil, errSealed
 			}
 			for _, p := range m.Parts {
 				s.vintage[p.Hash] = time.UnixMilli(m.RetrievedMS).UTC().Format(time.DateOnly)
@@ -171,6 +177,9 @@ func (s *studyTask) load(year int) ([]u.Frame, error) {
 			return nil, e
 		}
 		for _, q := range rows {
+			if sealed(q.Date, q.Date) {
+				return nil, errSealed
+			}
 			if q.Date > s.spec.End {
 				continue
 			}

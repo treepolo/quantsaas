@@ -66,6 +66,9 @@ func buildUniverseFetch(owner uint, input json.RawMessage) (universeTask, error)
 		return nil, e
 	}
 	for _, r := range t.Requests {
+		if sealedFetch(r) {
+			return nil, errSealed
+		}
 		if e := r.Validate(); e != nil {
 			return nil, e
 		}
@@ -90,7 +93,7 @@ func (t *fetchUniverse) Step(i int) (string, any, any, error) {
 		return "", nil, nil, e
 	}
 	if r.Symbol != "" && len(b.Quotes) > 0 {
-		a, err := universefeed.ActionsThrough(context.Background(), b.Quotes[0].Market+"/"+r.Symbol, r.Date, r.End, time.Now())
+		a, err := universefeed.ActionsThrough(context.Background(), b.Quotes[0].Market+"/"+r.Symbol, r.Date, r.End, actionTime(max(r.Date, r.End)))
 		if err == nil {
 			b.Corporate = &a
 			for _, n := range a.Notices {

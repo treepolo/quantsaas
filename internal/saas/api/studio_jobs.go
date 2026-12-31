@@ -62,7 +62,9 @@ func (q *studioQueue) listJobs(c *gin.Context) {
 	}
 	views := []gin.H{}
 	for _, j := range jobs {
-		views = append(views, q.view(j))
+		if !sealedJob(j.Input) {
+			views = append(views, q.view(j))
+		}
 	}
 	c.JSON(200, views)
 }
@@ -83,6 +85,10 @@ func (q *studioQueue) own(c *gin.Context) (store.ResearchJob, bool) {
 	id, e := strconv.ParseUint(c.Param("id"), 10, 64)
 	if e != nil || id == 0 || q.db.WithContext(c.Request.Context()).Where("owner=? AND id=?", currentUserID(c), id).First(&j).Error != nil {
 		c.JSON(404, gin.H{"error": "查無工作"})
+		return j, false
+	}
+	if sealedJob(j.Input) {
+		refuse(c)
 		return j, false
 	}
 	return j, true

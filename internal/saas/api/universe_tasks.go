@@ -47,6 +47,11 @@ func universeBuilders(db *gorm.DB) map[string]universeBuilder {
 					return nil, fmt.Errorf("行情版本 %d 不存在、無權讀取或內容已變更", s.ID)
 				}
 			}
+			for _, v := range items {
+				if sealedMS(v.StartTimeMs, v.EndTimeMs) {
+					return nil, errSealed
+				}
+			}
 			return items, nil
 		},
 	}

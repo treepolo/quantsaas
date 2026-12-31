@@ -41,7 +41,7 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 	g.POST("/refill", refillAction)
 	g.GET("/runs", func(c *gin.Context) {
 		var rows []store.UniverseRun
-		query := q.db.Omit("input").Where("owner = ?", currentUserID(c))
+		query := q.db.Where("version = ?", universeVersion).Omit("input").Where("owner = ?", currentUserID(c))
 		if k := c.Query("kind"); k != "" {
 			query = query.Where("kind = ?", k)
 		}
@@ -68,6 +68,10 @@ func (q *universeQueue) routes(g *gin.RouterGroup) {
 		}
 		if tx.RowsAffected == 0 {
 			c.AbortWithStatus(404)
+			return
+		}
+		if r.Version != universeVersion {
+			refuse(c)
 			return
 		}
 		c.Set("universeRun", r)
@@ -132,6 +136,10 @@ func (q *universeQueue) estimate(c *gin.Context) {
 		var p store.UniverseRun
 		if q.db.Where("id = ? AND owner = ?", req.Parent, owner).First(&p).Error != nil {
 			c.Status(404)
+			return
+		}
+		if p.Version != universeVersion {
+			refuse(c)
 			return
 		}
 		if req.Kind != "" && req.Kind != p.Kind {

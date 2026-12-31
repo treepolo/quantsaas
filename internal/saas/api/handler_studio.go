@@ -102,6 +102,9 @@ func (h studioHandler) open(ctx context.Context, owner uint, q research.Request,
 	if end == 0 {
 		end = time.Now().UnixMilli()
 	}
+	if sealedMS(1, end) {
+		return nil, errSealed
+	}
 	data := map[string][]core.Bar{}
 	for _, inst := range q.Instruments {
 		rows, e := h.md.MarketChartBars(ctx, owner, inst, 0, "1d", 1, end, 50000)
@@ -113,6 +116,9 @@ func (h studioHandler) open(ctx context.Context, owner uint, q research.Request,
 		}
 		bars := make([]core.Bar, len(rows))
 		for i, b := range rows {
+			if sealedMS(b.OpenTime, b.OpenTime) {
+				return nil, errSealed
+			}
 			bars[i] = core.Bar{Time: b.OpenTime / 1000, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume}
 		}
 		data[inst] = bars

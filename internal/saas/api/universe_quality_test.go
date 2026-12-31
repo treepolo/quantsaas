@@ -157,12 +157,14 @@ func TestUniversePaidRights(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"Trial":{"Plan":{"Capital":404,"Lot":1,"Benchmark":"test","Overlap":"reject","Gap":"cash","Nodes":[{"ID":"c","Op":"close"},{"ID":"yes","Op":"constant","Value":1},{"ID":"no","Op":"constant"}],"Routes":[{"When":"yes","Model":{"Rule":"or","Missing":"skip","Engines":[{"Entry":"or","Exit":"and","Factors":[{"Entry":"yes","Exit":"no"}]}]}}],"Allocation":{"Score":"c","Weight":"yes","Exposure":"yes","Compare":"eligible","Shortage":"cash","Schedule":"daily","Limit":1}}},"Search":{"Method":"adaptive","Budget":2,"Axes":[{"Path":"Plan.Allocation.Limit","Values":[1,2]}]},"Members":{"TW/8478":"8478"},"BaseCurrency":"TWD","Start":"2020-01-01","End":"2020-01-03","Role":"train"}`), &s); err != nil {
 		t.Fatal(err)
 	}
-	s.Start, s.End = "2024-07-08", "2024-07-10"
+	s.Start, s.End = "2019-07-08", "2019-07-10"
 	s.Search = u.Search{Method: "full"}
 	s.ReferenceKey = "TW/8478"
 	s.Trial.Plan.Benchmark = s.ReferenceKey
 	a := feed.Corporate{First: s.Start, Last: s.End, Source: "TWSE", Audit: "TWT49U", Revision: feed.ActionRevision, Events: []feed.Distribution{{Day: s.End, Official: "TWT49U", Dividend: 12, PaidIssue: true, SignalFactor: 397 / 381.8}}, Notices: []feed.Notice{{First: s.End, Last: s.End, Reason: "不認購"}}}
 	if os.Getenv("U7") == "1" {
+		t.Skip("驗收二封存期間禁止實際案例重跑")
+
 		var err error
 		a, err = feed.ActionsThrough(context.Background(), s.ReferenceKey, s.Start, s.End, time.Now())
 		if err != nil || len(a.Pending) > 0 {
@@ -172,7 +174,7 @@ func TestUniversePaidRights(t *testing.T) {
 	for _, closePx := range []float64{381.8, 394} {
 		b := feed.Batch{Corporate: &a}
 		for i, r := range [][4]float64{{403, 404.5, 392.5, 403}, {404, 404, 394, 397}, {390, 403.5, math.Min(closePx, 390), closePx}} {
-			b.Quotes = append(b.Quotes, feed.Quote{Market: "TW", Symbol: "8478", Source: "finmind-tw", Basis: "raw", Date: []string{s.Start, "2024-07-09", s.End}[i], Open: r[0], High: r[1], Low: r[2], Close: r[3]})
+			b.Quotes = append(b.Quotes, feed.Quote{Market: "TW", Symbol: "8478", Source: "finmind-tw", Basis: "raw", Date: []string{s.Start, "2019-07-09", s.End}[i], Open: r[0], High: r[1], Low: r[2], Close: r[3]})
 		}
 		h, err := universeArchive(1).Save(feed.Request{Source: "finmind-tw", Symbol: "8478", Date: s.Start, End: s.End}, b)
 		if err != nil {

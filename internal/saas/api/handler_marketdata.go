@@ -314,6 +314,12 @@ func (h *MarketDataHandler) MarketChartBars(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	for _, bar := range rows {
+		if sealedMS(bar.OpenTime, bar.OpenTime) {
+			refuse(c)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }
 
@@ -328,6 +334,12 @@ func (h *MarketDataHandler) RecompositionSourceBars(c *gin.Context) {
 	if err != nil {
 		h.respondRecompositionError(c, err)
 		return
+	}
+	for _, bar := range rows {
+		if sealedMS(bar.OpenTime, bar.OpenTime) {
+			refuse(c)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"rows": rows})
 }

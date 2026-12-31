@@ -89,7 +89,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 	secured.GET("/agents/status", agentStatusHandler(deps))
 
 	lab := secured.Group("")
-	lab.Use(labOnlyMiddleware(deps.Config.AppRole))
+	lab.Use(labOnlyMiddleware(deps.Config.AppRole), contestLab)
 	ev := deps.EvolutionHandler
 	if ev == nil {
 		ev = NewEvolutionHandler(deps.Config.AppRole, deps.DB, deps.Redis, deps.EpochService)

@@ -61,9 +61,13 @@ func chartActions(ctx context.Context, key, first string, now time.Time) (Corpor
 	} else {
 		symbol = strings.ReplaceAll(symbol, ".", "-")
 	}
+	since := from.AddDate(0, 0, -7)
+	if first >= "2026-01-01" && since.Year() == 2025 {
+		since = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
 	for _, suffix := range suffixes {
 		ticker := symbol + suffix
-		endpoint := fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d&events=div%%2Csplits", url.PathEscape(ticker), from.AddDate(0, 0, -7).Unix(), now.Unix())
+		endpoint := fmt.Sprintf("https://query1.finance.yahoo.com/v8/finance/chart/%s?period1=%d&period2=%d&interval=1d&events=div%%2Csplits", url.PathEscape(ticker), since.Unix(), now.Unix())
 		req, e := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 		if e != nil {
 			return Corporate{}, e

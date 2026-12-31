@@ -76,6 +76,10 @@ func (q *universeQueue) dataset(c *gin.Context) {
 				c.Status(409)
 				return
 			}
+			if sealedManifest(m) {
+				refuse(c)
+				return
+			}
 			hashes = append(hashes, rec.Manifest)
 			for _, part := range m.Parts {
 				bars, e := archive.Read(part)
@@ -84,6 +88,10 @@ func (q *universeQueue) dataset(c *gin.Context) {
 					return
 				}
 				for _, p := range bars {
+					if sealed(p.Date, p.Date) {
+						refuse(c)
+						return
+					}
 					k := p.Market + "/" + p.Symbol
 					if expected[k] || k == spec.Benchmark {
 						r := ranges[k]
@@ -148,7 +156,7 @@ func (q *universeQueue) dataset(c *gin.Context) {
 		if c.Request.Context().Err() != nil {
 			return
 		}
-		if snap, err := feed.ActionsThrough(c.Request.Context(), k, r[0], r[1], time.Now()); err == nil {
+		if snap, err := feed.ActionsThrough(c.Request.Context(), k, r[0], r[1], actionTime(r[1])); err == nil {
 			corporate[k] = snap
 		}
 	}
@@ -279,6 +287,10 @@ func refillAction(c *gin.Context) {
 	var req struct{ Source, Symbol, Date string }
 	if c.ShouldBindJSON(&req) != nil {
 		c.JSON(400, gin.H{"error": "請指定報表、代號及官方日期"})
+		return
+	}
+	if sealed(req.Date, req.Date) {
+		refuse(c)
 		return
 	}
 	d, err := feed.Refill(c.Request.Context(), req.Source, req.Symbol, req.Date)

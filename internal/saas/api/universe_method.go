@@ -37,6 +37,9 @@ func buildMethod(db *gorm.DB) universeBuilder {
 		if err := decodeUniverse(source.Input, &m.original); err != nil {
 			return nil, err
 		}
+		if sealedSpec(m.original) {
+			return nil, errSealed
+		}
 		if m.original.Role != "train" {
 			return nil, errors.New("只能引用訓練設定")
 		}
@@ -50,6 +53,9 @@ func buildMethod(db *gorm.DB) universeBuilder {
 			return nil, errors.New("需指定選法")
 		}
 		for _, w := range m.request.Windows {
+			if sealed(w.TrainStart, w.TestEnd) {
+				return nil, errSealed
+			}
 			for _, s := range []string{w.TrainStart, w.TrainEnd, w.ValidationStart, w.ValidationEnd, w.TestStart, w.TestEnd} {
 				if _, e := time.Parse(time.DateOnly, s); e != nil {
 					return nil, e

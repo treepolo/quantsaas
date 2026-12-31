@@ -25,7 +25,7 @@ type universeQueue struct {
 	feeds    [2]bool
 }
 
-const universeVersion = "universe-4"
+const universeVersion = "universe-5"
 
 func (q *universeQueue) recover() error {
 	if err := q.db.Model(&store.UniverseRun{}).Where("status = ?", "running").Updates(map[string]any{"status": "queued", "message": "從最後完成的項目接續"}).Error; err != nil {
