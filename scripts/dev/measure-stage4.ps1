@@ -1,6 +1,6 @@
 # Explicit, bounded capacity measurement only. No research queue or release.
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles','Bound','Fork','Events','Breakdown')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles','Bound','Fork','Events','Breakdown','Iterate')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Label,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Proof,
@@ -10,6 +10,7 @@ param(
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Counts,
     [ValidateRange(1,2147483647)][int]$AfterPid,
     [switch]$AVX2,
+    [switch]$SeriesTrial,
     [switch]$Worker
 )
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,7 @@ if (!$Worker) {
     Write-Output ("PID={0} summary={1}/status.txt" -f $child.Id,$log)
     return
 }
+if ($SeriesTrial -and ($Mode -ne 'Iterate' -or !$AVX2 -or $Label -notmatch '^iter[0-9]+v3$')) {throw 'Invalid series worker.'}
 $part = 'guard'
 $clock4 = [Diagnostics.Stopwatch]::StartNew()
 $summary = "FAIL $Mode"
@@ -113,20 +115,22 @@ try {
     $part='build'
     $nativeOut=".cache/fast4/$Label"
     $env:TMPDIR=$nativeOut
-    if ($Mode -in @('Native','Tune','Tiles','Fork','Events','Breakdown')) {
+    if ($Mode -in @('Native','Tune','Tiles','Fork','Events','Breakdown','Iterate')) {
         if (!$AVX2) {throw 'Native ledger requires -AVX2 for the independent Go comparison.'}
         $modes=@(0)
         if ($Mode -eq 'Tune') {$modes=@(1,2)}
         if ($Mode -eq 'Breakdown') {$modes=@(3,5)}
         if ($Mode -eq 'Events') {$modes=@(4)}
-        if ($Mode -eq 'Fork') {$modes=@(3)}
+        if ($Mode -in @('Fork','Iterate')) {$modes=@(3)}
         if ($Mode -eq 'Tiles') {$modes=@(2,3)}
         foreach ($v in $modes) {
             $defines4=@("-DLEDGER_PIPE=$v")
             if ($v -eq 5) {$defines4=@("-DLEDGER_PIPE=3","-DQS_PROFILE")}
             $dest="ledger$v.dll"
             if ($v -eq 0) {$dest='ledger.dll'}
-            & g++.exe -std=c++20 -O3 -march=native -ffp-contract=off -fno-fast-math -fno-math-errno @defines4 -save-temps=obj -static -shared -o "$nativeOut/$dest" cmd/contest-structure/capacity4/ledger.cpp
+            $kernel='cmd/contest-structure/capacity4/ledger.cpp'
+            if ($SeriesTrial) {$kernel="$nativeOut/trial.cpp"}
+            & g++.exe -std=c++20 -O3 -march=native -ffp-contract=off -fno-fast-math -fno-math-errno @defines4 -save-temps=obj -static -shared -o "$nativeOut/$dest" $kernel
             if ($LASTEXITCODE) {throw 'Native ledger build failed.'}
         }
     }
@@ -184,5 +188,5 @@ try {
     if ($lock4) {$lock4.Dispose()}
     $seconds=[math]::Round($clock4.Elapsed.TotalSeconds,2)
     Set-Content -LiteralPath "$log/status.txt" -Value "$summary elapsed_s=$seconds"
-    if ($notice) {$notice.Popup("QuantSaaS $Label $summary",4,'QuantSaaS',64) | Out-Null}
+    if ($notice -and !$SeriesTrial) {$notice.Popup("QuantSaaS $Label $summary",4,'QuantSaaS',64) | Out-Null}
 }

@@ -118,6 +118,14 @@ func (n *tileEngine4) checkTiles(p *pricesFast4, x tileBatch4) {
 }
 
 func TestSpeed4Tiles(t *testing.T) {
+	runTiles4([]int{2, 3}, []int{1, 2, 4, 8})
+}
+
+func TestSpeed4Iterate(t *testing.T) {
+	runTiles4([]int{3}, []int{1})
+}
+
+func runTiles4(variants, sizes []int) {
 	defer protect()()
 	p := openFast4()
 	masks := expandedPanel4(p)
@@ -125,7 +133,7 @@ func TestSpeed4Tiles(t *testing.T) {
 	cores := min(runtime.NumCPU(), 6)
 	runtime.GOMAXPROCS(cores)
 	loads := make([]uint32, wide4*wide4)
-	for _, v := range []int{2, 3} {
+	for _, v := range variants {
 		runtime.GC()
 		n := nativeVariant4(v)
 		if v == 3 {
@@ -150,7 +158,7 @@ func TestSpeed4Tiles(t *testing.T) {
 			total += int64(loads[id])
 		}
 		assert(total == 82557464, "tile census")
-		for _, size := range []int{1, 2, 4, 8} {
+		for _, size := range sizes {
 			elapsed := e.measure(p, x, loads, size)
 			fmt.Printf("variant=%d tile=%d workers=%d pairs=%d differences=0 seconds=%.6f\n", v, size, cores, len(loads), elapsed.Seconds())
 		}
