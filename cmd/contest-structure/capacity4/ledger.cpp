@@ -79,9 +79,9 @@ inline void set(Bits &s, int j) {s[j/64]|=Word(1)<<(j%64);}
 // If a floor or equality with a fractional position is uncertain, divide.
 struct Divider {
     F open,lower,upper;
-    explicit Divider(double price):open(broadcast(price)) {
+    explicit Divider(double price,double inverse=0.):open(broadcast(price)) {
         if constexpr(LEDGER_PIPE>=2) {
-            const I inv=_mm256_castpd_si256(broadcast(1./price));
+            const I inv=_mm256_castpd_si256(broadcast(inverse?inverse:1./price));
             lower=_mm256_castsi256_pd(_mm256_sub_epi64(inv,_mm256_set1_epi64x(1)));
             upper=_mm256_castsi256_pd(_mm256_add_epi64(inv,_mm256_set1_epi64x(1)));
         }
@@ -177,6 +177,10 @@ struct Ranked {
         }
     }
 };
+
+#if LEDGER_PIPE == 6
+#include "prepared.hpp"
+#endif
 
 // Compare the unrounded target with the current position first. In
 // particular an exact fractional holding after a split must not be sold.
@@ -413,6 +417,21 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
     return 0;
 }
 }
+
+#if LEDGER_PIPE == 6
+extern "C" __declspec(dllexport) int preparedRun4(Work *work,const Session *tape,const Ranking *rows,
+        const Bits *goals,const Pair *table,const Terms *terms,int from,int to,Values *audit,
+        const DayPlan *plans,std::size_t stride) {
+    if(!work || !tape || !rows || !goals || !table || !terms || !plans || stride!=sizeof(DayPlan)
+       || from<0 || to>days || from>=to || (audit && from+1!=to)) return 4;
+    if(!from) clear(work->book);
+    for(int d=std::max(from,1);d<to;++d) {
+        const int rc=preparedDay(*work,rows[d-1],goals[d-1],tape+d*width,table,*terms,audit,plans[d]);
+        if(rc) return rc;
+    }
+    return 0;
+}
+#endif
 
 extern "C" __declspec(dllexport) std::size_t workSize4(std::size_t book,std::size_t row,
                                                       std::size_t session,std::size_t term) {

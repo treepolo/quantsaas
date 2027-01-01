@@ -1,6 +1,6 @@
 # Explicit, bounded capacity measurement only. No research queue or release.
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles','Bound','Fork','Events','Breakdown')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles','Bound','Fork','Events','Breakdown','Prepared','Linked')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Label,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Proof,
@@ -8,6 +8,7 @@ param(
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Cache,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Panels,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Counts,
+    [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Bank,
     [ValidateRange(1,2147483647)][int]$AfterPid,
     [switch]$AVX2,
     [switch]$Worker
@@ -18,13 +19,14 @@ $root = "$PWD/.cache/fast4"
 $pack = "$root/$Source"
 $log = "$root/$Label"
 if ($Label -eq $Source) { throw 'Use different names for the log and input.' }
+if (($Mode -eq 'Linked') -ne [bool]$Bank) {throw 'Only Linked requires a Bank receipt.'}
 if (($Mode -eq 'Verify') -ne [bool]$Proof) { throw 'Only Verify requires -Proof with the label of a completed Full run.' }
 if ($Proof -and !((Get-Content -LiteralPath "$root/$Proof/status.txt" -Raw).StartsWith('PASS Full '))) { throw 'Missing successful Full run.' }
-if (($Mode -in @('SignalCheck','Signals','Census','Fold','Bank','Bound')) -ne [bool]$Grid) {throw 'Select the verified expanded grid only for signal measurements.'}
+if (($Mode -in @('SignalCheck','Signals','Census','Fold','Bank','Bound','Linked')) -ne [bool]$Grid) {throw 'Select the verified expanded grid only for signal measurements.'}
 if ($Grid -and !((Get-Content -LiteralPath "$root/$Grid/status.txt" -Raw).StartsWith('PASS Grid '))) {throw 'Incomplete grid.'}
-if (($Mode -in @('Signals','Census','Fold','Bank','Bound')) -ne [bool]$Cache) {throw 'Use -Cache pointing to a verified SignalCheck.'}
+if (($Mode -in @('Signals','Census','Fold','Bank','Bound','Linked')) -ne [bool]$Cache) {throw 'Use -Cache pointing to a verified SignalCheck.'}
 if ($Cache -and !((Get-Content -LiteralPath "$root/$Cache/status.txt" -Raw).StartsWith('PASS SignalCheck '))) {throw 'SignalCheck required.'}
-if (($Mode -in @('Census','Fold','Bank','Bound')) -ne [bool]$Panels) {throw 'Use -Panels pointing to verified Signals.'}
+if (($Mode -in @('Census','Fold','Bank','Bound','Linked')) -ne [bool]$Panels) {throw 'Use -Panels pointing to verified Signals.'}
 if (($Mode -in @('Fold','Bound')) -ne [bool]$Counts) {throw 'Fold requires -Counts pointing to verified Census.'}
 if (!$Worker) {
     New-Item -Path $root -ItemType Directory -Force | Out-Null
@@ -37,6 +39,7 @@ if (!$Worker) {
     if ($Cache) {$args4+=" -Cache $Cache"}
     if ($Panels) {$args4+=" -Panels $Panels"}
     if ($Counts) {$args4+=" -Counts $Counts"}
+    if ($Bank) {$args4+=" -Bank $Bank"}
     if ($AfterPid) {$args4+=" -AfterPid $AfterPid"}
     if ($AVX2) {$args4+=' -AVX2'}
     $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $args4 -PassThru -WindowStyle Hidden -WorkingDirectory "$PWD" -RedirectStandardOutput "$log/worker.log" -RedirectStandardError "$log/worker.err"
@@ -86,6 +89,13 @@ try {
     $env:QS_TIMING_CACHE=$Cache
     $env:QS_TIMING_PANELS=$Panels
     $env:QS_TIMING_COUNTS=$Counts
+    if ($Bank) {
+        if (!((Get-Content -LiteralPath "$root/$Bank/status.txt" -Raw).StartsWith('PASS Bank '))) {throw 'Bank required.'}
+        $digest=(Get-FileHash -LiteralPath "$root/$Bank/bank.bin" -Algorithm SHA256).Hash.ToLowerInvariant()
+        if (!(Select-String -Quiet -SimpleMatch -Pattern "bank=$digest" -LiteralPath "$root/$Bank/Bank.log")) {throw 'Column bank manifest changed.'}
+        $env:QS_TIMING_BANK=$Bank
+        $env:QS_TIMING_BANKHASH=$digest
+    }
     if ($Panels) {
         $digest=(Get-FileHash -LiteralPath "$root/$Panels/census.json" -Algorithm SHA256).Hash.ToLowerInvariant()
         if (!(Select-String -Quiet -SimpleMatch -Pattern "census=$digest" -LiteralPath "$root/$Panels/Signals.log")) {throw 'Signals manifest changed.'}
@@ -113,10 +123,11 @@ try {
     $part='build'
     $nativeOut=".cache/fast4/$Label"
     $env:TMPDIR=$nativeOut
-    if ($Mode -in @('Native','Tune','Tiles','Fork','Events','Breakdown')) {
+    if ($Mode -in @('Native','Tune','Tiles','Fork','Events','Breakdown','Prepared','Linked')) {
         if (!$AVX2) {throw 'Native ledger requires -AVX2 for the independent Go comparison.'}
         $modes=@(0)
         if ($Mode -eq 'Tune') {$modes=@(1,2)}
+        if ($Mode -in @('Prepared','Linked')) {$modes=@(6)}
         if ($Mode -eq 'Breakdown') {$modes=@(3,5)}
         if ($Mode -eq 'Events') {$modes=@(4)}
         if ($Mode -eq 'Fork') {$modes=@(3)}
@@ -149,6 +160,7 @@ try {
     if ($Mode -eq 'Native') { $checks=@('Small','NativeCheck','Native') }
     if ($Mode -eq 'Census') { $checks=@('Small','IntervalCheck','Census') }
     if ($Mode -eq 'Bank') { $checks=@('Small','Orientation','Bank') }
+    if ($Mode -eq 'Linked') { $checks=@('Small','Schedule','Linked') }
     if ($Mode -eq 'Device') { $checks=@('Small','DeviceInput') }
     foreach ($case in $checks) {
         $part=$case
