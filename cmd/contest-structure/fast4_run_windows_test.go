@@ -15,10 +15,11 @@ import (
 )
 
 type worker4 struct {
-	calc   scratch4
-	book   *f.Book
-	orders []f.Order
-	rank   [r.Stocks][4]uint16
+	calc     scratch4
+	book     *f.Book
+	orders   []f.Order
+	rank     [r.Stocks][4]uint16
+	sessions int64
 }
 
 func newWorker4() *worker4 {
@@ -40,25 +41,29 @@ func (w *worker4) allocate(row *ranking4, goal *day4, legacy bool) {
 	if n == 0 {
 		return
 	}
-	for method, seq := range row.sequence {
-		left := n
-		for _, id := range seq {
-			if mask[id/64]&(1<<(id%64)) != 0 {
-				w.rank[id][method] = uint16(left)
-				left--
-				if left == 0 {
-					break
-				}
-			}
-		}
-		assert(left == 0, "missing ranked security")
-	}
 	quality := 0.
+	var selected [4]day4
 	for k := range w.orders {
 		id := w.orders[k].Index
 		if mask[id/64]&(1<<(id%64)) != 0 {
 			quality += row.strength[id]
+			for method, pos := range row.position[id] {
+				selected[method][pos/64] |= 1 << (pos % 64)
+			}
 		}
+	}
+	// These bits are positions in each pre-sorted list, not stock slots.
+	// Ascending set bits give precisely the same order, including ties.
+	for method, seq := range row.sequence {
+		left := n
+		for word, m := range &selected[method] {
+			for ; m != 0; m &= m - 1 {
+				id := seq[word*64+bits.TrailingZeros64(m)]
+				w.rank[id][method] = uint16(left)
+				left--
+			}
+		}
+		assert(left == 0, "missing ranked security")
 	}
 	count := float64(n)
 	exposures := [3]float64{min(1, count/20), quality / count, row.breadth}
@@ -94,6 +99,7 @@ func (w *worker4) run(p *pricesFast4, entry, can, off *mask4, age int, ref *refe
 			before = append(before[:0], w.orders...)
 		}
 		must(w.book.Step(p.sessions[d*r.Stocks:(d+1)*r.Stocks], w.orders))
+		w.sessions += f.Lanes
 		if ref != nil {
 			ref.load(d, p.names)
 			ref.model.check(d, p.names, ref.raw, before, w.book)
@@ -185,9 +191,11 @@ func TestSpeed4Check(t *testing.T) {
 type pair4 struct{ a, b int }
 
 func (p *pricesFast4) dispatch(workers []*worker4, on, leave []mask4, exitStart int, legacy bool, seen []uint8) {
+	assert(len(leave)%2 == 0 && len(on)*(len(leave)/2) == len(seen), "incorrect measurement grid")
 	q := make(chan pair4, 64)
 	var wg sync.WaitGroup
 	for _, worker := range workers {
+		worker.sessions = 0
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -205,6 +213,11 @@ func (p *pricesFast4) dispatch(workers []*worker4, on, leave []mask4, exitStart 
 	}
 	close(q)
 	wg.Wait()
+	var total int64
+	for _, worker := range workers {
+		total += worker.sessions
+	}
+	assert(total == int64(len(seen))*dates4*f.Lanes, "incomplete ledger sessions")
 	for _, n := range seen {
 		assert(n == 1, "duplicate or skipped pair")
 	}

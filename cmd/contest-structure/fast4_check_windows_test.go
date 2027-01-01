@@ -54,8 +54,8 @@ func (x *oracle4) check(day int, names []string, quotes []v.Price, expected []f.
 		eq, e := old.Day(x.rows, x.goals)
 		must(e)
 		cash, fees, trades := old.State()
-		if cash != b.Cash[lane] || eq != b.Equity[lane] || fees != b.Fees[lane] || trades != b.Trades[lane] {
-			panic(fmt.Sprintf("day %d lane %d mismatch cash=%t eq=%t fees=%t trades=%t", day, lane, cash != b.Cash[lane], eq != b.Equity[lane], fees != b.Fees[lane], trades != b.Trades[lane]))
+		if cash != b.Cash[lane] || eq != b.Equity[lane] || fees != b.Fees[lane] || int64(trades) != b.Trades[lane] {
+			panic(fmt.Sprintf("day %d lane %d mismatch cash=%t eq=%t fees=%t trades=%t", day, lane, cash != b.Cash[lane], eq != b.Equity[lane], fees != b.Fees[lane], int64(trades) != b.Trades[lane]))
 		}
 		for i := range expected {
 			id := expected[i].Index
@@ -68,6 +68,7 @@ func (x *oracle4) check(day int, names []string, quotes []v.Price, expected []f.
 
 func TestSpeed4Small(t *testing.T) {
 	defer protect()()
+	checkJumps4()
 	const width = 71
 	terms := terms4()
 	b, e := f.New(width, terms, 1e6)
@@ -149,5 +150,5 @@ func TestSpeed4Small(t *testing.T) {
 		must(b.Step(market, orders))
 		oracle.check(d, names, quotes, copyOrders, b)
 	}
-	fmt.Printf("account check: days=%d lanes=%d instruments=%d\n", 160, f.Lanes, width)
+	fmt.Printf("account check: days=%d lanes=%d instruments=%d kernel=%s\n", 160, f.Lanes, width, f.Kernel)
 }

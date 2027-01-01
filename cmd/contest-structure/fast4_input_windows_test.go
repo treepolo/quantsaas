@@ -21,6 +21,7 @@ import (
 type ranking4 struct {
 	available day4
 	sequence  [4][]uint16
+	position  [][4]uint16
 	strength  []float64
 	breadth   float64
 }
@@ -87,6 +88,7 @@ func openFast4() *pricesFast4 {
 	assert(n == r.Quoted, "all stock-days required")
 	for d := range p.rankings {
 		row := &p.rankings[d]
+		row.position = make([][4]uint16, r.Stocks)
 		base := make([]uint16, 0, r.Stocks)
 		for id, strength := range row.strength {
 			if strength > 0 {
@@ -109,6 +111,9 @@ func openFast4() *pricesFast4 {
 				return code
 			})
 			row.sequence[k] = ids
+			for rank, id := range ids {
+				row.position[id][k] = uint16(rank)
+			}
 		}
 	}
 	runtime.GC()

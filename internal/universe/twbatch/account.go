@@ -59,7 +59,7 @@ type Book struct {
 	active             int
 	tolerance          float64
 	Cash, Equity, Fees Vector
-	Trades             [Lanes]int
+	Trades             [Lanes]int64
 }
 
 var (
@@ -69,6 +69,9 @@ var (
 )
 
 func New(width int, terms Terms, capital float64) (*Book, error) {
+	if !supported() {
+		return nil, errors.New("AVX2 unavailable: use the portable build")
+	}
 	if width < 1 || !(capital > 0) || math.IsInf(capital, 0) || !(terms.Buy >= 0 && terms.Buy < 1 && terms.Sell >= 0 && terms.Tax >= 0 && terms.Sell+terms.Tax < 1 && terms.Slip >= 0 && terms.Slip < 1) {
 		return nil, errConfig
 	}
@@ -139,13 +142,9 @@ func (b *Book) Step(market []Session, orders []Order) error {
 	nav := b.Cash
 	for k := range orders {
 		p := &b.positions[orders[k].Index]
-		for i, x := range &p.units {
-			nav[i] += float64(x * p.last)
-		}
+		mark(&nav, p)
 	}
 	var need, late Vector
-	sellRate := b.terms.Sell + b.terms.Tax
-	buySlip, buyReserve := 1+b.terms.Slip, 1+b.terms.Buy
 	// All targets use the same opening NAV. Sells and budget reservation
 	// are independent. A lower-limit open that unlocks pays only at close.
 	for k := range orders {
@@ -159,28 +158,8 @@ func (b *Book) Step(market []Session, orders []Order) error {
 		if q.LateSale {
 			settle = &late
 		}
-		for i, w := range &o.Weight {
-			if !(w >= 0 && w <= 1) {
-				return errInput
-			}
-			dx := math.Floor(nav[i]*w/q.Open) - p.units[i]
-			if math.Abs(dx) > q.Capacity {
-				dx = math.Copysign(q.Capacity, dx)
-			}
-			if dx > 0 {
-				need[i] += float64(dx * q.Open * buySlip * buyReserve)
-				o.Weight[i] = dx
-			} else {
-				o.Weight[i] = 0
-				if dx < 0 && q.SellPrice != 0 {
-					gross := float64(dx * q.SellPrice)
-					fee := -gross * sellRate
-					settle[i] -= gross + fee
-					p.units[i] += dx
-					b.Fees[i] += fee
-					b.Trades[i]++
-				}
-			}
+		if !b.reserve(q, &p.units, &o.Weight, &nav, &need, settle) {
+			return errInput
 		}
 	}
 	var scale Vector
@@ -197,20 +176,7 @@ func (b *Book) Step(market []Session, orders []Order) error {
 		if q.Capacity == 0 || q.BuyPrice == 0 || q.Open == 0 {
 			continue
 		}
-		for i, delta := range &o.Weight {
-			if delta == 0 {
-				continue
-			}
-			dx := math.Floor(delta * scale[i])
-			if dx > 0 {
-				gross := float64(dx * q.BuyPrice)
-				fee := gross * b.terms.Buy
-				b.Cash[i] -= gross + fee
-				p.units[i] += dx
-				b.Fees[i] += fee
-				b.Trades[i]++
-			}
-		}
+		b.buy(q, &p.units, &o.Weight, &scale)
 	}
 	for i := range b.Cash {
 		if b.Cash[i] < -b.tolerance {
@@ -227,12 +193,7 @@ func (b *Book) Step(market []Session, orders []Order) error {
 		if close := market[id].Close; close != 0 {
 			p.last = close
 		}
-		var anyUnits float64
-		for i, x := range &p.units {
-			b.Equity[i] += float64(x * p.last)
-			anyUnits += x
-		}
-		if anyUnits == 0 {
+		if !mark(&b.Equity, p) {
 			p.last = 0
 		} else {
 			b.held[id/64] |= 1 << (id % 64)

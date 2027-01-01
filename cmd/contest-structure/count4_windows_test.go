@@ -19,6 +19,7 @@ type shape4 struct {
 	n              int
 	entries, exits map[[32]byte]struct{}
 	probes         [32]u.Rule
+	visit          func(u.Rule, bool, int)
 }
 
 // Systematic midpoints, by first occurrence of each distinct formula. Use all
@@ -57,10 +58,16 @@ func (t *shape4) add(v u.Rule) {
 	in, out := key(v.Enter), key(fmt.Sprintf("%s / %d", v.Leave, v.Horizon))
 	if _, ok := t.entries[in]; !ok {
 		t.sample(v, true, len(t.entries))
+		if t.visit != nil {
+			t.visit(v, true, len(t.entries))
+		}
 		t.entries[in] = struct{}{}
 	}
 	if _, ok := t.exits[out]; !ok {
 		t.sample(v, false, len(t.exits))
+		if t.visit != nil {
+			t.visit(v, false, len(t.exits))
+		}
 		t.exits[out] = struct{}{}
 	}
 	t.n++
@@ -76,12 +83,15 @@ func TestCapacity4Count(t *testing.T) {
 }
 
 func count4(l *s.Library, a *s.Article) []u.Rule {
+	return visitRoles4(l, a, nil)
+}
+func visitRoles4(l *s.Library, a *s.Article, visit func(u.Rule, bool, int)) []u.Rule {
 	var manifest delivery
 	read("delivery-final.json", &manifest)
 	var proof map[string]string
 	read("library/"+l.Source.Evidence+".json", &proof)
 	assert(r.Hash(jsonBytes(proof)) == l.Source.Evidence, "evidence")
-	var count shape4
+	count := shape4{visit: visit}
 	var extra []u.Rule
 	next := 0
 	for _, record := range a.Lineage {

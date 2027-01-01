@@ -1,9 +1,10 @@
 # Explicit, bounded capacity measurement only. No research queue or release.
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Label,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Proof,
+    [switch]$AVX2,
     [switch]$Worker
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,7 @@ if (!$Worker) {
     New-Item -Path $log -ItemType Directory | Out-Null
     $args4 = "-NoProfile -File scripts/dev/measure-stage4.ps1 -Mode $Mode -Source $Source -Label $Label -Worker"
     if ($Proof) {$args4+=" -Proof $Proof"}
+    if ($AVX2) {$args4+=' -AVX2'}
     $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $args4 -PassThru -WindowStyle Hidden -WorkingDirectory "$PWD" -RedirectStandardOutput "$log/worker.log" -RedirectStandardError "$log/worker.err"
     Write-Output ("PID={0} summary={1}/status.txt" -f $child.Id,$log)
     return
@@ -42,6 +44,13 @@ try {
     $env:GOTMPDIR=$env:TEMP=$env:TMP=$log
     $env:GOTELEMETRY='off'
     $env:CGO_ENABLED='0'
+    # Keep the standard scalar ledger's separate rounding. v3 enables
+    # contraction to FMA even outside the explicitly vectorized kernel.
+    $env:GOAMD64='v1'
+    $env:GOEXPERIMENT=''
+    if ($AVX2) {
+        $env:GOEXPERIMENT='simd'
+    }
     $env:GOMEMLIMIT='240MiB'
     $env:GOMAXPROCS='2'
     $env:GOFLAGS='-p=1'
@@ -57,18 +66,26 @@ try {
         if ((Get-Content -LiteralPath "$pack/verified.id" -Raw).Trim() -cne $fingerprint) {throw 'Input manifest changed.'}
         $env:QS_TIMING_HASH=$fingerprint
     }
+    if ($Mode -in @('Check','Verify','Compare')) {
+        $part='account'
+        & "$env:GOROOT/bin/go.exe" test ./internal/universe/twbatch
+        if ($LASTEXITCODE) {throw 'Account regression failed.'}
+    }
     $part='build'
     & "$env:GOROOT/bin/go.exe" test -c -tags stage4capacity -o "$log/speed.test.exe" ./cmd/contest-structure
     if ($LASTEXITCODE) {throw 'Capacity build failed.'}
     $part='authorization'
     & .\scripts\dev\quant-login.ps1 6>$null | Out-Null
     if (!$env:QUANTSAAS_API_TOKEN) {throw 'No authorized local API.'}
-    foreach ($case in @('Small',$Mode)) {
+    $checks=@('Small',$Mode)
+    if ($Mode -eq 'Compare') { $checks=@('Small','Check','Probe') }
+    foreach ($case in $checks) {
         $part=$case
         $lines = & "$log/speed.test.exe" ('-test.run=^TestSpeed4{0}$' -f $case) '-test.v' '-test.timeout=50m' 2>&1
         $result=$LASTEXITCODE
         $lines | Set-Content -LiteralPath "$log/$case.log" -Encoding utf8
         if ($result -ne 0 -or !($lines -match "^--- PASS: TestSpeed4$case ")) {throw "Check $case.log"}
+        if ($case -eq 'Small' -and $AVX2 -and !($lines -match 'kernel=avx2-f64')) {throw 'Vector kernel not active.'}
     }
     if ($Mode -eq 'Prepare') {
         $fingerprint = (Get-FileHash -LiteralPath "$pack/input.json" -Algorithm SHA256).Hash.ToLowerInvariant()
