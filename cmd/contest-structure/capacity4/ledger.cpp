@@ -40,6 +40,10 @@ struct Book {
 };
 struct Work {
     Book book;
+#ifdef QS_PROFILE
+    Word ticks[9];
+    unsigned phase;
+#endif
     Values add[width];
     std::uint16_t ids[width];
 #if LEDGER_PIPE == 4
@@ -47,6 +51,17 @@ struct Work {
     std::uint64_t visits, fills;
 #endif
 };
+#ifdef QS_PROFILE
+inline Word stamp4(){
+    _mm_lfence();
+    const auto t=__rdtsc();
+    _mm_lfence();
+    return t;
+}
+#define MARK4(k) do {const Word now=stamp4(); w.ticks[k]+=now-lastTick; lastTick=now;} while(0)
+#else
+#define MARK4(k) ((void)0)
+#endif
 static_assert(sizeof(Session)==64 && offsetof(Session,late)==56);
 static_assert(sizeof(Key)==16 && sizeof(Ranking)==sizeof(Bits)+8+width*16);
 static_assert(sizeof(Values)==28*8 && sizeof(Counts)==sizeof(Values));
@@ -169,8 +184,12 @@ template<bool audit>
 int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         const Pair *table, const Terms &terms, Values *targets) {
     auto &b=w.book;
+#ifdef QS_PROFILE
+    Word lastTick=stamp4();
+#endif
     Ranked r;
     const int n=r.build(scores,goal,b.held,table,w.ids);
+    MARK4(0);
     if(n<0) return 1;
     if(!n) { b.equity=b.cash; return 0; }
     for(int k=0;k<n;++k) {
@@ -191,6 +210,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         }
         b.last[j]=s.open;
     }
+    MARK4(1);
     Values nav=b.cash, need{},late{};
     for(int k=0;k<n;++k) {
         const int j=w.ids[k];
@@ -199,6 +219,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         for(int i=0;i<groups;++i) nav.x[i]+=b.units[j].x[i]*p;
     }
     const F buyRate=broadcast(1+terms.buy), slip=broadcast(1+terms.slip);
+    MARK4(2);
     const F saleRate=broadcast(-(terms.sell+terms.tax));
     for(int k=0;k<n;++k) {
         const int j=w.ids[k];
@@ -213,8 +234,20 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
             }
         }
         if(!audit && (!s.capacity || !s.open)) continue;
+#ifdef QS_PROFILE
+        const bool sample=(++w.phase%64)==0;
+        const Word before=sample?stamp4():0;
+#endif
         Values v{};
         if(bit(r.wanted,j)) r.weights(scores.key[j],v);
+#ifdef QS_PROFILE
+        if(sample) {
+            asm volatile("" : : "m"(v) : "memory");
+            const Word after=stamp4();
+            w.ticks[7]+=after-before;
+            w.ticks[8]+=stamp4()-after;
+        }
+#endif
         if(audit) {
             targets[j]=v;
             if(!s.capacity || !s.open) continue;
@@ -262,6 +295,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
             }
         }
     }
+    MARK4(3);
     Values scale;
     for(int i=0;i<groups;++i) {
         F test=_mm256_cmp_pd(need.x[i],b.cash.x[i],_CMP_GT_OQ);
@@ -271,6 +305,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         scale.x[i]=_mm256_blendv_pd(broadcast(1.),factor,test);
     }
     const F rate=broadcast(terms.buy);
+    MARK4(4);
     if constexpr(LEDGER_PIPE>=3) {
         // The settlement budget is fixed. A mark depends only on the
         // final quantity for that symbol. Keep both reductions ordered.
@@ -322,6 +357,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
                 w.ids[live++]=static_cast<std::uint16_t>(j);
             } else b.last[j]=0;
         }
+        MARK4(5);
         for(int i=0;i<groups;++i) {
             if(_mm256_movemask_pd(_mm256_cmp_pd(b.cash.x[i],broadcast(-.01),_CMP_GE_OQ))!=15) return 2;
             b.cash.x[i]+=late.x[i];
@@ -369,6 +405,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         else b.last[j]=0;
     }
     }
+    MARK4(6);
     for(auto x:b.equity.x) {
         const F good=_mm256_and_pd(_mm256_cmp_pd(x,zero(),_CMP_GT_OQ),_mm256_cmp_pd(x,broadcast(INFINITY),_CMP_LT_OQ));
         if(_mm256_movemask_pd(good)!=15) return 3;
@@ -392,6 +429,10 @@ extern "C" __declspec(dllexport) int run4(Work *work,const Session *tape,const R
        from>=to || (audit && from+1!=to)) return 4;
     if(from==0) {
         clear(work->book);
+#ifdef QS_PROFILE
+        std::memset(work->ticks,0,sizeof work->ticks);
+        work->phase=0;
+#endif
 #if LEDGER_PIPE == 4
         work->visits=work->fills=0;
 #endif
@@ -411,6 +452,11 @@ extern "C" __declspec(dllexport) void activity4(const Work *work,std::uint64_t *
 }
 #endif
 
+#ifdef QS_PROFILE
+extern "C" __declspec(dllexport) void profile4(const Work *w,Word *out){
+    std::memcpy(out,w->ticks,sizeof w->ticks);
+}
+#endif
 // Date-major traversal brings a session and its four rankings into cache
 // for several portfolios at once. Every pair retains a private book.
 extern "C" __declspec(dllexport) int tileRun4(Work *work,const Session *tape,

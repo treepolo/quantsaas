@@ -1,6 +1,6 @@
 # Explicit, bounded capacity measurement only. No research queue or release.
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles','Bound','Fork','Events')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles','Bound','Fork','Events','Breakdown')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Label,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Proof,
@@ -113,17 +113,20 @@ try {
     $part='build'
     $nativeOut=".cache/fast4/$Label"
     $env:TMPDIR=$nativeOut
-    if ($Mode -in @('Native','Tune','Tiles','Fork','Events')) {
+    if ($Mode -in @('Native','Tune','Tiles','Fork','Events','Breakdown')) {
         if (!$AVX2) {throw 'Native ledger requires -AVX2 for the independent Go comparison.'}
         $modes=@(0)
         if ($Mode -eq 'Tune') {$modes=@(1,2)}
+        if ($Mode -eq 'Breakdown') {$modes=@(3,5)}
         if ($Mode -eq 'Events') {$modes=@(4)}
         if ($Mode -eq 'Fork') {$modes=@(3)}
         if ($Mode -eq 'Tiles') {$modes=@(2,3)}
         foreach ($v in $modes) {
+            $defines4=@("-DLEDGER_PIPE=$v")
+            if ($v -eq 5) {$defines4=@("-DLEDGER_PIPE=3","-DQS_PROFILE")}
             $dest="ledger$v.dll"
             if ($v -eq 0) {$dest='ledger.dll'}
-            & g++.exe -std=c++20 -O3 -march=native -ffp-contract=off -fno-fast-math -fno-math-errno "-DLEDGER_PIPE=$v" -save-temps=obj -static -shared -o "$nativeOut/$dest" cmd/contest-structure/capacity4/ledger.cpp
+            & g++.exe -std=c++20 -O3 -march=native -ffp-contract=off -fno-fast-math -fno-math-errno @defines4 -save-temps=obj -static -shared -o "$nativeOut/$dest" cmd/contest-structure/capacity4/ledger.cpp
             if ($LASTEXITCODE) {throw 'Native ledger build failed.'}
         }
     }
