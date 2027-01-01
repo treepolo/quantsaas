@@ -48,16 +48,19 @@ type scratch4 struct {
 
 func (z *scratch4) combine(p *panel4, i, j int) {
 	a, b := &p.rules[i], &p.rules[j]
+	z.combineMasks(&p.present, &a.on, &b.can, &b.off, b.horizon)
+}
+func (z *scratch4) combineMasks(present, on, can, off *mask4, horizon int) {
 	clear(z.expires[:])
 	var held, late day4
 	for d := 0; d < dates4; d++ {
-		expiry := d + b.horizon
+		expiry := d + horizon
 		for w := 0; w < words4; w++ {
-			quote := p.present[d][w]
+			quote := present[d][w]
 			due := late[w] | z.expires[d][w]
 			late[w] = due &^ quote
-			buy := a.on[d][w] & b.can[d][w] &^ held[w]
-			sell := held[w] & quote & (b.off[d][w] | due)
+			buy := on[d][w] & can[d][w] &^ held[w]
+			sell := held[w] & quote & (off[d][w] | due)
 			// If the signal ended early, its old timer cannot close a later entry.
 			for m := sell &^ due; m != 0; m &= m - 1 {
 				k := bits.TrailingZeros64(m)

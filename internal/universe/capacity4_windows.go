@@ -43,3 +43,9 @@ func (x *Capacity4Ledger) Day(rows []Price, targets map[string]float64) (float64
 	}
 	return b.value(), nil
 }
+
+// Capacity checks compare the actual balances, not a rounded return.
+func (x *Capacity4Ledger) State() (cash, fees float64, trades int) {
+	return x.b.cash, x.b.report.Fees, x.b.report.Trades
+}
+func (x *Capacity4Ledger) Units(id string) float64 { return x.b.positions[id] }
