@@ -126,7 +126,7 @@ func (n *native4) simulate(b *nativeBook4, p *pricesFast4, goal *mask4, from, to
 	}
 }
 
-func (n *native4) verify(p *pricesFast4, goal *mask4) int64 {
+func (n *native4) verify(p *pricesFast4, goal *mask4, inspect ...func(*nativeBook4)) int64 {
 	w := newWorker4()
 	explain := (*nativeBook4)(aligned4(n.size))
 	fast := (*nativeBook4)(aligned4(n.size))
@@ -170,7 +170,44 @@ func (n *native4) verify(p *pricesFast4, goal *mask4) int64 {
 	// The one-call path also exercises reset and the actual timer boundary.
 	n.simulate(fast, p, goal, 0, len(n.rows), nil)
 	assert(*explain == *fast, "non-equivalent reset or uninterrupted path")
+	for _, fn := range inspect {
+		fn(fast)
+	}
 	return count
+}
+
+func TestSpeed4Events(t *testing.T) {
+	defer protect()()
+	n := nativeVariant4(4)
+	defer n.dll.Release()
+	activity, e := n.dll.FindProc("activity4")
+	must(e)
+	mock, _ := mockLedger4(n)
+	n.rows = nil
+	runtime.GC()
+	p := openFast4()
+	masks := expandedPanel4(p)
+	n.bind(p, dates4)
+	var s scratch4
+	var visits, fills uint64
+	for a := range wide4 {
+		b := (a*7 + 5) % wide4
+		k := wide4 + 2*b
+		s.combineMasks(&p.present, &masks[a], &masks[k+1], &masks[k], p.meta.Age[baseOut4+b])
+		n.verify(p, &s.goal, func(book *nativeBook4) {
+			var stats [2]uint64
+			activity.Call(uintptr(unsafe.Pointer(book)), uintptr(unsafe.Pointer(&stats)))
+			var actual uint64
+			for _, v := range book.Trades {
+				actual += uint64(v)
+			}
+			assert(actual == stats[1] && actual <= stats[0], "settlement coverage")
+			visits += stats[0]
+			fills += stats[1]
+		})
+	}
+	assert(visits > 0 && fills > 0, "empty activity")
+	fmt.Printf("mock_days=%d real_account_days=%d visits=%d fills=%d event_fraction=%.6f differences=0\n", mock, wide4*dates4*f.Lanes, visits, fills, float64(fills)/float64(visits))
 }
 
 func mockLedger4(n *native4) (int, int64) {

@@ -42,6 +42,10 @@ struct Work {
     Book book;
     Values add[width];
     std::uint16_t ids[width];
+#if LEDGER_PIPE == 4
+    std::uint8_t pending[width];
+    std::uint64_t visits, fills;
+#endif
 };
 static_assert(sizeof(Session)==64 && offsetof(Session,late)==56);
 static_assert(sizeof(Key)==16 && sizeof(Ranking)==sizeof(Bits)+8+width*16);
@@ -68,6 +72,17 @@ struct Divider {
         }
     }
     inline F delta(F capital,F held) const {
+#if LEDGER_PIPE == 4
+        // For integral holdings only, prove that neither end of the
+        // quotient interval crosses a whole-share boundary. No division
+        // or target conversion is necessary for these four positions.
+        const F floorHeld=_mm256_floor_pd(held);
+        const F within=_mm256_and_pd(
+            _mm256_cmp_pd(capital*lower,held,_CMP_GE_OQ),
+            _mm256_cmp_pd(capital*upper,held+broadcast(1.),_CMP_LT_OQ));
+        if(_mm256_movemask_pd(_mm256_and_pd(within,
+                _mm256_cmp_pd(held,floorHeld,_CMP_EQ_OQ)))==15) return zero();
+#endif
         if constexpr(LEDGER_PIPE>=2) {
             const F lo=_mm256_floor_pd(capital*lower), hi=capital*upper;
             // If held==want and held is not integral it must lie in (lo,hi].
@@ -211,14 +226,33 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         const F sell=broadcast(s.sell);
         const F lower=s.sell?-limit:zero();
         const Divider divider(s.open);
+#if LEDGER_PIPE == 4
+        w.pending[k]=0;
+        w.visits+=27;
+#endif
         for(int i=0;i<groups;++i) {
             F x=u.x[i];
             F dx=divider.delta(nav.x[i]*v.x[i],x);
+#if LEDGER_PIPE == 4
+            const int up=_mm256_movemask_pd(_mm256_cmp_pd(dx,zero(),_CMP_GT_OQ));
+            if(up) {
+                // Reserve even for a locked buy, as in the scalar book.
+                const F inc=_mm256_min_pd(_mm256_max_pd(dx,zero()),limit);
+                add.x[i]=inc;
+                need.x[i]+=((inc*open)*slip)*buyRate;
+                w.pending[k]|=1u<<i;
+            }
+            if(!s.sell || !_mm256_movemask_pd(_mm256_cmp_pd(dx,zero(),_CMP_LT_OQ))) continue;
+#else
             F inc=_mm256_min_pd(_mm256_max_pd(dx,zero()),limit);
             add.x[i]=inc;
             need.x[i]+=((inc*open)*slip)*buyRate;
+#endif
             const F dec=_mm256_max_pd(_mm256_min_pd(dx,zero()),lower);
             const F down=_mm256_cmp_pd(dec,zero(),_CMP_LT_OQ);
+#if LEDGER_PIPE == 4
+            w.fills+=population(_mm256_movemask_pd(down));
+#endif
             if(LEDGER_PIPE || _mm256_movemask_pd(down)) {
                 const F gross=dec*sell, fee=gross*saleRate;
                 cash.x[i]-=gross+fee;
@@ -251,6 +285,22 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
             const F price=broadcast(s.buy);
             F any=zero();
             auto &u=b.units[j];
+#if LEDGER_PIPE == 4
+            if(buy) {
+                for(unsigned m=w.pending[k];m;m&=m-1) {
+                    const int i=low(m);
+                    const F add=_mm256_floor_pd(w.add[k].x[i]*scale.x[i]);
+                    const F up=_mm256_cmp_pd(add,zero(),_CMP_GT_OQ);
+                    const F gross=add*price, fee=gross*rate;
+                    b.cash.x[i]-=gross+fee;
+                    u.x[i]+=add;
+                    b.fees.x[i]+=fee;
+                    b.trades.x[i]=count(b.trades.x[i],up);
+                    w.fills+=population(_mm256_movemask_pd(up));
+                }
+            }
+            for(auto x:u.x) any=_mm256_max_pd(x,any);
+#else
             if(buy) {
                 for(int i=0;i<groups;++i) {
                     const F add=_mm256_floor_pd(w.add[k].x[i]*scale.x[i]);
@@ -265,6 +315,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
             } else {
                 for(auto x:u.x) any=_mm256_max_pd(x,any);
             }
+#endif
             if(_mm256_movemask_pd(_mm256_cmp_pd(any,zero(),_CMP_GT_OQ))) {
                 set(b.held,j);
                 if(s.close!=0) b.last[j]=s.close;
@@ -339,7 +390,12 @@ extern "C" __declspec(dllexport) int run4(Work *work,const Session *tape,const R
         const Bits *goals,const Pair *table,const Terms *terms,int from,int to,Values *audit) {
     if(!work || !tape || !rows || !goals || !table || !terms || from<0 || to>days ||
        from>=to || (audit && from+1!=to)) return 4;
-    if(from==0) clear(work->book);
+    if(from==0) {
+        clear(work->book);
+#if LEDGER_PIPE == 4
+        work->visits=work->fills=0;
+#endif
+    }
     for(int d=std::max(from,1);d<to;++d) {
         const int status=audit?
             day<true>(*work,rows[d-1],goals[d-1],tape+d*width,table,*terms,audit):
@@ -348,6 +404,12 @@ extern "C" __declspec(dllexport) int run4(Work *work,const Session *tape,const R
     }
     return 0;
 }
+#if LEDGER_PIPE == 4
+extern "C" __declspec(dllexport) void activity4(const Work *work,std::uint64_t *stats) {
+    stats[0]=work->visits;
+    stats[1]=work->fills;
+}
+#endif
 
 // Date-major traversal brings a session and its four rankings into cache
 // for several portfolios at once. Every pair retains a private book.
