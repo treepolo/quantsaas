@@ -61,14 +61,14 @@ inline void set(Bits &s, int j) {s[j/64]|=Word(1)<<(j%64);}
 struct Divider {
     F open,lower,upper;
     explicit Divider(double price):open(broadcast(price)) {
-        if constexpr(LEDGER_PIPE==2) {
+        if constexpr(LEDGER_PIPE>=2) {
             const I inv=_mm256_castpd_si256(broadcast(1./price));
             lower=_mm256_castsi256_pd(_mm256_sub_epi64(inv,_mm256_set1_epi64x(1)));
             upper=_mm256_castsi256_pd(_mm256_add_epi64(inv,_mm256_set1_epi64x(1)));
         }
     }
     inline F delta(F capital,F held) const {
-        if constexpr(LEDGER_PIPE==2) {
+        if constexpr(LEDGER_PIPE>=2) {
             const F lo=_mm256_floor_pd(capital*lower), hi=capital*upper;
             // If held==want and held is not integral it must lie in (lo,hi].
             const F split=_mm256_and_pd(_mm256_cmp_pd(held,lo,_CMP_GT_OQ),
@@ -160,6 +160,10 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
     if(!n) { b.equity=b.cash; return 0; }
     for(int k=0;k<n;++k) {
         const int j=w.ids[k];
+        if constexpr(LEDGER_PIPE>=3) {
+            if(k+4<n) _mm_prefetch((const char*)(tape+w.ids[k+4]),_MM_HINT_T0);
+            if(!bit(b.held,j)) continue;
+        }
         const auto &s=tape[j];
         if(s.open==0) continue;
         auto &u=b.units[j];
@@ -175,6 +179,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
     Values nav=b.cash, need{},late{};
     for(int k=0;k<n;++k) {
         const int j=w.ids[k];
+        if constexpr(LEDGER_PIPE>=3) if(!bit(b.held,j)) continue;
         const F p=broadcast(b.last[j]);
         for(int i=0;i<groups;++i) nav.x[i]+=b.units[j].x[i]*p;
     }
@@ -183,6 +188,15 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
     for(int k=0;k<n;++k) {
         const int j=w.ids[k];
         const auto &s=tape[j];
+        if constexpr(LEDGER_PIPE>=3) {
+            if(k+3<n) {
+                const auto *next=(const char*)&b.units[w.ids[k+3]];
+                _mm_prefetch(next,_MM_HINT_T0);
+                _mm_prefetch(next+64,_MM_HINT_T0);
+                _mm_prefetch(next+128,_MM_HINT_T0);
+                _mm_prefetch(next+192,_MM_HINT_T0);
+            }
+        }
         if(!audit && (!s.capacity || !s.open)) continue;
         Values v{};
         if(bit(r.wanted,j)) r.weights(scores.key[j],v);
@@ -223,6 +237,51 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         scale.x[i]=_mm256_blendv_pd(broadcast(1.),factor,test);
     }
     const F rate=broadcast(terms.buy);
+    if constexpr(LEDGER_PIPE>=3) {
+        // The settlement budget is fixed. A mark depends only on the
+        // final quantity for that symbol. Keep both reductions ordered.
+        // Adding the mark to cash earlier would change its rounding, so
+        // defer the actual addition until all buys have settled.
+        int live=0;
+        b.held.fill(0);
+        for(int k=0;k<n;++k) {
+            const int j=w.ids[k];
+            const auto &s=tape[j];
+            const bool buy=s.capacity && s.buy && s.open;
+            const F price=broadcast(s.buy);
+            F any=zero();
+            auto &u=b.units[j];
+            if(buy) {
+                for(int i=0;i<groups;++i) {
+                    const F add=_mm256_floor_pd(w.add[k].x[i]*scale.x[i]);
+                    const F up=_mm256_cmp_pd(add,zero(),_CMP_GT_OQ);
+                    const F gross=add*price, fee=gross*rate;
+                    b.cash.x[i]-=gross+fee;
+                    u.x[i]+=add;
+                    b.fees.x[i]+=fee;
+                    b.trades.x[i]=count(b.trades.x[i],up);
+                    any=_mm256_max_pd(u.x[i],any);
+                }
+            } else {
+                for(auto x:u.x) any=_mm256_max_pd(x,any);
+            }
+            if(_mm256_movemask_pd(_mm256_cmp_pd(any,zero(),_CMP_GT_OQ))) {
+                set(b.held,j);
+                if(s.close!=0) b.last[j]=s.close;
+                w.ids[live++]=static_cast<std::uint16_t>(j);
+            } else b.last[j]=0;
+        }
+        for(int i=0;i<groups;++i) {
+            if(_mm256_movemask_pd(_mm256_cmp_pd(b.cash.x[i],broadcast(-.01),_CMP_GE_OQ))!=15) return 2;
+            b.cash.x[i]+=late.x[i];
+            b.equity.x[i]=b.cash.x[i];
+        }
+        for(int k=0;k<live;++k) {
+            const int j=w.ids[k];
+            const F price=broadcast(b.last[j]);
+            for(int i=0;i<groups;++i) b.equity.x[i]+=b.units[j].x[i]*price;
+        }
+    } else {
     for(int k=0;k<n;++k) {
         const int j=w.ids[k];
         const auto &s=tape[j];
@@ -258,6 +317,7 @@ int day(Work &w, const Ranking &scores, const Bits &goal, const Session *tape,
         if(_mm256_movemask_pd(_mm256_cmp_pd(any,zero(),_CMP_GT_OQ))) set(b.held,j);
         else b.last[j]=0;
     }
+    }
     for(auto x:b.equity.x) {
         const F good=_mm256_and_pd(_mm256_cmp_pd(x,zero(),_CMP_GT_OQ),_mm256_cmp_pd(x,broadcast(INFINITY),_CMP_LT_OQ));
         if(_mm256_movemask_pd(good)!=15) return 3;
@@ -285,6 +345,24 @@ extern "C" __declspec(dllexport) int run4(Work *work,const Session *tape,const R
             day<true>(*work,rows[d-1],goals[d-1],tape+d*width,table,*terms,audit):
             day<false>(*work,rows[d-1],goals[d-1],tape+d*width,table,*terms,nullptr);
         if(status) return status;
+    }
+    return 0;
+}
+
+// Date-major traversal brings a session and its four rankings into cache
+// for several portfolios at once. Every pair retains a private book.
+extern "C" __declspec(dllexport) int tileRun4(Work *work,const Session *tape,
+        const Ranking *rows,const Bits *goals,const Pair *table,const Terms *terms,
+        int count,int sessions) {
+    if(!work || !tape || !rows || !goals || !table || !terms ||
+       count<1 || count>8 || sessions<1 || sessions>days) return 4;
+    for(int p=0;p<count;++p) clear(work[p].book);
+    for(int d=1;d<sessions;++d) {
+        for(int p=0;p<count;++p) {
+            const int result=day<false>(work[p],rows[d-1],goals[p*days+d-1],
+                                        tape+d*width,table,*terms,nullptr);
+            if(result) return result;
+        }
     }
     return 0;
 }

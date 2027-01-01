@@ -1,6 +1,6 @@
 # Explicit, bounded capacity measurement only. No research queue or release.
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals','Native','Census','Fold','Tune','Device','Bank','Tiles')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Label,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Proof,
@@ -20,11 +20,11 @@ $log = "$root/$Label"
 if ($Label -eq $Source) { throw 'Use different names for the log and input.' }
 if (($Mode -eq 'Verify') -ne [bool]$Proof) { throw 'Only Verify requires -Proof with the label of a completed Full run.' }
 if ($Proof -and !((Get-Content -LiteralPath "$root/$Proof/status.txt" -Raw).StartsWith('PASS Full '))) { throw 'Missing successful Full run.' }
-if (($Mode -in @('SignalCheck','Signals','Census','Fold')) -ne [bool]$Grid) {throw 'Select the verified expanded grid only for signal measurements.'}
+if (($Mode -in @('SignalCheck','Signals','Census','Fold','Bank')) -ne [bool]$Grid) {throw 'Select the verified expanded grid only for signal measurements.'}
 if ($Grid -and !((Get-Content -LiteralPath "$root/$Grid/status.txt" -Raw).StartsWith('PASS Grid '))) {throw 'Incomplete grid.'}
-if (($Mode -in @('Signals','Census','Fold')) -ne [bool]$Cache) {throw 'Use -Cache pointing to a verified SignalCheck.'}
+if (($Mode -in @('Signals','Census','Fold','Bank')) -ne [bool]$Cache) {throw 'Use -Cache pointing to a verified SignalCheck.'}
 if ($Cache -and !((Get-Content -LiteralPath "$root/$Cache/status.txt" -Raw).StartsWith('PASS SignalCheck '))) {throw 'SignalCheck required.'}
-if (($Mode -in @('Census','Fold')) -ne [bool]$Panels) {throw 'Use -Panels pointing to verified Signals.'}
+if (($Mode -in @('Census','Fold','Bank')) -ne [bool]$Panels) {throw 'Use -Panels pointing to verified Signals.'}
 if (($Mode -eq 'Fold') -ne [bool]$Counts) {throw 'Fold requires -Counts pointing to verified Census.'}
 if (!$Worker) {
     New-Item -Path $root -ItemType Directory -Force | Out-Null
@@ -97,7 +97,7 @@ try {
         if (!(Select-String -Quiet -SimpleMatch -Pattern "sha=$digest" -LiteralPath "$root/$Counts/Census.log")) {throw 'Counts manifest changed.'}
         $env:QS_TIMING_STRIPES=$digest
     }
-    if ($Mode -eq 'Signals' -and (Get-Item -LiteralPath $root).PSDrive.Free -lt 14GB) {throw 'Insufficient disk for bounded signal stripes.'}
+    if ($Mode -in @('Signals','Bank') -and (Get-Item -LiteralPath $root).PSDrive.Free -lt 14GB) {throw 'Insufficient disk for bounded signal stripes.'}
     if ($Mode -eq 'Prepare') {
         New-Item -ItemType Directory -Path $pack | Out-Null
     } else {
@@ -113,10 +113,11 @@ try {
     $part='build'
     $nativeOut=".cache/fast4/$Label"
     $env:TMPDIR=$nativeOut
-    if ($Mode -in @('Native','Tune')) {
+    if ($Mode -in @('Native','Tune','Tiles')) {
         if (!$AVX2) {throw 'Native ledger requires -AVX2 for the independent Go comparison.'}
         $modes=@(0)
         if ($Mode -eq 'Tune') {$modes=@(1,2)}
+        if ($Mode -eq 'Tiles') {$modes=@(2,3)}
         foreach ($v in $modes) {
             $dest="ledger$v.dll"
             if ($v -eq 0) {$dest='ledger.dll'}
@@ -142,6 +143,7 @@ try {
     if ($Mode -eq 'Compare') { $checks=@('Small','Check','Probe') }
     if ($Mode -eq 'Native') { $checks=@('Small','NativeCheck','Native') }
     if ($Mode -eq 'Census') { $checks=@('Small','IntervalCheck','Census') }
+    if ($Mode -eq 'Bank') { $checks=@('Small','Orientation','Bank') }
     if ($Mode -eq 'Device') { $checks=@('Small','DeviceInput') }
     foreach ($case in $checks) {
         $part=$case

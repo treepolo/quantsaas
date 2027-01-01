@@ -72,6 +72,9 @@ func timelines4() *timeline4 {
 	return a
 }
 func (a *timeline4) read(j int, b []byte, v []clock4) {
+	unpack4(a.packed(j, b), v)
+}
+func (a *timeline4) packed(j int, b []byte) []byte {
 	dir := artifact4("PANELS")
 	if j < firstSignals4 {
 		dir = artifact4("CACHE")
@@ -87,7 +90,7 @@ func (a *timeline4) read(j int, b []byte, v []clock4) {
 	must(e)
 	must(f.Close())
 	assert(r.Hash(b) == receipt.Hash, "panel changed")
-	unpack4(b, v)
+	return b
 }
 func openIntervals4(p *roleSlots4) *interval4API {
 	path, e := filepath.Abs(filepath.Join(logDir4(), "intervals.dll"))
