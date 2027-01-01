@@ -1,9 +1,11 @@
 # Explicit, bounded capacity measurement only. No research queue or release.
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Prepare','Check','Probe','Full','Verify','Compare','Prefix','Work','Grid','SignalCheck','Signals')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Label,
     [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Proof,
+    [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Grid,
+    [ValidatePattern('^[a-z][a-z0-9]{0,22}$')][string]$Cache,
     [switch]$AVX2,
     [switch]$Worker
 )
@@ -15,6 +17,10 @@ $log = "$root/$Label"
 if ($Label -eq $Source) { throw 'Use different names for the log and input.' }
 if (($Mode -eq 'Verify') -ne [bool]$Proof) { throw 'Only Verify requires -Proof with the label of a completed Full run.' }
 if ($Proof -and !((Get-Content -LiteralPath "$root/$Proof/status.txt" -Raw).StartsWith('PASS Full '))) { throw 'Missing successful Full run.' }
+if (($Mode -in @('SignalCheck','Signals')) -ne [bool]$Grid) {throw 'Select the verified expanded grid only for signal measurements.'}
+if ($Grid -and !((Get-Content -LiteralPath "$root/$Grid/status.txt" -Raw).StartsWith('PASS Grid '))) {throw 'Incomplete grid.'}
+if (($Mode -eq 'Signals') -ne [bool]$Cache) {throw 'Signals requires -Cache pointing to a verified SignalCheck.'}
+if ($Cache -and !((Get-Content -LiteralPath "$root/$Cache/status.txt" -Raw).StartsWith('PASS SignalCheck '))) {throw 'SignalCheck required.'}
 if (!$Worker) {
     New-Item -Path $root -ItemType Directory -Force | Out-Null
     if (Test-Path -LiteralPath $log) { throw 'Existing log. Choose a new label.' }
@@ -22,6 +28,8 @@ if (!$Worker) {
     New-Item -Path $log -ItemType Directory | Out-Null
     $args4 = "-NoProfile -File scripts/dev/measure-stage4.ps1 -Mode $Mode -Source $Source -Label $Label -Worker"
     if ($Proof) {$args4+=" -Proof $Proof"}
+    if ($Grid) {$args4+=" -Grid $Grid"}
+    if ($Cache) {$args4+=" -Cache $Cache"}
     if ($AVX2) {$args4+=' -AVX2'}
     $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $args4 -PassThru -WindowStyle Hidden -WorkingDirectory "$PWD" -RedirectStandardOutput "$log/worker.log" -RedirectStandardError "$log/worker.err"
     Write-Output ("PID={0} summary={1}/status.txt" -f $child.Id,$log)
@@ -59,6 +67,9 @@ try {
     $env:QS_TIMING_INPUT=$Source
     $env:QS_TIMING_RUN=$Label
     $env:QS_TIMING_PROOF=$Proof
+    $env:QS_TIMING_GRID=$Grid
+    $env:QS_TIMING_CACHE=$Cache
+    if ($Mode -eq 'Signals' -and (Get-Item -LiteralPath $root).PSDrive.Free -lt 14GB) {throw 'Insufficient disk for bounded signal stripes.'}
     if ($Mode -eq 'Prepare') {
         New-Item -ItemType Directory -Path $pack | Out-Null
     } else {

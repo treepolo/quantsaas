@@ -17,9 +17,10 @@ import (
 // strings. No price series, candidate cross-product or performance comparison.
 type shape4 struct {
 	n              int
-	entries, exits map[[32]byte]struct{}
+	entries, exits map[[32]byte]int
 	probes         [32]u.Rule
 	visit          func(u.Rule, bool, int)
+	bind           func(int, int, int)
 }
 
 // Systematic midpoints, by first occurrence of each distinct formula. Use all
@@ -46,8 +47,8 @@ func (t *shape4) sample(v u.Rule, entry bool, idx int) {
 
 func (t *shape4) add(v u.Rule) {
 	if t.entries == nil {
-		t.entries = map[[32]byte]struct{}{}
-		t.exits = map[[32]byte]struct{}{}
+		t.entries = map[[32]byte]int{}
+		t.exits = map[[32]byte]int{}
 	}
 	key := func(f string) [32]byte {
 		q := v
@@ -61,14 +62,17 @@ func (t *shape4) add(v u.Rule) {
 		if t.visit != nil {
 			t.visit(v, true, len(t.entries))
 		}
-		t.entries[in] = struct{}{}
+		t.entries[in] = len(t.entries)
 	}
 	if _, ok := t.exits[out]; !ok {
 		t.sample(v, false, len(t.exits))
 		if t.visit != nil {
 			t.visit(v, false, len(t.exits))
 		}
-		t.exits[out] = struct{}{}
+		t.exits[out] = len(t.exits)
+	}
+	if t.bind != nil {
+		t.bind(t.n, t.entries[in], t.exits[out])
 	}
 	t.n++
 }
@@ -86,12 +90,15 @@ func count4(l *s.Library, a *s.Article) []u.Rule {
 	return visitRoles4(l, a, nil)
 }
 func visitRoles4(l *s.Library, a *s.Article, visit func(u.Rule, bool, int)) []u.Rule {
+	return mapRoles4(l, a, visit, nil)
+}
+func mapRoles4(l *s.Library, a *s.Article, visit func(u.Rule, bool, int), bind func(int, int, int)) []u.Rule {
 	var manifest delivery
 	read("delivery-final.json", &manifest)
 	var proof map[string]string
 	read("library/"+l.Source.Evidence+".json", &proof)
 	assert(r.Hash(jsonBytes(proof)) == l.Source.Evidence, "evidence")
-	count := shape4{visit: visit}
+	count := shape4{visit: visit, bind: bind}
 	var extra []u.Rule
 	next := 0
 	for _, record := range a.Lineage {
