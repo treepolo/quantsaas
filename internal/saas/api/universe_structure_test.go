@@ -46,7 +46,9 @@ func exampleLibrary(t *testing.T) string {
 	return save(l)
 }
 func exerciseLibrary(t *testing.T, key string) {
-	db, e := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// The full archive includes one row for every ordered pair of rules.
+	// Keep the isolated copy on disk so its size does not set the test heap.
+	db, e := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "structure.sqlite")), &gorm.Config{})
 	if e != nil {
 		t.Fatal(e)
 	}
