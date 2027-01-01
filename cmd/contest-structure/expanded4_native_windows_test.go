@@ -38,19 +38,13 @@ type nativeRank4 struct {
 	Breadth float64
 	Keys    [r.Stocks]nativeKey4
 }
-type sessionPlan4 struct {
-	actions day4
-	inverse [r.Stocks]float64
-}
 type native4 struct {
-	prepared bool
-	plans    []sessionPlan4
-	dll      *syscall.DLL
-	run      *syscall.Proc
-	size     uintptr
-	rows     []nativeRank4
-	table    [][2]float64
-	terms    f.Terms
+	dll   *syscall.DLL
+	run   *syscall.Proc
+	size  uintptr
+	rows  []nativeRank4
+	table [][2]float64
+	terms f.Terms
 }
 
 func lane4(i int) int {
@@ -82,11 +76,7 @@ func nativeVariant4(v int) *native4 {
 	must(e)
 	n, _, _ := size.Call(unsafe.Sizeof(nativeBook4{}), unsafe.Sizeof(nativeRank4{}), unsafe.Sizeof(f.Session{}), unsafe.Sizeof(f.Terms{}))
 	assert(n >= unsafe.Sizeof(nativeBook4{}) && n < 2<<20, "native ABI")
-	name := "run4"
-	if v == 6 {
-		name = "preparedRun4"
-	}
-	run, e := lib.FindProc(name)
+	run, e := lib.FindProc("run4")
 	must(e)
 	q := &native4{dll: lib, run: run, size: n, terms: terms4(), table: make([][2]float64, r.Stocks*(r.Stocks+1)/2)}
 	for count := 1; count <= r.Stocks; count++ {
@@ -96,16 +86,12 @@ func nativeVariant4(v int) *native4 {
 			q.table[count*(count-1)/2+k-1] = [2]float64{2 * float64(k) / den, 6 * float64(k) * float64(k) / square}
 		}
 	}
-	q.prepared = v == 6
 	return q
 }
 
 func (n *native4) bind(p *pricesFast4, days int) {
 	assert(days > 0 && days <= dates4 && len(p.sessions) == days*r.Stocks, "session dimensions")
 	n.rows = make([]nativeRank4, days)
-	if n.prepared {
-		n.plans = make([]sessionPlan4, days)
-	}
 	for d := range days {
 		row := &p.rankings[d]
 		t := &n.rows[d]
@@ -117,12 +103,6 @@ func (n *native4) bind(p *pricesFast4, days int) {
 			assert(s.Open >= 0 && s.Close >= 0 && s.Capacity >= 0 && s.Split >= 0 && s.Dividend >= 0 &&
 				s.BuyPrice >= 0 && s.SellPrice >= 0 && !math.IsInf(s.Open+s.Close+s.Capacity+s.Split+s.Dividend+s.BuyPrice+s.SellPrice, 0), "nonfinite price input")
 			assert(s.Close > 0 || *s == (f.Session{}), "inconsistent quote")
-			if n.prepared && s.Open > 0 {
-				n.plans[d].inverse[j] = 1 / s.Open
-				if s.Split > 0 && s.Split != 1 || s.Dividend != 0 {
-					n.plans[d].actions[j/64] |= 1 << (j % 64)
-				}
-			}
 			assert((v > 0) == (t.Valid[j/64]&(1<<(j%64)) != 0), "rank mask")
 			if v > 0 {
 				assert(v <= 1 && s.Close > 0, "invalid ranking source")
@@ -138,17 +118,9 @@ func (n *native4) bind(p *pricesFast4, days int) {
 
 func (n *native4) simulate(b *nativeBook4, p *pricesFast4, goal *mask4, from, to int, weights *[r.Stocks]packedValues4) {
 	assert(from >= 0 && from < to && to <= len(n.rows) && to*r.Stocks <= len(p.sessions), "ledger range")
-	var status uintptr
-	if n.prepared {
-		status, _, _ = n.run.Call(uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(&p.sessions[0])),
-			uintptr(unsafe.Pointer(&n.rows[0])), uintptr(unsafe.Pointer(goal)), uintptr(unsafe.Pointer(&n.table[0])),
-			uintptr(unsafe.Pointer(&n.terms)), uintptr(from), uintptr(to), uintptr(unsafe.Pointer(weights)),
-			uintptr(unsafe.Pointer(&n.plans[0])), unsafe.Sizeof(sessionPlan4{}))
-	} else {
-		status, _, _ = n.run.Call(uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(&p.sessions[0])),
-			uintptr(unsafe.Pointer(&n.rows[0])), uintptr(unsafe.Pointer(goal)), uintptr(unsafe.Pointer(&n.table[0])),
-			uintptr(unsafe.Pointer(&n.terms)), uintptr(from), uintptr(to), uintptr(unsafe.Pointer(weights)))
-	}
+	status, _, _ := n.run.Call(uintptr(unsafe.Pointer(b)), uintptr(unsafe.Pointer(&p.sessions[0])),
+		uintptr(unsafe.Pointer(&n.rows[0])), uintptr(unsafe.Pointer(goal)), uintptr(unsafe.Pointer(&n.table[0])),
+		uintptr(unsafe.Pointer(&n.terms)), uintptr(from), uintptr(to), uintptr(unsafe.Pointer(weights)))
 	if status != 0 {
 		panic(fmt.Sprintf("native ledger check=%d first=%d end=%d", status, from, to))
 	}
@@ -313,13 +285,7 @@ func expandedPanel4(p *pricesFast4) []mask4 {
 }
 func TestSpeed4NativeCheck(t *testing.T) {
 	defer protect()()
-	checkNative4(nativeOpen4())
-}
-func TestSpeed4Prepared(t *testing.T) {
-	defer protect()()
-	checkNative4(nativeVariant4(6))
-}
-func checkNative4(n *native4) {
+	n := nativeOpen4()
 	defer n.dll.Release()
 	synthetic, cells := mockLedger4(n)
 	n.rows = nil
@@ -343,14 +309,6 @@ type nativeWorker4 struct {
 }
 
 func (n *native4) dispatch(p *pricesFast4, workers []*nativeWorker4, x []mask4) int {
-	var plans []exitSchedule4
-	if n.prepared {
-		plans = make([]exitSchedule4, wide4)
-		for b := range plans {
-			k := wide4 + 2*b
-			plans[b].compile(&p.present, &x[k], &x[k+1], p.meta.Age[baseOut4+b])
-		}
-	}
 	work := make(chan pair4, 32)
 	var wg sync.WaitGroup
 	var seen [wide4 * wide4]byte
@@ -361,11 +319,7 @@ func (n *native4) dispatch(p *pricesFast4, workers []*nativeWorker4, x []mask4) 
 			for pair := range work {
 				a, b := pair.a, pair.b
 				ix := wide4 + 2*b
-				if n.prepared {
-					plans[b].apply(&w.scratch, &p.present, &x[a])
-				} else {
-					w.scratch.combineMasks(&p.present, &x[a], &x[ix+1], &x[ix], p.meta.Age[baseOut4+b])
-				}
+				w.scratch.combineMasks(&p.present, &x[a], &x[ix+1], &x[ix], p.meta.Age[baseOut4+b])
 				n.simulate(w.book, p, &w.scratch.goal, 0, dates4, nil)
 				seen[a*wide4+b]++
 			}
