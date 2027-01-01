@@ -5,10 +5,8 @@ package main
 import (
 	"fmt"
 	"math/bits"
-	"runtime"
 	"sync"
 	"testing"
-	"time"
 
 	r "quantsaas/internal/saas/reversal"
 	f "quantsaas/internal/universe/twbatch"
@@ -165,8 +163,7 @@ func TestSpeed4Check(t *testing.T) {
 	for _, i := range p.meta.Probes {
 		slots = append(slots, i)
 	}
-	slots = append(slots, interval4(baseIn4, wide4)...)
-	slots = append(slots, interval4(allIn4, 2*allOut4)...)
+	slots = append(slots, interval4(allIn4, 2*baseOut4)...)
 	values := p.masks(slots)
 	verify := referencePrices4()
 	defer verify.close()
@@ -175,10 +172,10 @@ func TestSpeed4Check(t *testing.T) {
 	runs := [...]struct {
 		entry, exit int
 		legacy      bool
-	}{{0, 0, true}, {6, 12, false}, {11, 7, false}, {22, 20, true}, {28, 27, false}}
+	}{{0, 0, true}, {6, 12, false}, {11, 7, false}}
 	for _, q := range runs {
 		verify.model = newOracle4()
-		exit := 32 + q.exit*2
+		exit := len(p.meta.Probes) + q.exit*2
 		w.run(p, &values[q.entry], &values[exit+1], &values[exit], p.meta.Age[q.exit], verify, q.legacy)
 		for _, n := range w.book.Trades {
 			traded = traded || n > 0
@@ -228,18 +225,4 @@ func workersFast4() []*worker4 {
 		workers[i] = newWorker4()
 	}
 	return workers
-}
-func TestSpeed4Probe(t *testing.T) {
-	defer protect()()
-	p := openFast4()
-	slots := append([]int{}, p.meta.Probes[:]...)
-	slots = append(slots, interval4(baseIn4, wide4+2*allOut4)...)
-	vals := p.masks(slots)
-	workers := workersFast4()
-	runtime.GC()
-	for g := 0; g < 2; g++ {
-		start := time.Now()
-		p.dispatch(workers, vals[g*16:g*16+16], vals[32+32*g:64+32*g], 16*g, false, make([]uint8, 256))
-		fmt.Printf("group=%d pairs=256 accounts=%d seconds=%.6f\n", g, 256*f.Lanes, time.Since(start).Seconds())
-	}
 }

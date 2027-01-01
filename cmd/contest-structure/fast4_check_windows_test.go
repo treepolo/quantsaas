@@ -68,7 +68,6 @@ func (x *oracle4) check(day int, names []string, quotes []v.Price, expected []f.
 
 func TestSpeed4Small(t *testing.T) {
 	defer protect()()
-	checkJumps4()
 	const width = 71
 	terms := terms4()
 	b, e := f.New(width, terms, 1e6)

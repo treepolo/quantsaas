@@ -5,15 +5,11 @@
 package main
 
 import (
-	"fmt"
-	"math"
-	t "quantsaas/internal/saas/contesttrain"
+	"math/bits"
 	r "quantsaas/internal/saas/reversal"
 	s "quantsaas/internal/saas/structures"
 	v "quantsaas/internal/universe"
 	u "quantsaas/internal/universe/structure"
-	"testing"
-	"time"
 )
 
 func timedInput() (*origin, *s.Library, *s.Article) {
@@ -45,34 +41,8 @@ func (q quote4) price(id string) v.Price {
 	return v.Price{Symbol: id, Market: "TW", Open: q.open, High: q.high, Low: q.low, Close: q.close,
 		FX: 1, Tradable: true, Volume: q.volume, Upper: q.upper, Lower: q.lower, Split: q.split, Dividend: q.div}
 }
-func tape4(o *origin, width int) []quote4 {
-	data := make([]quote4, width*r.Days)
-	count := 0
-	for i, m := range o.idx.Members[:width] {
-		bars, e := o.view.Series(m)
-		must(e)
-		orig, e := t.Load(t.Root, t.ArchiveOwner, o.quotes.Members[i])
-		must(e)
-		tape := o.tape(i, bars)
-		j := 0
-		for _, q := range orig.Bars {
-			if q.C == 0 {
-				continue
-			}
-			y := tape[j]
-			j++
-			assert(y.T == q.I && q.I >= 0 && q.I < r.Days && q.Volume >= 0, "session")
-			data[q.I*width+i] = quote4{q.O, q.H, q.L, q.C, y.Upper, y.Lower, y.Share, y.Dividend, q.Volume}
-			if q.I >= r.Warm {
-				count++
-			}
-		}
-	}
-	assert(width != r.Stocks || count == r.Quoted, "timed quote count")
-	return data
-}
 func budget4(n int) v.Plan {
-	// Small generic graph solely to time the existing complete account path.
+	// Small generic graph to cross-check the existing complete account path.
 	return v.Plan{Capital: 1e6, Lot: 1, Execution: "open", Rates: map[string]v.Rates{"TW": {Buy: u.Commission, Sell: u.Commission, Tax: u.Tax}}, Slippage: u.Slip,
 		Benchmark: "capacity", Gap: "reject", Overlap: "reject",
 		Nodes: []v.Expr{{ID: "c", Op: "close"}, {ID: "o", Op: "open"}, {ID: "one", Op: "constant", Value: 1},
@@ -81,42 +51,50 @@ func budget4(n int) v.Plan {
 		Routes:     []v.Route{{When: "one", Model: v.Model{Rule: "or", Missing: "skip", Engines: []v.Engine{{Entry: "and", Exit: "or", Factors: []v.Factor{{Entry: "up", Exit: "down"}}}}}}},
 		Allocation: v.Allocation{Score: "order", Weight: "one", Exposure: "one", Limit: n, Compare: "eligible", Shortage: "redistribute", Schedule: "daily"}}
 }
-func fullBook4(o *origin, data []quote4, width, end, n int) {
-	b, e := v.NewBook(budget4(n), false)
-	must(e)
-	f := v.Frame{Bars: make([]v.Price, 0, width)}
-	start := time.Now()
-	var warm time.Duration
-	for day, d := range o.idx.Calendar[:end] {
-		f.Day = d
-		f.Bars = f.Bars[:0]
-		for j, q := range data[day*width : (day+1)*width] {
-			if q.close != 0 {
-				f.Bars = append(f.Bars, q.price(o.idx.Members[j].Symbol))
-			}
-		}
-		if day < r.Warm {
-			must(b.Warm(f))
-			continue
-		}
-		if day == r.Warm {
-			warm = time.Since(start)
-		}
-		must(b.Step(f, 1))
-	}
-	z := b.Result()
-	assert(z.Days == end-r.Warm && z.Trades > 0 && z.First == s.Epoch && z.Last == o.idx.Calendar[end-1] && len(z.LedgerDigest) == 64 && z.Equity > 0 && !math.IsInf(z.Equity, 0), "incomplete account workload")
-	elapsed := time.Since(start)
-	fmt.Printf("book width=%d days=%d n=%d warm_s=%.4f account_s=%.4f total_s=%.4f\n", width, z.Days, n, warm.Seconds(), (elapsed - warm).Seconds(), elapsed.Seconds())
+
+const (
+	dates4 = r.Days - r.Warm
+	words4 = (r.Stocks + 63) / 64
+)
+
+type day4 [words4]uint64
+type mask4 [dates4]day4
+
+func (m *mask4) add(d, j int) { m[d][j/64] |= 1 << (j % 64) }
+
+// A is the entry event. B provides the exit and maximum signal age. Never
+// combine completed trade masks: they already depend on the original exit.
+type scratch4 struct {
+	expires, goal mask4
+	when          [r.Stocks]int
 }
-func TestCapacity4Book(t *testing.T) {
-	defer protect()()
-	o, _, _ := timedInput()
-	fullBook4(o, tape4(o, 64), 64, r.Warm+40, 10)
-	start := time.Now()
-	data := tape4(o, r.Stocks)
-	fmt.Printf("tape_s=%.4f quotes=%d\n", time.Since(start).Seconds(), r.Quoted)
-	for _, n := range []int{10, 50} {
-		fullBook4(o, data, r.Stocks, r.Days, n)
+
+func (z *scratch4) combineMasks(present, on, can, off *mask4, horizon int) {
+	clear(z.expires[:])
+	var held, late day4
+	for d := 0; d < dates4; d++ {
+		expiry := d + horizon
+		for w := 0; w < words4; w++ {
+			quote := present[d][w]
+			due := late[w] | z.expires[d][w]
+			late[w] = due &^ quote
+			buy := on[d][w] & can[d][w] &^ held[w]
+			sell := held[w] & quote & (off[d][w] | due)
+			// If the signal ended early, its old timer cannot close a later entry.
+			for m := sell &^ due; m != 0; m &= m - 1 {
+				k := bits.TrailingZeros64(m)
+				if end := z.when[w*64+k]; end < dates4 {
+					z.expires[end][w] &^= 1 << k
+				}
+			}
+			for m := buy; m != 0; m &= m - 1 {
+				z.when[w*64+bits.TrailingZeros64(m)] = expiry
+			}
+			if expiry < dates4 {
+				z.expires[expiry][w] = buy
+			}
+			held[w] = held[w]&^sell | buy
+			z.goal[d][w] = held[w] & quote
+		}
 	}
 }

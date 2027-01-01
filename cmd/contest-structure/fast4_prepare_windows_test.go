@@ -25,11 +25,12 @@ import (
 // Only the training-only capacity test can produce or read these tiles.
 // Operator names, settings and results are never written to the timing log.
 const (
-	baseIn4       = 799
-	baseOut4      = 16
-	wide4         = 16
-	allIn4        = baseIn4 + wide4
-	allOut4       = baseOut4 + wide4
+	baseIn4  = 799
+	baseOut4 = 16
+	// Preserve the v1 file offsets. Unused slots stay zero in new files.
+	reserved4     = 16
+	allIn4        = baseIn4 + reserved4
+	allOut4       = baseOut4 + reserved4
 	wordsPerSlot4 = 13
 	tileCells4    = 64 * dates4
 	schema4       = "price-mask-v1"
@@ -72,7 +73,9 @@ func tile4(label string, word int, n int, h string) []byte {
 // Keep all source identities. Two entries may share an evaluation only after
 // exact literal substitution. The exit role also owns the signal's horizon.
 func rolePlan4(l *s.Library, a *s.Article, meta *input4) ([]u.Rule, []u.Rule) {
-	samples := count4(l, a)
+	var proof map[string]string
+	read("library/"+l.Source.Evidence+".json", &proof)
+	assert(r.Hash(jsonBytes(proof)) == l.Source.Evidence, "evidence")
 	entries := map[string]int{}
 	exits := map[string]int{}
 	var raw, in, out []u.Rule
@@ -81,6 +84,7 @@ func rolePlan4(l *s.Library, a *s.Article, meta *input4) ([]u.Rule, []u.Rule) {
 	}
 	for _, line := range a.Lineage {
 		b := roundContent(line.Round)
+		assert(r.Hash(jsonBytes(b)) == proof["result-"+line.Round], "input partition")
 		for _, item := range b.Items {
 			z := item.Rule
 			k := len(raw)
@@ -102,13 +106,8 @@ func rolePlan4(l *s.Library, a *s.Article, meta *input4) ([]u.Rule, []u.Rule) {
 		}
 	}
 	assert(len(raw) == 860 && len(in) == baseIn4 && len(out) == baseOut4, "unexpected original coverage")
-	for i := 0; i < wide4; i++ {
-		id, ok := entries[canon(samples[i].Enter)]
-		assert(ok && canon(samples[i].Leave) == canon(out[i].Leave) && samples[i].Horizon == out[i].Horizon, "old capacity probe")
-		meta.Probes[i] = id
-		x := samples[wide4+i]
-		in = append(in, u.Rule{Enter: x.Enter, Leave: "0", Horizon: 1})
-		out = append(out, u.Rule{Enter: "0", Leave: x.Leave, Horizon: x.Horizon})
+	for i := range meta.Probes {
+		meta.Probes[i] = 24 + 50*i
 	}
 	for i, z := range out {
 		meta.Age[i] = z.Horizon
@@ -138,7 +137,7 @@ func flags4(data []uint64, slot int) []uint64 { return data[slot*dates4 : (slot+
 func (g group4) evaluate(x *stock, space *u.Workspace, bit uint64, data []uint64) {
 	must(g.program.Signals(x.frame, space, func(i int, q u.Outputs) {
 		i += g.first
-		if i < allIn4 {
+		if i < baseIn4 {
 			v := flags4(data, i)
 			for j := x.m.Start; j < len(q.Enter); j++ {
 				if q.Enter[j] > 0 && !math.IsInf(q.Enter[j], 0) {
@@ -147,7 +146,7 @@ func (g group4) evaluate(x *stock, space *u.Workspace, bit uint64, data []uint64
 			}
 			return
 		}
-		id := allIn4 + 2*(i-allIn4)
+		id := allIn4 + 2*(i-baseIn4)
 		off, can := flags4(data, id), flags4(data, id+1)
 		for j := x.m.Start; j < len(q.Leave); j++ {
 			d := x.frame.Calendar[j] - r.Warm

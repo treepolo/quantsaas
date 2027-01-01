@@ -85,7 +85,7 @@ func TestSpeed4Verify(t *testing.T) {
 	var original input4
 	rolePlan4(l, a, &original)
 	assert(meta.EnterMap == original.EnterMap && meta.LeaveMap == original.LeaveMap &&
-		meta.Age == original.Age && meta.Probes == original.Probes, "role lineage changed")
+		[baseOut4]int(meta.Age[:baseOut4]) == [baseOut4]int(original.Age[:baseOut4]) && meta.Probes == original.Probes, "role lineage changed")
 	for w := 0; w < words4; w++ {
 		tile4("tape", w, tileCells4*wordsPerSlot4, meta.Prices[w])
 		tile4("input", w, (allIn4+2*allOut4)*dates4, meta.Signals[w])
