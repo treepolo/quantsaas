@@ -26,13 +26,18 @@ type tileWork4 struct {
 	goals   []mask4
 }
 type tileBatch4 struct {
+	plans   []exitSchedule4
 	in, out []mask4
 	horizon []int
 }
 
 func (x tileBatch4) combine(w *tileWork4, index, k int, p *pricesFast4) {
 	a, b := index/len(x.horizon), index%len(x.horizon)
-	w.scratch.combineMasks(&p.present, &x.in[a], &x.out[2*b+1], &x.out[2*b], x.horizon[b])
+	if x.plans != nil {
+		x.plans[b].apply(&w.scratch, &p.present, &x.in[a])
+	} else {
+		w.scratch.combineMasks(&p.present, &x.in[a], &x.out[2*b+1], &x.out[2*b], x.horizon[b])
+	}
 	w.goals[k] = w.scratch.goal
 }
 func newTiles4(n *native4, count, batch int) *tileEngine4 {
@@ -49,6 +54,11 @@ func newTiles4(n *native4, count, batch int) *tileEngine4 {
 	return t
 }
 func (n *tileEngine4) advance(w *tileWork4, p *pricesFast4, count int) {
+	if n.prepared {
+		assert(count == 1, "prepared single pair")
+		n.simulate((*nativeBook4)(w.storage), p, &w.goals[0], 0, dates4, nil)
+		return
+	}
 	assert(count > 0 && count <= len(w.goals) && len(p.sessions) == len(n.rows)*len(n.rows[0].Keys), "tile dimensions")
 	rc, _, _ := n.tile.Call(uintptr(w.storage), uintptr(unsafe.Pointer(&p.sessions[0])),
 		uintptr(unsafe.Pointer(&n.rows[0])), uintptr(unsafe.Pointer(&w.goals[0])),
@@ -65,6 +75,12 @@ func (n *tileEngine4) positions(goal *mask4) (count uint32) {
 }
 func (n *tileEngine4) measure(p *pricesFast4, x tileBatch4, counts []uint32, batch int) time.Duration {
 	start := time.Now()
+	if n.prepared {
+		x.plans = make([]exitSchedule4, len(x.horizon))
+		for b, h := range x.horizon {
+			x.plans[b].compile(&p.present, &x.out[2*b], &x.out[2*b+1], h)
+		}
+	}
 	assert(len(x.in)*len(x.horizon) == len(counts) && len(x.out) == 2*len(x.horizon), "batch bounds")
 	work := make(chan []int, len(n.workers))
 	visits := make([]byte, len(counts))
@@ -117,11 +133,38 @@ func (n *tileEngine4) checkTiles(p *pricesFast4, x tileBatch4) {
 	}
 }
 
+func TestSpeed4PreparedOnce(t *testing.T) {
+	defer protect()()
+	p := openFast4()
+	m := expandedPanel4(p)
+	x := tileBatch4{nil, m[:wide4], m[wide4:], p.meta.Age[baseOut4:]}
+	assert(runtime.NumCPU() >= 6, "six cores required for comparison")
+	runtime.GOMAXPROCS(6)
+	n := nativeVariant4(6)
+	defer n.dll.Release()
+	start := time.Now()
+	n.bind(p, dates4)
+	prep := time.Since(start)
+	e := newTiles4(n, 6, 1)
+	loads := make([]uint32, wide4*wide4)
+	var total int64
+	for id := range loads {
+		w := &e.workers[0]
+		x.combine(w, id, 0, p)
+		loads[id] = e.positions(&w.goals[0])
+		total += int64(loads[id])
+	}
+	assert(total == 82557464, "workload mismatch")
+	runtime.GC()
+	elapsed := e.measure(p, x, loads, 1)
+	fmt.Printf("variant=6 tile=1 workers=6 pairs=%d positions=%d bind_s=%.6f seconds=%.6f\n", len(loads), total, prep.Seconds(), elapsed.Seconds())
+}
+
 func TestSpeed4Tiles(t *testing.T) {
 	defer protect()()
 	p := openFast4()
 	masks := expandedPanel4(p)
-	x := tileBatch4{masks[:wide4], masks[wide4:], p.meta.Age[baseOut4:]}
+	x := tileBatch4{nil, masks[:wide4], masks[wide4:], p.meta.Age[baseOut4:]}
 	cores := min(runtime.NumCPU(), 6)
 	runtime.GOMAXPROCS(cores)
 	loads := make([]uint32, wide4*wide4)
